@@ -1,7 +1,7 @@
 import type { ITerminalOptions, ITheme } from "@xterm/xterm";
 
 // Read the same tokens used by the terminal host, tabs, and empty states.
-// The terminal intentionally keeps its dark palette in both system appearances.
+// The terminal shares the app's fixed dark palette.
 export function terminalAppearance(host: HTMLElement): ITerminalOptions {
   const styles = getComputedStyle(host);
   const token = (name: string): string => styles.getPropertyValue(name).trim();

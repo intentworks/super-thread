@@ -16,12 +16,12 @@ export const previewMimeType = (path: string): string => ({
   ".woff": "font/woff", ".woff2": "font/woff2", ".ttf": "font/ttf", ".otf": "font/otf"
 }[extname(path).toLowerCase()] ?? "application/octet-stream");
 
-export function renderPreviewMarkdown(source: string, dark: boolean): string {
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="${dark ? "dark" : "light"}"><style>
-    :root{color-scheme:${dark ? "dark" : "light"}}body{margin:0;padding:32px;font:15px/1.65 -apple-system,BlinkMacSystemFont,sans-serif;background:${dark ? "#1c1d1f" : "#fff"};color:${dark ? "#eee" : "#202124"}}
+export function renderPreviewMarkdown(source: string): string {
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="dark"><style>
+    :root{color-scheme:dark}body{margin:0;padding:32px;font:15px/1.65 -apple-system,BlinkMacSystemFont,sans-serif;background:#1c1d1f;color:#eee}
     article{max-width:800px;margin:auto;overflow-wrap:anywhere}h1,h2,h3{line-height:1.3}h1{font-size:28px}h2{font-size:22px}h3{font-size:18px}
-    img{max-width:100%}a{color:${dark ? "#80baff" : "#0066cc"}}pre{overflow:auto;padding:16px;background:${dark ? "#292a2d" : "#f3f4f5"};border-radius:6px}code{font:13px/1.6 ui-monospace,monospace}
-    table{border-collapse:collapse;display:block;overflow:auto}td,th{border:1px solid ${dark ? "#555" : "#ccc"};padding:6px 12px}blockquote{margin-left:0;padding-left:16px;border-left:3px solid #888;color:${dark ? "#bbb" : "#555"}}
+    img{max-width:100%}a{color:#80baff}pre{overflow:auto;padding:16px;background:#292a2d;border-radius:6px}code{font:13px/1.6 ui-monospace,monospace}
+    table{border-collapse:collapse;display:block;overflow:auto}td,th{border:1px solid #555;padding:6px 12px}blockquote{margin-left:0;padding-left:16px;border-left:3px solid #888;color:#bbb}
     </style></head><body><article>${markdown.render(source)}</article></body></html>`;
 }
 

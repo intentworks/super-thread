@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { captureNativePane } from "./native-pane-snapshot";
-import { app, BrowserWindow, WebContentsView, nativeTheme, session, type Session, type WebContents } from "electron";
+import { app, BrowserWindow, WebContentsView, session, type Session, type WebContents } from "electron";
 import { channels } from "../../shared/contract";
 import type { BrowserLayoutInput, FilePreviewState, FilePreviewTab, NavigateFilePreviewInput } from "../../shared/domain";
 import { MAX_PREVIEW_FILE_BYTES, MAX_PREVIEW_TEXT_BYTES, previewFileType } from "../../shared/file-preview";
@@ -54,9 +54,6 @@ export class FilePreviewRuntime {
           }
         }
       }
-    });
-    nativeTheme.on("updated", () => {
-      for (const page of this.pages.values()) if (page.tab.fileType === "markdown") this.load(page);
     });
   }
 
@@ -195,7 +192,7 @@ export class FilePreviewRuntime {
       if (controller.signal.aborted) return new Response(null, { status: 410 });
       let mime = previewMimeType(path);
       if (path === page.tab.path && page.tab.fileType === "markdown") {
-        bytes = Buffer.from(renderPreviewMarkdown(bytes.toString("utf8"), nativeTheme.shouldUseDarkColors));
+        bytes = Buffer.from(renderPreviewMarkdown(bytes.toString("utf8")));
         mime = "text/html; charset=utf-8";
       }
       return previewByteResponse(bytes, mime, request.headers.get("range"), request.method, page.tab.fileType === "html" ? "html" : "static");

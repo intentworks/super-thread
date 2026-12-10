@@ -117,7 +117,7 @@ test("late navigation cannot overwrite a newer path or recreate a closed preview
 });
 
 test("Markdown renders read-only tables and code while escaping raw HTML and preserving resource URLs", () => {
-  const html = renderPreviewMarkdown('# Heading\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n```js\nconst x = 1;\n```\n\n![image](../images/chart.png)\n\n<script>alert(1)</script>\n\n[unsafe](javascript:alert(1))', false);
+  const html = renderPreviewMarkdown('# Heading\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n```js\nconst x = 1;\n```\n\n![image](../images/chart.png)\n\n<script>alert(1)</script>\n\n[unsafe](javascript:alert(1))');
   assert.match(html, /<h1>Heading<\/h1>/);
   assert.match(html, /<table>/);
   assert.match(html, /language-js/);

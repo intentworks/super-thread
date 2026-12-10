@@ -42,7 +42,7 @@ export function AppKernel(): ReactNode {
       <QueryClientProvider client={queryClient}>
         <BridgeEvents />
         <WorkspaceApp />
-        <Toaster theme="system" position="top-right" richColors closeButton />
+        <Toaster theme="dark" position="top-right" richColors closeButton />
       </QueryClientProvider>
     </EmergencyErrorBoundary>
   );

@@ -2,6 +2,8 @@
 
 SuperThread is a macOS desktop MVP for organizing work into WorkThreads, managing project folders with optional Git across local and SSH devices, using a project's main checkout or creating isolated worktrees, and working in persistent terminal sessions and workspace browser tabs. Each WorkThread opens with an autosaved Markdown document in a single WYSIWYG pane that formats Markdown as you type. Each WorkThread also has dated TODOs next to its Document: incomplete items and the last seven days of completions appear in the thread, while All todos retains the complete history across active and archived threads. Remote devices can also own local and reverse SSH port-forwarding rules with automatic reconnect after network loss or system wake while a window is open. In All devices, tunnel previews and expanded mappings are sorted numerically by listening port.
 
+The app uses a fixed dark appearance for its workbench, native dialogs, in-app toasts, and generated Markdown previews, regardless of the system appearance.
+
 ## Run
 
 ```bash

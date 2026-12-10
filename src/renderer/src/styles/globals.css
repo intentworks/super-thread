@@ -1,7 +1,7 @@
 @import "tailwindcss" ;
 
 :root {
-  color-scheme: light dark;
+  color-scheme: dark;
   --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
   --font-mono: "SFMono-Regular", "SF Mono", Menlo, monospace;
   --text-xs: 12px;
@@ -28,34 +28,34 @@
   --radius-control: 8px;
   --radius: 12px;
   --radius-dialog: 16px;
-  --background: #ffffff;
-  --foreground: #242424;
-  --surface: #ffffff;
-  --surface-raised: #f9f9f9;
-  --control-background: #ffffff;
-  --chrome: #f9f9f9;
-  --muted: #f0f0f0;
-  --muted-foreground: #6b6b6b;
-  --border: #e8e8e8;
-  --border-strong: #d6d6d6;
+  --background: #181818;
+  --foreground: #ececec;
+  --surface: #181818;
+  --surface-raised: #242424;
+  --control-background: #282828;
+  --chrome: #222222;
+  --muted: #2a2a2a;
+  --muted-foreground: #a3a3a3;
+  --border: #303030;
+  --border-strong: #424242;
   --input-border: #858585;
-  --input-border-hover: #6b6b6b;
-  --control-pressed: #dedede;
-  --control-disabled-background: #f0f0f0;
-  --control-disabled-foreground: #6b6b6b;
-  --accent: #e7e7e7;
-  --accent-foreground: #242424;
-  --primary: #292929;
-  --primary-hover: #424242;
-  --primary-foreground: #ffffff;
-  --ring: #3876d5;
-  --link: #3269b9;
-  --sidebar: #f5f5f5;
-  --sidebar-foreground: #363636;
-  --danger: #b42335;
-  --success: #27733f;
-  --warning: #8a5b0a;
-  --shadow: 0 16px 48px rgb(0 0 0 / 12%), 0 2px 8px rgb(0 0 0 / 6%);
+  --input-border-hover: #a3a3a3;
+  --control-pressed: #3b3b3b;
+  --control-disabled-background: #2a2a2a;
+  --control-disabled-foreground: #a3a3a3;
+  --accent: #343434;
+  --accent-foreground: #f0f0f0;
+  --primary: #ececec;
+  --primary-hover: #d4d4d4;
+  --primary-foreground: #242424;
+  --ring: #80aaf0;
+  --link: #80aaf0;
+  --sidebar: #222222;
+  --sidebar-foreground: #dedede;
+  --danger: #ff9aa2;
+  --success: #92d2a0;
+  --warning: #edc578;
+  --shadow: 0 18px 56px rgb(0 0 0 / 36%), 0 2px 8px rgb(0 0 0 / 20%);
   --shadow-control: 0 1px 3px rgb(0 0 0 / 8%);
   --overlay-background: rgb(0 0 0 / 40%);
   --terminal-tab-close-hover: rgb(255 255 255 / 10%);
@@ -84,39 +84,6 @@
   --terminal-bright-magenta: #dcbcf5;
   --terminal-bright-cyan: #a1e2e6;
   --terminal-bright-white: #ffffff;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #181818;
-    --foreground: #ececec;
-    --surface: #181818;
-    --surface-raised: #242424;
-    --control-background: #282828;
-    --chrome: #222222;
-    --muted: #2a2a2a;
-    --muted-foreground: #a3a3a3;
-    --border: #303030;
-    --border-strong: #424242;
-    --input-border: #858585;
-    --input-border-hover: #a3a3a3;
-    --control-pressed: #3b3b3b;
-    --control-disabled-background: #2a2a2a;
-    --control-disabled-foreground: #a3a3a3;
-    --accent: #343434;
-    --accent-foreground: #f0f0f0;
-    --primary: #ececec;
-    --primary-hover: #d4d4d4;
-    --primary-foreground: #242424;
-    --ring: #80aaf0;
-    --link: #80aaf0;
-    --sidebar: #222222;
-    --sidebar-foreground: #dedede;
-    --danger: #ff9aa2;
-    --success: #92d2a0;
-    --warning: #edc578;
-    --shadow: 0 18px 56px rgb(0 0 0 / 36%), 0 2px 8px rgb(0 0 0 / 20%);
-  }
 }
 
 * {

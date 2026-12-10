@@ -70,7 +70,7 @@ export function WorkThreadDocument({ thread, snapshot, onClose, backToList = fal
     <section className="thread-document-page">
       <header className={`thread-document-header ${onClose ? "no-drag" : "drag"}`}>
         {!onClose && <SidebarReopenButton />}
-        <div className="thread-document-title no-drag"><FileText size={17} /><div><h1 title={thread.name}>{thread.name}</h1></div></div>
+        <div className="thread-document-title drag"><FileText size={17} /><div><h1 title={thread.name}>{thread.name}</h1></div></div>
         <div className="thread-document-actions no-drag">
           <span className={`document-save-status ${state.status}`} role="status" aria-live="polite">
             {state.status === "saved" ? <><Check size={13} /> Saved</> : state.status === "error" ? "Save failed" : <><Loader2 className="spinning" size={13} /> {state.status === "saving" ? "Saving…" : "Unsaved changes"}</>}

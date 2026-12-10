@@ -1,6 +1,6 @@
 import { BrowserRuntime } from "./runtime/browser-runtime";
 import { FilePreviewRuntime, FILE_PREVIEW_SCHEME } from "./runtime/file-preview-runtime";
-import { app, BrowserWindow, dialog, net, powerMonitor, protocol, safeStorage } from "electron";
+import { app, BrowserWindow, dialog, nativeTheme, net, powerMonitor, protocol, safeStorage } from "electron";
 import { GitHostingStore } from "./persistence/git-hosting-store";
 import { GitHostingService } from "./application/git-hosting-service";
 import { join } from "node:path";
@@ -20,6 +20,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: FILE_PREVIEW_SCHEME, privileges:
 // Keep development and packaged builds on the same persistent application data.
 app.setPath("userData", applicationUserDataPath(app.getPath("appData")));
 app.setName("Super Thread");
+nativeTheme.themeSource = "dark";
 
 app.whenReady().then(async () => {
   if (process.platform === "darwin") {

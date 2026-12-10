@@ -1,6 +1,6 @@
 import { attachWorkspaceShortcuts } from "./workspace-shortcuts";
 import { channels } from "../../shared/contract";
-import { BrowserWindow, nativeTheme } from "electron";
+import { BrowserWindow } from "electron";
 import { join } from "node:path";
 
 export function createMainWindow(): BrowserWindow {
@@ -10,7 +10,7 @@ export function createMainWindow(): BrowserWindow {
     minWidth: 880,
     minHeight: 560,
     show: false,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? "#181818" : "#ffffff",
+    backgroundColor: "#181818",
     titleBarStyle: "hidden",
     frame: false,
     trafficLightPosition: { x: 16, y: 18 },
