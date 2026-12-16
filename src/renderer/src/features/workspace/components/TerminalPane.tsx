@@ -150,7 +150,9 @@ export function TerminalPane({ snapshot, workspace, visible }: { snapshot: AppSn
   const [shortcutHintsVisible, setShortcutHintsVisible] = useState(false);
   const dialog = useWorkbenchStore((state) => state.dialog);
   const documentCollapsed = useWorkbenchStore((state) => state.workspaceDocumentCollapsed);
-  const hasDocument = snapshot.workThreads.some((thread) => thread.id === workspace.workThreadId && thread.status === "active");
+  const workThread = snapshot.workThreads.find((thread) => thread.id === workspace.workThreadId);
+  const canStart = !workspace.workThreadId || workThread?.status === "active";
+  const hasDocument = snapshot.workThreads.some((thread) => thread.id === workspace.workThreadId && thread.status !== "finished");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftName, setDraftName] = useState("");
   const [resumingId, setResumingId] = useState<string | null>(null);
@@ -231,6 +233,7 @@ export function TerminalPane({ snapshot, workspace, visible }: { snapshot: AppSn
     if (activeSessionIds[workspace.id] === pendingId) setActiveSession(workspace.id, null);
   }, [activeSessionIds, setActiveSession, workspace.id]);
   const create = useCallback(async (kind: ManagedSessionKind, pendingId = `pending-${Date.now()}-${Math.random().toString(36).slice(2)}`, terminalPresetId?: string): Promise<void> => {
+    if (!canStart) { toast.error("Continue or reopen this work thread before starting a terminal."); return; }
     if (creatingRef.current) return;
     creatingRef.current = true;
     setCreating(true);
@@ -253,7 +256,7 @@ export function TerminalPane({ snapshot, workspace, visible }: { snapshot: AppSn
       toast.error(message);
     }
     finally { creatingRef.current = false; setCreating(false); }
-  }, [client, setActiveSession, workspace.id, device?.terminalPresets]);
+  }, [client, setActiveSession, workspace.id, device?.terminalPresets, canStart]);
   useEffect(() => {
     for (const request of sessionCreateRequests.filter((item) => item.workspaceId === workspace.id)) {
       acknowledgeSessionCreateRequest(request.id);
@@ -280,21 +283,22 @@ export function TerminalPane({ snapshot, workspace, visible }: { snapshot: AppSn
     });
   }, [shortcutsEnabled, active?.id, close]);
   const resume = useCallback(async (sessionId: string): Promise<void> => {
+    if (!canStart) { toast.error("Continue or reopen this work thread before resuming a terminal."); return; }
     if (resumingRef.current) return;
     resumingRef.current = true;
     setResumingId(sessionId);
     try { await window.desktop.resumeSession(sessionId); }
     catch (error) { toast.error(error instanceof Error ? error.message : String(error)); }
     finally { resumingRef.current = false; setResumingId(null); }
-  }, []);
+  }, [canStart]);
   useEffect(() => {
     const entering = visible && !wasVisible.current;
     wasVisible.current = visible;
-    if (!entering) return;
+    if (!entering || !canStart) return;
     const session = sessions.find((item) => item.id === active?.id);
     // Retry once per workspace visit, never in a loop after an exit or restore failure.
     if (session?.status === "exited" || session?.status === "restore-failed") void resume(session.id);
-  }, [visible, active?.id, sessions, resume]);
+  }, [visible, active?.id, sessions, resume, canStart]);
   const beginRename = (session: Session): void => {
     setEditingId(session.id);
     setDraftName(session.name);
@@ -331,7 +335,7 @@ export function TerminalPane({ snapshot, workspace, visible }: { snapshot: AppSn
       <div className="terminal-tabs no-drag">
         <div className="terminal-tab-scroll">{tabs.map((session, index) => "url" in session ? <div key={session.id} role="button" tabIndex={0} draggable className={`terminal-tab ${active?.id === session.id ? "active" : ""}`} onDragStart={(event) => { setDraggingId(session.id); event.dataTransfer.effectAllowed = "move"; }} onDragOver={(event) => { if (draggingId) event.preventDefault(); }} onDrop={() => void reorder(session.id)} onDragEnd={() => setDraggingId(null)} onClick={() => setActiveSession(workspace.id, session.id)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") setActiveSession(workspace.id, session.id); }} title={session.url || "Browser"}><Globe size={13} /><span>{session.title}</span>{shortcutHint(index)}{active?.id === session.id && <button type="button" className="tab-close" title="Close browser" onClick={(event) => { event.stopPropagation(); void close(session.id); }}><X size={12} /></button>}</div> : "fileType" in session ? <div key={session.id} role="button" tabIndex={0} draggable className={`terminal-tab ${active?.id === session.id ? "active" : ""}`} onDragStart={(event) => { setDraggingId(session.id); event.dataTransfer.effectAllowed = "move"; }} onDragOver={(event) => { if (draggingId) event.preventDefault(); }} onDrop={() => void reorder(session.id)} onDragEnd={() => setDraggingId(null)} onClick={() => setActiveSession(workspace.id, session.id)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") setActiveSession(workspace.id, session.id); }} title={session.path}><FileText size={13} /><span>{session.path.split("/").at(-1)}</span>{shortcutHint(index)}{active?.id === session.id && <button type="button" className="tab-close" title="Close file preview" onClick={(event) => { event.stopPropagation(); void close(session.id); }}><X size={12} /></button>}</div> : <div key={session.id} role="button" tabIndex={0} draggable className={`terminal-tab ${active?.id === session.id ? "active" : ""} ${session.resultUnread ? "unread" : ""}`} onDragStart={(event) => { setDraggingId(session.id); event.dataTransfer.effectAllowed = "move"; }} onDragOver={(event) => { if (draggingId) event.preventDefault(); }} onDrop={() => void reorder(session.id)} onDragEnd={() => setDraggingId(null)} onClick={() => setActiveSession(workspace.id, session.id)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") setActiveSession(workspace.id, session.id); }}>{sessionIcon()}{editingId === session.id ? <input className="terminal-tab-name-input" value={draftName} onChange={(event) => setDraftName(event.target.value)} onClick={(event) => event.stopPropagation()} onBlur={() => void saveRename()} onKeyDown={(event) => { if (event.key === "Enter") void saveRename(); if (event.key === "Escape") { setEditingId(null); setDraftName(""); } }} autoFocus maxLength={80} required /> : <span onDoubleClick={(event) => { event.stopPropagation(); beginRename(session); }}>{session.name}</span>}{shortcutHint(index)}<i title={session.activityStatus === "unknown" ? "Connected · activity unavailable" : undefined} className={session.status === "running" ? session.activityStatus ?? "running" : session.status} />{active?.id === session.id && <button type="button" className="tab-close" title="Close terminal" onClick={(event) => { event.stopPropagation(); void close(session.id); }}><X size={12} /></button>}</div>)}{pendingForWorkspace.map((pending, index) => <div key={pending.id} role="button" tabIndex={0} className={`terminal-tab pending ${active?.id === pending.id ? "active" : ""}`} onClick={() => setActiveSession(workspace.id, pending.id)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") setActiveSession(workspace.id, pending.id); }}>{sessionIcon()}<span>{pending.name}</span>{shortcutHint(tabs.length + index)}<i className={pending.status} />{active?.id === pending.id && <button type="button" className="tab-close" title="Close terminal" onClick={(event) => { event.stopPropagation(); closePending(pending.id); }}><X size={12} /></button>}</div>)}</div>
         <div ref={createMenuAnchor} className="terminal-add-menu">
-          <button className="icon-button terminal-add" disabled={creating} onClick={() => setCreateMenu(!createMenu)} title="New tab"><Plus size={15} /></button>
+          <button className="icon-button terminal-add" disabled={creating || !canStart} onClick={() => setCreateMenu(!createMenu)} title={canStart ? "New tab" : "Continue this work thread before opening new tabs"} aria-label="New tab"><Plus size={15} /></button>
           {createMenu && <div className="terminal-kind-menu"><button onClick={() => { setCreateMenu(false); setFileDialog({}); }}><FileText size={14} /> File Preview</button><button onClick={() => void createBrowser()}><Globe size={14} /> Browser</button><button disabled={creating} onClick={() => void create("shell")}><TerminalSquare size={14} /> Terminal</button><div className="context-menu-separator" />{terminalPresets.map((preset) => <button key={preset.id} disabled={creating} title={preset.path} onClick={() => void create("shell", undefined, preset.id)}><TerminalSquare size={14} /><span>{preset.name}</span></button>)}<button disabled={creating || !device} onClick={() => { setCreateMenu(false); setCustomDialog(true); }}><Plus size={14} /> Custom…</button></div>}
         </div>
         {hasDocument && <button className={`icon-button workspace-document-toggle ${documentCollapsed ? "" : "active"}`} title={documentCollapsed ? "Show Doc" : "Hide Doc"} aria-label={documentCollapsed ? "Show Doc" : "Hide Doc"} aria-expanded={!documentCollapsed} aria-controls="workspace-document-drawer" onClick={() => useWorkbenchStore.getState().setWorkspaceDocumentCollapsed(!documentCollapsed)}><PanelRight size={15} /></button>}

@@ -1,12 +1,15 @@
+import type { InsertBefore, ThreadEnvironment } from "@/shared/thread-environment";
+import type { WorkThreadPlan } from "@/shared/work-thread-plan";
+import { useOnboardingStore } from "./onboarding-store";
 import type { WorkThreadCreation, WorkThreadCreationInput } from "@/shared/work-thread-creation";
 import { create } from "zustand";
 import { createJSONStorage, persist, type StateStorage } from "zustand/middleware";
 import type { WorkspaceScope } from "../features/workspace/selection";
-import type { ManagedSessionKind, Workspace, WorkThreadType } from "@/shared/domain";
+import type { ManagedSessionKind, Workspace } from "@/shared/domain";
 
-type SidebarSection = "pinned" | "workThreads" | "workspaces";
+type SidebarTab = "workThreads" | "workspaces";
 
-type DialogName = "mergeRequest" | "deleteWorkspace" | "finishThread" | "settings" | "project" | "setupProject" | "device" | "workThread" | "workspace" | null;
+type DialogName = "configuration" | "pendingThread" | "mergeRequest" | "deleteWorkspace" | "finishThread" | "project" | "setupProject" | "device" | "workThread" | "workspace" | null;
 
 const memoryStorage: StateStorage = {
   getItem: () => null,
@@ -14,20 +17,27 @@ const memoryStorage: StateStorage = {
   removeItem: () => {}
 };
 
-export interface WorkThreadCreationDraft extends WorkThreadCreationInput { step: 0 | 1 | 2; }
+export interface WorkThreadCreationDraft extends WorkThreadCreationInput { step: 0 | 1 | 2; environment?: ThreadEnvironment; insertBefore?: InsertBefore; plan?: WorkThreadPlan | null; }
+export type WorkThreadPlanDraftKey = `next:${string}` | `previous:${string}`;
 
 interface WorkbenchState {
+  settingsOpen: boolean;
+  showSettings(): void;
+  closeSettings(): void;
   mergeRequestWorkspaceId: string | null;
   mergeRequestDrafts: Record<string, { title: string; description: string }>;
   openMergeRequest(workspaceId: string): void;
   setMergeRequestDraft(workspaceId: string, draft: { title: string; description: string }): void;
-  workThreadType: WorkThreadType;
-  switchWorkThreadType(type: WorkThreadType): void;
-  revealWorkThreadType(type: WorkThreadType): void;
   workThreadDraft: WorkThreadCreationDraft | null;
+  workThreadPlanDraftKey: WorkThreadPlanDraftKey | null;
+  workThreadPlanDrafts: Partial<Record<WorkThreadPlanDraftKey, WorkThreadCreationDraft>>;
   workThreadCreation: WorkThreadCreation | null;
+  confirmPauseOnPlanPrevious: boolean;
+  setConfirmPauseOnPlanPrevious(confirm: boolean): void;
   beginWorkThreadDraft(draft: WorkThreadCreationDraft): void;
   setWorkThreadDraft(draft: WorkThreadCreationDraft | null): void;
+  openWorkThreadPlanDraft(key: WorkThreadPlanDraftKey, draft: WorkThreadCreationDraft): void;
+  setWorkThreadPlanDraft(key: WorkThreadPlanDraftKey, draft: WorkThreadCreationDraft | null): void;
   setWorkThreadCreation(creation: WorkThreadCreation | null): void;
   scope: WorkspaceScope;
   projectFilter: string | null;
@@ -38,21 +48,26 @@ interface WorkbenchState {
   sidebarWidth: number;
   sidebarView: "workspace" | "activity";
   setSidebarView(view: "workspace" | "activity"): void;
+  sidebarTab: SidebarTab;
+  setSidebarTab(tab: SidebarTab): void;
   workspaceDocumentCollapsed: boolean;
   workspaceDocumentWidth: number;
   setWorkspaceDocumentCollapsed(collapsed: boolean): void;
   setWorkspaceDocumentWidth(ratio: number): void;
-  focusMode: boolean;
   expandedThreadIds: string[];
-  collapsedSidebarSections: Record<SidebarSection, boolean>;
   sessionCreateRequests: Array<{ id: string; workspaceId: string; kind: ManagedSessionKind }>;
   dialog: DialogName;
   finishThreadId: string | null;
+  pendingThreadId: string | null;
+  editingPlan: boolean;
+  openPendingWorkThread(id: string, editingPlan?: boolean): void;
   deleteWorkspaceId: string | null;
   openDeleteWorkspace(id: string): void;
   openFinishWorkThread(id: string): void;
+  configurationThreadId: string | null;
   workspaceDialogThreadId: string | null;
   setupProjectTarget: { projectId: string; deviceId: string } | null;
+  showOnboarding(): void;
   showAllWorkspaces(): void;
   showAllProjects(): void;
   showAllWorkThreads(): void;
@@ -65,10 +80,7 @@ interface WorkbenchState {
   setActiveSession(workspaceId: string, id: string | null): void;
   setSidebarCollapsed(collapsed: boolean): void;
   setSidebarWidth(width: number): void;
-  enterFocusMode(): void;
-  exitFocusMode(): void;
   toggleThreadExpanded(id: string): void;
-  toggleSidebarSection(section: SidebarSection): void;
   requestSessionCreate(workspaceId: string, kind: ManagedSessionKind): void;
   acknowledgeSessionCreateRequest(id: string): void;
   openDialog(name: Exclude<DialogName, "workspace" | null>): void;
@@ -79,27 +91,31 @@ interface WorkbenchState {
 
 export const useWorkbenchStore = create<WorkbenchState>()(
   persist((set, get) => ({
+    settingsOpen: false,
+    showSettings: () => { useOnboardingStore.getState().setDialog(null); set({ settingsOpen: true, dialog: null }); },
+    closeSettings: () => set({ settingsOpen: false }),
     mergeRequestWorkspaceId: null,
     mergeRequestDrafts: {},
     openMergeRequest: (mergeRequestWorkspaceId) => set({ dialog: "mergeRequest", mergeRequestWorkspaceId }),
     setMergeRequestDraft: (workspaceId, draft) => set((state) => ({ mergeRequestDrafts: { ...state.mergeRequestDrafts, [workspaceId]: draft } })),
-    workThreadType: "work",
-    switchWorkThreadType: (workThreadType) => {
-      if (get().workThreadType === workThreadType) return;
-      set((state) => ({
-        workThreadType,
-        scope: state.scope.type === "all-todos" ? state.scope : { type: "all-work-threads" },
-        activeWorkspaceId: null,
-        projectFilter: null,
-        workThreadFilter: null,
-        focusMode: false
-      }));
-    },
-    revealWorkThreadType: (workThreadType) => set({ workThreadType }),
     workThreadDraft: null,
+    workThreadPlanDraftKey: null,
+    workThreadPlanDrafts: {},
     workThreadCreation: null,
+    confirmPauseOnPlanPrevious: true,
+    setConfirmPauseOnPlanPrevious: (confirmPauseOnPlanPrevious) => set({ confirmPauseOnPlanPrevious }),
     beginWorkThreadDraft: (workThreadDraft) => set((state) => ({ workThreadDraft: state.workThreadDraft ?? workThreadDraft })),
     setWorkThreadDraft: (workThreadDraft) => set({ workThreadDraft }),
+    openWorkThreadPlanDraft: (key, draft) => {
+      useOnboardingStore.getState().setDialog(null);
+      set((state) => ({ dialog: "workThread", workThreadPlanDraftKey: key, workThreadPlanDrafts: { ...state.workThreadPlanDrafts, [key]: draft } }));
+    },
+    setWorkThreadPlanDraft: (key, draft) => set((state) => {
+      const workThreadPlanDrafts = { ...state.workThreadPlanDrafts };
+      if (draft) workThreadPlanDrafts[key] = draft;
+      else delete workThreadPlanDrafts[key];
+      return { workThreadPlanDrafts };
+    }),
     setWorkThreadCreation: (workThreadCreation) => set({ workThreadCreation }),
     scope: { type: "all-workspaces" },
     projectFilter: null,
@@ -110,24 +126,29 @@ export const useWorkbenchStore = create<WorkbenchState>()(
     sidebarWidth: 240,
     sidebarView: "workspace",
     setSidebarView: (sidebarView) => set({ sidebarView }),
+    sidebarTab: "workThreads",
+    setSidebarTab: (sidebarTab) => set({ sidebarTab }),
     workspaceDocumentCollapsed: false,
     workspaceDocumentWidth: 1 / 3,
     setWorkspaceDocumentCollapsed: (workspaceDocumentCollapsed) => set({ workspaceDocumentCollapsed }),
     setWorkspaceDocumentWidth: (ratio) => set({ workspaceDocumentWidth: Number.isFinite(ratio) ? Math.min(0.65, Math.max(0.2, ratio)) : 1 / 3 }),
-    focusMode: false,
     expandedThreadIds: [],
-    collapsedSidebarSections: { pinned: false, workThreads: false, workspaces: false },
     sessionCreateRequests: [],
     setupProjectTarget: null,
     dialog: null,
     finishThreadId: null,
+    pendingThreadId: null,
+    editingPlan: false,
+    openPendingWorkThread: (pendingThreadId, editingPlan = false) => set({ dialog: "pendingThread", pendingThreadId, editingPlan }),
     deleteWorkspaceId: null,
     openDeleteWorkspace: (deleteWorkspaceId) => set({ dialog: "deleteWorkspace", deleteWorkspaceId }),
     openFinishWorkThread: (finishThreadId) => set({ dialog: "finishThread", finishThreadId }),
+    configurationThreadId: null,
     workspaceDialogThreadId: null,
-    showAllWorkspaces: () => set({ scope: { type: "all-workspaces" }, projectFilter: null, workThreadFilter: null, activeWorkspaceId: null }),
+    showOnboarding: () => { useOnboardingStore.getState().setDialog(null); set({ scope: { type: "onboarding" }, activeWorkspaceId: null, dialog: null, settingsOpen: false }); },
+    showAllWorkspaces: () => set({ scope: { type: "all-workspaces" }, projectFilter: null, workThreadFilter: null, activeWorkspaceId: null, sidebarTab: "workspaces" }),
     showAllProjects: () => set({ scope: { type: "all-projects" }, projectFilter: null, workThreadFilter: null, activeWorkspaceId: null }),
-    showAllWorkThreads: () => set({ scope: { type: "all-work-threads" }, projectFilter: null, workThreadFilter: null, activeWorkspaceId: null }),
+    showAllWorkThreads: () => set({ scope: { type: "all-work-threads" }, projectFilter: null, workThreadFilter: null, activeWorkspaceId: null, sidebarTab: "workThreads" }),
     showAllTodos: () => set({ scope: { type: "all-todos" }, projectFilter: null, workThreadFilter: null, activeWorkspaceId: null }),
     showAllDevices: () => set({ scope: { type: "all-devices" }, projectFilter: null, workThreadFilter: null, activeWorkspaceId: null }),
     setProjectFilter: (projectFilter) => set({
@@ -140,11 +161,12 @@ export const useWorkbenchStore = create<WorkbenchState>()(
       activeWorkspaceId: workspaceId ?? null,
       projectFilter: null,
       workThreadFilter,
+      sidebarTab: "workThreads",
       expandedThreadIds: state.expandedThreadIds.includes(workThreadFilter) ? state.expandedThreadIds : [...state.expandedThreadIds, workThreadFilter]
     })),
     openWorkspace: (workspace) => {
       if (workspace.workThreadId) get().setWorkThreadFilter(workspace.workThreadId, workspace.id);
-      else set({ scope: { type: "all-workspaces" }, projectFilter: null, workThreadFilter: null, activeWorkspaceId: workspace.id });
+      else set({ scope: { type: "all-workspaces" }, projectFilter: null, workThreadFilter: null, activeWorkspaceId: workspace.id, sidebarTab: "workspaces" });
     },
     setActiveWorkspace: (activeWorkspaceId) => set({ activeWorkspaceId }),
     setActiveSession: (workspaceId, id) => set((state) => {
@@ -155,15 +177,10 @@ export const useWorkbenchStore = create<WorkbenchState>()(
     }),
     setSidebarCollapsed: (sidebarCollapsed) => set({ sidebarCollapsed }),
     setSidebarWidth: (sidebarWidth) => set({ sidebarWidth: Math.min(340, Math.max(184, sidebarWidth)) }),
-    enterFocusMode: () => set({ focusMode: true }),
-    exitFocusMode: () => set({ focusMode: false }),
     toggleThreadExpanded: (id) => set((state) => ({
       expandedThreadIds: state.expandedThreadIds.includes(id)
         ? state.expandedThreadIds.filter((item) => item !== id)
         : [...state.expandedThreadIds, id]
-    })),
-    toggleSidebarSection: (section) => set(({ collapsedSidebarSections }) => ({
-      collapsedSidebarSections: { ...collapsedSidebarSections, [section]: !collapsedSidebarSections[section] }
     })),
     requestSessionCreate: (workspaceId, kind) => set((state) => ({
       sessionCreateRequests: [...state.sessionCreateRequests, { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, workspaceId, kind }]
@@ -171,19 +188,19 @@ export const useWorkbenchStore = create<WorkbenchState>()(
     acknowledgeSessionCreateRequest: (id) => set((state) => ({
       sessionCreateRequests: state.sessionCreateRequests.filter((request) => request.id !== id)
     })),
-    openDialog: (dialog) => set({ dialog }),
-    openWorkspaceDialog: (workThreadId) => set({ dialog: "workspace", workspaceDialogThreadId: workThreadId ?? null }),
-    openSetupProject: (projectId, deviceId) => set({ dialog: "setupProject", setupProjectTarget: { projectId, deviceId } }),
-    closeDialog: () => set({ dialog: null })
+    openDialog: (dialog) => { useOnboardingStore.getState().setDialog(null); set({ dialog, workThreadPlanDraftKey: null }); },
+    openWorkspaceDialog: (workThreadId) => { useOnboardingStore.getState().setDialog(null); set({ dialog: "workspace", workspaceDialogThreadId: workThreadId ?? null }); },
+    openSetupProject: (projectId, deviceId) => { useOnboardingStore.getState().setDialog(null); set({ dialog: "setupProject", setupProjectTarget: { projectId, deviceId } }); },
+    closeDialog: () => { useOnboardingStore.getState().setDialog(null); set({ dialog: null, workThreadPlanDraftKey: null }); }
   }), {
     name: "superthread-workbench",
     storage: createJSONStorage(() => typeof window === "undefined" ? memoryStorage : window.localStorage),
     merge: (persisted, current) => {
-      const saved = persisted as Partial<WorkbenchState> | undefined;
-      return { ...current, ...saved, sidebarView: saved?.sidebarView === "activity" ? "activity" : "workspace" };
+      const { collapsedSidebarSections: _legacySections, workThreadType: _legacyThreadType, ...saved } = (persisted ?? {}) as Partial<WorkbenchState> & { collapsedSidebarSections?: unknown; workThreadType?: unknown };
+      return { ...current, ...saved, sidebarView: saved.sidebarView === "activity" ? "activity" : "workspace", sidebarTab: saved.sidebarTab === "workspaces" ? "workspaces" : "workThreads", confirmPauseOnPlanPrevious: saved.confirmPauseOnPlanPrevious !== false };
     },
     partialize: (state) => ({
-      workThreadType: state.workThreadType,
+      confirmPauseOnPlanPrevious: state.confirmPauseOnPlanPrevious,
       scope: state.scope,
       projectFilter: state.projectFilter,
       workThreadFilter: state.workThreadFilter,
@@ -192,9 +209,9 @@ export const useWorkbenchStore = create<WorkbenchState>()(
       sidebarCollapsed: state.sidebarCollapsed,
       sidebarWidth: state.sidebarWidth,
       sidebarView: state.sidebarView,
+      sidebarTab: state.sidebarTab,
       workspaceDocumentCollapsed: state.workspaceDocumentCollapsed,
       workspaceDocumentWidth: state.workspaceDocumentWidth,
-      collapsedSidebarSections: state.collapsedSidebarSections,
       expandedThreadIds: state.expandedThreadIds
     })
   })

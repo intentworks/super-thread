@@ -1,14 +1,20 @@
 # Workspace Runtime MVP Spec
 
-应用固定使用深色主题，不提供浅色主题或跟随系统的选项；原生窗口与对话框、界面控件、提示消息和应用生成的 Markdown 预览均保持深色。参考 Codex 使用中性灰层次、柔和边界与圆角选中态。正文为 14px，侧栏导航为 13px，文档为 16px / 1.75 行高，阅读区域最大宽度 840px；工作区工具栏保持紧凑尺寸。侧栏上方 All xxx 导航固定，下方 Pinned、Work Threads 与 Workspaces 共用独立滚动区域，Settings 固定在底部。完整颜色与尺寸规范见 `docs/mac-native-ui-framework.md` 第 15 节。
+## 新用户入门引导
+
+全新安装首次成功加载数据后进入中文四步入门页：Device → Project → Work Thread → Workspace。远程 SSH Device 为主要路径，本机为次要入口；设备保存后须连接验证成功才继续，Codex 记录安装结果不影响已验证的 SSH 连接。Project 默认使用所选 Device，可导入普通目录、Git 仓库或 Clone，也可复用已有项目在该设备上的 checkout。Work Thread 定义与 Workspace 配置复用现有创建向导，最终一起提交；定义未提交时标为“已定义，待创建”，整个批次与默认 Terminal 全部初始化后才显示完成，提供打开 Terminal 的入口。
+
+只有不存在远程设备、项目、checkout、线程、Workspace、Session 和独立 TODO 且没有引导记录时自动展示；已有用户不自动进入。引导进度及关联 ID 在 renderer 本机持久化，不混入领域快照，也不保存凭据或表单内容。暂时离开后侧栏保留继续入口；明确跳过或完成后不自动展示，Settings 可重新打开。已关联对象失效时未完成引导回到缺失步骤。关闭创建弹窗保留本次运行内草稿，退出应用不恢复未提交配置；已创建线程与工作区保留，重启后可为该线程补齐工作区。创建失败沿用现有修正、重试与不重复创建规则。离开引导后异步完成不会抢占当前页面。
+
+应用固定使用深色主题，不提供浅色主题或跟随系统的选项；原生窗口与对话框、界面控件、提示消息和应用生成的 Markdown 预览均保持深色。参考 Codex 使用中性灰层次、柔和边界与圆角选中态。正文为 14px，侧栏导航为 13px，文档为 16px / 1.75 行高，阅读区域最大宽度 840px；工作区工具栏保持紧凑尺寸。侧栏标题栏下通过 Work Threads / Workspaces Tab 切换独立列表，不提供分组折叠。各 Tab 的 All threads / All workspaces 及新建入口独立，切换仅改变侧栏内容，保留当前 Doc、Workspace 和 Terminal，记忆 Tab 选择和各列表滚动位置。Todos、Projects、Devices 与 Settings 固定在底部，Activity 视图也保留。Todos 显示全部未完成 TODO 的数量，其余底部入口不展示总数。不设 Browse 菜单或独立 Pinned 区域。完整颜色与尺寸规范见 `docs/mac-native-ui-framework.md` 第 15 节。
 
 侧栏选中态只高亮当前打开的条目：打开 Workspace 时，仅工作区行使用圆角选中背景，父级 WorkThread 保持透明底色并加强名称与图标；打开线程文档时，才高亮线程行。当前条目提供 `aria-current="page"`，保留常规字重、键盘焦点环及独立的悬停反馈。
 
 首次读取应用快照失败且重试耗尽时，启动动画退出，显示可复制的错误说明与 Reload 操作；恢复后重新加载可进入正常工作台。错误页面仍保留窗口拖动区与 no-drag 控件。
 
-All work threads 中点击整条记录打开文档，列表不显示 Terminal 或重复的 Doc 按钮；Restore 与 More 保持独立操作。Finish / Archive / Delete 位于 More 菜单，Archived 列表保留 Restore。文档抽屉作为内容区右侧覆盖层打开，宽度为 Work Threads 内容区的 2/3，不挤压或隐藏底层列表；所有窗口宽度均采用相同布局。底层 Work Threads 标题与列表保持尺寸、位置和滚动，打开期间设为 inert / aria-hidden，并由页面内遮罩拦截点击；点击露出的底层页面、关闭按钮或 Escape 均收起抽屉，底层操作不会同时触发；遮罩悬停显示普通箭头，按下时保持原遮罩背景，不继承普通按钮的按下填充或闪白。resize 不重建编辑器。文档抽屉在固定布局宽度下用 220ms 位移动画从右侧滑入、关闭时向右滑出；退出期间保持挂载并设为 inert / aria-hidden，动画完成后清理详情、恢复列表滚动和焦点。关闭立即触发既有自动保存，不等待动画完成；快速关闭/重开沿同一动画进度反向播放，resize 不重播入场。减少动态效果时直接切换。
+All work threads 中点击整条记录打开文档，列表不显示 Terminal 或重复的 Doc 按钮；Reopen 与 More 保持独立操作。Pending / Finish / Delete 位于 More 菜单，Finished 列表保留 Reopen。文档抽屉作为内容区右侧覆盖层打开，宽度为 Work Threads 内容区的 2/3，不挤压或隐藏底层列表；所有窗口宽度均采用相同布局。底层 Work Threads 标题与列表保持尺寸、位置和滚动，打开期间设为 inert / aria-hidden，并由页面内遮罩拦截点击；点击露出的底层页面、关闭按钮或 Escape 均收起抽屉，底层操作不会同时触发；遮罩悬停显示普通箭头，按下时保持原遮罩背景，不继承普通按钮的按下填充或闪白。resize 不重建编辑器。文档抽屉在固定布局宽度下用 220ms 位移动画从右侧滑入、关闭时向右滑出；退出期间保持挂载并设为 inert / aria-hidden，动画完成后清理详情、恢复列表滚动和焦点。关闭立即触发既有自动保存，不等待动画完成；快速关闭/重开沿同一动画进度反向播放，resize 不重播入场。减少动态效果时直接切换。
 
-All work threads 的 Last update 使用本机时区，按 `yyyy-MM-dd HH:mm` 显示文档更新时间（未编辑时使用创建时间）。归档记录额外显示 `Duration Nd`，从原始 `createdAt` 到当前 `archivedAt`，每 24 小时计一天并向下取整，不足一天显示 `<1d`；悬停可查看起止时间。缺失、无效或早于创建时间的归档时间不显示时长。恢复后继续使用现有 active 年龄提醒，再次归档以新的归档时间计算。
+All work threads 的 Last update 使用本机时区，按 `yyyy-MM-dd HH:mm` 显示文档更新时间（未编辑时使用创建时间）。Pending 和 Finished 显示冻结的累计 Active 时长，连续 24 小时计一天并向下取整，不足一天为 `<1d`；Finished 另显示结束时间，推算历史时间标注 estimated。无法确定的时长不显示。
 
 Doc 使用40px单行标题栏与32px Document/Todos 切换栏，保存反馈与关闭/返回始终可见。WorkThread 名称区域可按住拖动整个窗口，独立文档页与文档抽屉保持一致；按钮与正文编辑区保持 no-drag。普通年龄并入切换栏；提醒及强提醒仍在标题下显示完整文字和语义色。格式通过 Document 的提示说明，正文仍为16px且保持原自动保存与错误重试行为。
 
@@ -308,6 +314,18 @@ interface Device {
 }
 ```
 
+远程设备新增与编辑支持三种 SSH 认证方式：
+
+- **SSH config / Agent**（默认）：Host 可填 `dev3-cuda` 这样的本机 `~/.ssh/config` 别名，User 与 Port 可留空，分别沿用 OpenSSH 配置与默认值；不强行覆盖为本机用户名或 22。显式填写时覆盖对应配置，保留 ProxyJump、ForwardAgent 等既有配置。
+- **Password**：填写 User 与密码；使用 OpenSSH password 认证，不自动回答 MFA / keyboard-interactive 挑战。编辑同一连接时留空保留已存密码；修改 Host、User、Port 或认证方式后需重新输入。
+- **Private key**：填写 User，通过本机原生文件选择器选择私钥（可显示隐藏的 `.ssh` 目录），可填加密私钥的 passphrase；只保存本机文件路径，不复制或上传私钥。公开的 `.pub` 文件不能作为私钥选择。
+
+远程设备编辑表单的 Save & Connect 在保存后主动检查 SSH 连通性，检查期间保持提交忙碌状态；卡片按实际结果显示 Online / Offline。连接失败仍保留已保存的配置，并显示连接失败提示，不把保存或端口转发启动当作设备连接成功。
+
+密码与 passphrase 由主进程通过 Electron safeStorage 加密，独立原子保存到 `ssh-credentials.json`（0600），密文绑定 Host、User、Port、认证方式及私钥路径。领域快照和 renderer 查询仅包含不可用于取回明文的 credential ID；凭据输入不进入 localStorage、查询缓存、命令参数、终端输出、日志或临时文件。加解密不可用时报错，不回退明文。关闭表单即清除未提交的密码/passphrase。替换认证或删除设备时删除旧凭据。
+
+所有应用内部 SSH 执行（状态检查、文件/Git、采集器、内嵌终端及隧道重连）复用相同认证参数。主进程通过私有 Unix socket 的 askpass broker 向 OpenSSH 提供密码/passphrase，helper 不含秘密；只响应当前目标或所选私钥的精确提示，不将目标凭据交给 ProxyJump 跳板或主机信任提示。首次连接请先在系统终端连接并核验主机密钥；有保存凭据时强制验证 known_hosts，不自动信任未知或已更换的服务器。
+
 ---
 
 # 6. Device Runtime
@@ -480,34 +498,63 @@ Runtime 首先验证目录存在且可访问，并通过所属 Device 上的 `pw
 
 WorkThread 是组织 Workspace 的顶级对象，不是 Task、Workflow 或执行状态。
 
-### Work / Life 类型
+### 提前规划和前后顺序
 
-- WorkThread 固定支持 `work` / `life`，UI 显示 Work / Life。可选 `type` 缺失、null 或空字符串时按 Work 读取；不补写旧记录、不提升快照 schema、不执行迁移。新建输入省略类型仍兼容 Work；显式输入仅接受这两个固定值。
-- 侧栏最上方原应用图标位置提供 Work / Life 文字下拉，移除应用图标及 Work Threads 标题下的分段按钮。触发器显示当前类型与小箭头，圆角浮层以勾选标明当前项；支持 Enter / Space 打开和选择、方向键及 Home / End 导航、Escape 关闭并恢复焦点、Tab 离开与点击外部关闭，保留交通灯安全区和 no-drag 控件。默认 Work，本机记住上次选择；切换只显示该类型的活跃线程，置顶、拖动与 Option+↑/↓ 均在当前类型内操作。All work threads 与 All todos 的内容及侧栏计数同步按类型筛选；项目、设备、All workspaces 与独立 Workspace 不受此筛选影响。
-- 切换类型进入该类型的 All work threads，关闭线程详情/抽屉并触发现有文档保存；在 All todos 内切换则留在 TODO 汇总。切换不终止 PTY、不清除创建草稿或线程展开状态。列表搜索/项目/时间/状态筛选在切换类型时恢复默认值，避免新类型被旧筛选隐藏。打开全局 workspace 总览中的线程 Workspace 时，侧栏自动显示其所属类型。
-- 新建向导第一步提供 Type，默认取当前侧栏类型；关闭并重开保留草稿的原类型，确认页展示类型。创建开始后锁定类型，失败重试保持已创建线程的类型；完成并打开线程时显示相应类型。
-- 侧栏线程右键菜单和 All work threads 的 More 提供 Move to Life / Work，支持活跃与归档线程。独立 typed bridge `setWorkThreadType({ id, type })` 经主进程校验并串行保存，仅修改类型与 `updatedAt`，保留文档、TODO、置顶、排序、Workspace 和 Session；创建中或 Finish 中禁止修改。当前打开的线程被移动时仍保持打开，侧栏跟随显示新类型；列表中的条目移出当前筛选范围。名称继续跨类型全局唯一。
+- New Work Thread 默认 Start now，保留现有三步创建和入门引导。Plan for later 使用两步向导，先填写名称、Doc 和前序关系，再按需配置 Workspace。第二步的 Projects & devices 默认折叠，可按需展开编辑或导入关联，也可直接保存计划。Planned 表示尚未开始，允许写 Doc、添加 TODO、置顶和搜索，不启动终端、不计时、不提醒。首次进入 Active 后按配置创建 Workspace。
+- 在未结束线程的 Doc、侧栏右键或列表 More 选择 Plan next work thread，可预填当前线程为前序。独立 Doc 和抽屉中的 Plan next 入口都使用带悬停提示的图标按钮。连续建立 A → B → C，也可让 B、C 同时等待 A。后续列表由当前等待关系反查，点击可打开对应 Doc。每个线程分别保留 Plan next 和 Plan previous 草稿，与 New Work Thread 向导独立。草稿按发起线程 ID 和计划方向关联，修改前序选择后仍从原入口恢复。草稿保留名称、内容和环境配置，保存成功或放弃时仅清除当前草稿。新线程的两个入口各自从新草稿开始。草稿仅在当前应用运行期间保留。
+- Planned 与 Pending 均可选择一个未结束的前序，也可独立手动激活。挂起时可同时设置说明与前序。通过 Edit plan 或 Edit note & plan 更换或清除前序。禁止自引用、间接循环和删除仍有等待者的前序。计划按线程 ID 保存，重命名不影响关联。
+- 默认手动激活。前序 Finish 选择 Completed 时，可逐项勾选手动后续，自动后续默认勾选且不可取消。全部清理成功后，主进程在同一事务内保存前序完成记录和直接后续的激活时间。仅激活勾选和自动的线程，后续的后续仍需等待。不自动切换当前页面。配置了 Workspace 的 Planned 后续在事务提交后开始创建。
+- 未勾选的手动后续保持原状态，前序为 Finished 且结果为 Completed 才能 Start 或 Continue。取消、历史结果未知、重开及清理失败均不满足条件，可编辑计划解除等待。激活或结束等待中的线程会清除其前序关系，重开前序不重复激活已开始的线程。原有 Pending 工作区、终端、累计时间及说明保留。
+- `createWorkThread` 省略 `plan` 立即开始，传 `null` 创建独立计划，传 `{ predecessorId, mode: "manual" | "automatic" }` 创建有前序的计划。批量创建 Workspace 的接口不接收计划。新增 `startWorkThread(id)` 和 `setWorkThreadPlan({ id, plan, note? })`，后者允许用 null 清除前序。旧快照无需补写。
+
+### 工作环境与前序插入
+
+- Configuration 支持名称、类型、等待关系、多个已准备的 Project × Device 组合及 Planned 的 Workspace 配置。项目筛选包含关联 checkout。关联本身不启动任何进程。Workspace 配置复用现有目录模式、名称、基础分支和可选链接，普通目录仅允许 main。Doc 的 Configuration 入口位于内容切换栏右侧，只显示带悬停提示的图标。Planned 的 Edit plan 可同时修改等待关系与 Workspace，包括新增、修改和移除，提交时一起保存。Projects & devices 默认折叠。Doc 保留创建进度与错误操作。
+- Plan previous / Plan next 复制当前线程显式关联和真实 Workspace 使用的 checkout，按 ID 去重。配置独立修改，不复制旧 Workspace、分支、链接或进程。也可显式导入前序的关联。旧线程由实际 Workspace 推导，历史 projectIds 不推断设备。
+- 插入前序 X 时，A → B 变为 A → X → B，X 承接 B 原来的等待关系和模式，B 对 X 默认手动，可选自动。B 为 Active 时，点击 Save plan 后先确认将 B 转为 Pending，已有终端和程序继续运行。返回或关闭确认保留草稿。确认时勾选 Don’t ask again 并成功保存后，本机后续此类操作直接提交。可在 Settings → Work threads → Confirmations 重新开启提示。创建、挂起和改链一次提交，校验失败全部不生效。Finished 不提供插入入口。
+- WorkThread 可选 environment 保存 checkoutIds 和未执行的 workspaces，provisioning 保存已完成数量、当前预留 Workspace ID 和错误。createWorkThread 支持 environment 和 insertBefore，configureThread 支持 save、retry、discard。仅 Planned 允许预配置，Active / Pending 可维护关联。被未执行配置引用的 Project 不允许删除，删除仅有关联的 Project 同步清理关联。
+- 手动 Start、前序 Completed 自动激活及 Finish 勾选共用同一首次激活逻辑。计时与待执行清单原子提交，主进程在提交后逐项创建，每项启动一个默认 Terminal。不同线程独立执行，不占用立即创建向导。每项成功后从清单移除。Continue / Reopen 不重新创建。
+- 创建失败保留 Active、已完成项和原前序的完成结果。错误显示在 Doc，可编辑重试或放弃剩余项。创建中禁止挂起、结束和删除；失败时先重试或放弃。重启核对预留 ID、工作区及 Session，未确定项暂停等待检查，残留工作区先经现有安全删除流程处理，不盲目重建或清理目录。
+
+### 生命周期、Pending 与计时（schema 20）
+
+- 支持 Planned（未开始）、Active（进行中）、Pending（挂起）、Finished（结束）。Planned → Start → Active；Active → Pending，Pending → Continue → Active；Active 或 Pending → Finish → Finished；Finished → Reopen → Active。Finished 与 Completed 结果不同，Finish 仍提供 Completed / Cancelled。
+- Pending 从侧栏菜单、列表 More 和 Doc 标题栏进入，弹窗提供可选的阻塞说明（最多 5,000 字符，保留空白）。说明独立于 Doc。保留 Workspace、Session 和标签，不停止程序、不修改目录；当前打开页继续显示。保存失败保持原状态。
+- 侧栏 Work Threads Tab 合并显示 Active、Planned 与 Pending，不设状态分组标题。Pending 统一排在 Active 和 Planned 下方。上方与底部各自按置顶优先及已保存的线程顺序排列。Active 使用线程图标与时长；Pending 使用柔和的暂停图标及稍淡文字，悬停／无障碍名称说明状态和阻塞说明。Planned 与 Pending 在侧栏均以单行显示。Pending 的已有 Workspace 可通过 Doc 的 Open 打开，不自动 Continue。仅 Active 支持拖动及 Option+↑/↓ 排序。Continue 后按原置顶、排序和展开偏好显示，不自动打开或启动终端。Finished 通过 All threads 进入。
+- Pending Doc 和 Workspace 显示中性状态条、冻结时长、等待时间、说明、Continue 和 Edit note & plan；Doc 顶部操作栏统一提供 Open：只有一个 Workspace 时直接打开，多个时弹出带项目／设备上下文的选择列表，点击目标即打开；取消保留当前页，没有 Workspace 时禁用。打开前保存 Doc 并复核归属，不自动 Continue；正文不再逐个平铺 Workspace 按钮。最近一次挂起起止和说明在 Continue / Finish 后保留。Pending 列表按最近挂起排序，其余列表按文档更新时间；五个筛选项共享名称／Doc 搜索、项目和时间筛选。
+- `elapsedMs` 保存已结算 Active 时间，`activeSince` 保存当前 Active 区间起点；展示为累计值加当前区间，Pending / Finished 只展示累计值。状态、时间和说明经主进程串行原子保存；前端不持久化计时 tick。无效旧时间不伪造时长，未来起点当前增量按零计算。
+- Doc 与 TODO 可在 Pending 继续编辑和新增，不自动 Continue。All todos 保留所有状态、未完成计数和 Pending / Finished 标签，选择器可选 Active、Planned 或 Pending。新建 Workspace、Terminal、Codex Resume、Browser / File Preview 标签以及显式重启终端要求 Active；已有终端的输入、输出、resize、关闭与正常启动恢复机制不因 Pending 改变。Activity 保留真实程序活动并标注 Pending。
+- Pending 与 Workspace／Terminal 初始化、Finish、Workspace 删除、MR 发布互斥；重复状态请求不能重复结算或覆盖挂起说明。Continue 和 Reopen 使用各自明确的源状态，禁止错误转换。状态变化不改 `documentUpdatedAt`。
+- schema 19 及更早的 Archived 全部转为 Finished，累计时长为创建至有效 archivedAt；缺失时优先 completion.finishedAt 再 updatedAt，并标注估算；无法确定时隐藏时长。保留已有完成结果，无结果不伪造 Completed。Active 以原 createdAt 初始化计时。
+- 迁移在 runtime 恢复之前执行：收集旧 Archived 的 Workspace ID，将项目去重保留到 projectIds，保留已有删除证据，再从快照移除这些 Workspace、Session、BrowserTab、FilePreviewTab。保留 Project、Device、Connection、Checkout、Doc、TODO、Codex、Changes；历史 Workspace 引用允许指向已移除的记录。
+- 迁移仅改 metadata，禁止目录／分支／Git worktree 清理、SSH、PTY 启动或进程终止。升级前快照以 `.before-v20.bak` 备份，既有备份不覆盖；新快照原子保存失败则停止启动，重试幂等。前端丢弃失效 Workspace／标签选择。原目录不再归这些记录管理，Reopen 不自动收编或清理。
+- 窄 typed bridge：`pendingWorkThread({ id, note?, plan? })`、`updateWorkThreadPendingNote({ id, note? })`、`continueWorkThread(id)`、`reopenWorkThread(id)`；输入严格校验。Finish 支持可选的 startThreadIds。
+
+### 线程和 TODO 汇总
+
+- 侧栏、All threads 和 All todos 使用统一的线程列表。Todos 未完成计数包含所有线程及独立 TODO。
+- 快照 schema 21 移除旧 Work / Life 分类字段，保留所有线程、文档、TODO、排序、置顶及工作区关联。
 
 ### 定义模板与时长提醒
 
-- New work thread 使用三步向导：填写名称与 Markdown → 配置至少一个 Workspace（可多个）→ 确认并创建。内容预填可编辑模板，默认包含「目标、范围、完成标准」及引导文字，允许修改或清空。模板仅初始化新草稿，不覆盖已有草稿。
+- New work thread 立即开始时使用三步向导：填写名称与 Markdown → 配置至少一个 Workspace（可多个）→ 确认并创建。内容预填可编辑模板，默认包含「目标、范围、完成标准」及引导文字，允许修改或清空。模板仅初始化新草稿，不覆盖已有草稿。
 - 向导仅选择已存在 checkout 的 Project × Device；缺少时提示先到项目管理准备。每项复用独立 Workspace 的类型、名称、基础分支、可选链接表单。提交前检查线程重名、已有及批内 Workspace 名称冲突、checkout 可用性和同线程内的 main 重复；跨线程共用主目录时在配置及确认页显示非阻断提醒。
 - 主进程按稳定操作 ID 与配置项 ID 管理单个运行时创建流程：先原子保存名称与正文并返回真实 thread ID，再依次创建 Workspace。所有 Workspace 及默认 Terminal 初始化成功才提示整体完成；弹窗可见时打开 Doc 并展开线程，弹窗已关闭时仅通知，不切换页面。
 - 某项失败暂停后续创建，保留成功项，允许修改失败及未执行项再继续；成功项锁定，重试不重复创建线程、Workspace 或终端，也不覆盖已保存的 Doc。单项失败沿用 Workspace 回滚；若回滚残留记录，显示记录与错误，删除残留前禁止重试。
-- 关闭、Escape 或点击遮罩保留草稿和进度；创建中关闭弹窗不取消主进程操作，再次点击 New Work Thread 恢复。运行时只保留一个未结束向导，运行中禁止放弃及删除/归档对应线程，相关 Workspace 也不能删除。未提交可 Discard draft；暂停时可 Discard remaining，保留已创建实体。完全退出应用后仅保留已创建实体，不持久化向导配置或自动继续。
-- Settings 可从侧栏底部、应用菜单及 `Cmd+,` 打开，编辑模板与两个提醒阈值，提供保存、取消、恢复默认。恢复默认仅修改设置草稿，保存后生效；空模板有效。模板更新仅影响之后打开的创建弹窗，不覆盖已有 Doc 或正在填写的创建内容。
+- 关闭、Escape 或点击遮罩保留草稿和进度；创建中关闭弹窗不取消主进程操作，再次点击 New Work Thread 恢复。运行时保留一个独立的 New Work Thread 向导草稿及其创建进度，运行中禁止放弃及删除/结束对应线程，相关 Workspace 也不能删除。未提交可 Discard draft；暂停时可 Discard remaining，保留已创建实体。完全退出应用后仅保留已创建实体，不持久化向导配置或自动继续。
+- Settings 可从侧栏底部、应用菜单及 `Cmd+,` 打开独立页面。左侧菜单按 Work threads、Code hosting、Getting started 分类，右侧显示所选内容；左侧分类菜单上方提供 `Back` 按钮，回到进入前的主界面，保留 scope、Workspace、Terminal 选择和主界面列表状态。Settings 页面状态不持久化。模板与两个提醒阈值归入 Work threads，底部固定保存、取消、恢复默认操作。保存成功后留在设置页面，分类切换保留模板与提醒草稿，返回或取消丢弃未保存草稿。恢复默认仅修改设置草稿，保存后生效；空模板有效。模板更新仅影响之后打开的创建弹窗，不覆盖已有 Doc 或正在填写的创建内容。
 - 应用设置保存在 `AppSnapshot.settings`：`workThreadTemplate`、`workThreadReminderDays`、`workThreadStrongReminderDays`，模板上限与 Doc 同为 2,000,000 字符且不裁剪空白；两个阈值须为正安全整数，且加强阈值大于首次阈值。默认 3 天／7 天。快照 schema 15 为旧快照补充默认设置，不修改既有 WorkThread、文档、TODO 或运行数据。
-- 时长从最初 `createdAt` 起按连续 24 小时累计，不因编辑、重命名、置顶、归档或恢复而重置。仅 active 条目展示时长与提醒；恢复后包括归档期间的时间。未来创建时间按零计算，无效时间不显示提醒。每分钟及窗口重新聚焦时刷新，修改阈值立即更新展示。
-- 侧栏显示 `<1d`、`3d` 等紧凑时长，列表显示完整时长，悬停可查看创建时间与建议；Doc 页面和列表 Doc 抽屉同时显示时长与达到阈值后的非阻断建议：检查完成标准，及时 review、合并及收尾，或拆分剩余工作。使用语义色与文字／图标共同区分中性、首次提醒和加强提醒。排序仍遵循原有规则。
-- 不增加通知弹窗、自动归档、自动拆分、review 状态或自动 Git 操作。描述直接使用已有文档的搜索能力，不另设独立描述字段。
+- 时长按 Active 区间的自然经过时间累计，Pending 和 Finished 均冻结；退出应用不暂停 Active，重命名、编辑、置顶不改变计时。Continue / Reopen 开启新的 Active 区间并沿用累计值。仅 Active 展示基于累计值的 3 天／7 天提醒；每分钟及窗口重新聚焦刷新。
+- 侧栏显示 `<1d`、`3d` 等紧凑时长，列表显示完整时长，悬停可查看创建时间与建议；独立 Doc、列表详情和 Workspace 文档抽屉仅显示时长图标，悬停或键盘聚焦时查看时长及达到阈值后的建议：检查完成标准，及时 review、合并及收尾，或拆分剩余工作。使用语义色与文字／图标共同区分中性、首次提醒和加强提醒。排序仍遵循原有规则。
+- 不增加通知弹窗、自动结束、自动拆分、review 状态或自动 Git 操作。描述直接使用已有文档的搜索能力，不另设独立描述字段。
 - Typed bridge 增加 `saveSettings(AppSettings): Promise<void>` 与 `settings` 菜单动作；`createWorkThread` 输入支持可选 `content`，省略时保持空文档兼容行为，返回真实 thread ID。新增 `submitWorkThreadCreation`、`workThreadCreation`、`discardWorkThreadCreation` 与进度订阅；配置项禁止传入归属线程 ID。IPC 输入在主进程校验，设置及创建使用现有串行原子保存机制。
 
 ```ts
 interface WorkThread {
   id: string
   name: string
-  type?: "work" | "life" | "" | null // missing/empty values read as Work
-  status: "active" | "archived"
+  status: "planned" | "active" | "pending" | "finished"
+  plan?: { predecessorId: string; mode: "manual" | "automatic" }
   pinned: boolean
   sidebarOrder?: number
   document?: string
@@ -517,49 +564,55 @@ interface WorkThread {
   completion?: { outcome: "completed" | "cancelled"; note: string; finishedAt: Date } // last successful Finish
   createdAt: Date
   updatedAt: Date
-  archivedAt?: Date
+  elapsedMs?: number
+  activeSince?: Date
+  lastPending?: { startedAt: Date; endedAt?: Date; note: string }
+  finishedAt?: Date
+  finishedAtEstimated?: boolean
+  timingUnknown?: boolean
 }
 ```
 
 规则：
 
-- 名称在 active 与 archived 范围内忽略大小写唯一。
-- 侧栏右键 WorkThread 可重命名；名称去除首尾空格后须为 1–80 个字符，且不得与 active 或 archived 的其他 WorkThread 重名。重命名只更新名称和 `updatedAt`，保留文档、Workspace 和 Session。
+- 名称在 active、planned、pending 与 finished 范围内忽略大小写唯一。
+- 侧栏右键 WorkThread 可重命名；名称去除首尾空格后须为 1–80 个字符，且不得与 active、planned、pending 或 finished 的其他 WorkThread 重名。重命名只更新名称和 `updatedAt`，保留文档、Workspace 和 Session。
 - 一个 Workspace 可以独立存在，也可以在创建时归属于一个活跃 WorkThread。旧快照保留原有关联。
-- 历史或创建中/失败后保留的 WorkThread 可以暂时为空，也可以包含多个 Workspace；新建向导要求至少配置一个 Workspace。
+- 历史或创建中/失败后保留的 WorkThread 可以暂时为空，也可以包含多个 Workspace；立即开始的向导要求至少配置一个 Workspace，Planned 允许暂不配置。
 - 点击 WorkThread 默认打开 Document 页；即使还没有 Workspace，也可以独立写文档。Document 不在侧栏单独显示，点击 WorkThread 名称即可进入；其下只显示 Workspace 入口，继续打开终端。
 - 每个 WorkThread 拥有一份 Markdown 文档，使用飞书式单栏所见即所得编辑器，输入 Markdown 标记时原地转换成标题、列表、引用、加粗等格式，无需切换编辑和预览；支持选中文字后的格式工具栏、斜杠块菜单、表格和撤销/重做。底层仍以 Markdown 自动保存。文档不属于任何 Project 或 Device 的仓库文件。
-- Doc 正文及链接预览浮层中的 HTTP(S) 链接单击后在应用内新建 Browser 标签，无需 Cmd/Ctrl。仅选择当前活跃 WorkThread 下 ready 的 Workspace：一个时直接打开并切换，多个时弹窗选择 Workspace（显示项目和设备），取消不创建标签；没有可用 Workspace 时提示先创建或修复，归档线程提示先恢复。打开失败保留文档和选择并显示错误，离开文档沿用自动保存。邮件链接仍调用系统邮件应用，页内锚点保持原行为，其他协议继续阻止；链接浮层的编辑、复制和删除操作保留。不自动识别裸文本网址，不复用已有同地址标签。
+- Doc 正文及链接预览浮层中的 HTTP(S) 链接单击后在应用内新建 Browser 标签，无需 Cmd/Ctrl。仅选择当前 active WorkThread 下 ready 的 Workspace：一个时直接打开并切换，多个时弹窗选择 Workspace（显示项目和设备），取消不创建标签；没有可用 Workspace 时提示先创建或修复，结束线程提示先恢复。打开失败保留文档和选择并显示错误，离开文档沿用自动保存。邮件链接仍调用系统邮件应用，页内锚点保持原行为，其他协议继续阻止；链接浮层的编辑、复制和删除操作保留。不自动识别裸文本网址，不复用已有同地址标签。
 - 文档在输入停止 500ms 后自动保存；切换页面或窗口失去焦点时立即保存，并显示保存中、已保存或保存失败。失败时保留本地恢复草稿并提供重试，不覆盖正在编辑的内容。
-- 文档随 WorkThread 本地持久化，归档、恢复和应用重启不清除文档；永久删除 WorkThread 同时删除文档。文档上限为 2,000,000 个字符，IPC 不裁剪 Markdown 空白。
+- 文档随 WorkThread 本地持久化，结束、恢复和应用重启不清除文档；永久删除 WorkThread 同时删除文档。文档上限为 2,000,000 个字符，IPC 不裁剪 Markdown 空白。
 - 每个 WorkThread 可管理每日 TODO，Document 与 Todos 在同一页面通过标签切换；All work threads 的文档抽屉也复用该界面。TODO 是本地清单，不包含执行、Agent 或 Workflow 状态。
-- 所属活跃 WorkThread 的 ready Workspace 在主界面右侧提供 Doc 抽屉，复用同一份 Document / Todos 与自动保存。默认展开，宽度为 Workspace 内容区的 1/3，与 Terminal 区域（包含标签栏）同顶同底并排显示；Workspace Header 不在抽屉高度内。标签栏右侧按钮可主动展开或收起，Doc 关闭按钮也可收起；收起时立即保存，Terminal 占满内容区，PTY 和标签选择保持。独立 Workspace 不显示 Doc。Focus 模式保留相同入口。
+- 所属活跃 WorkThread 的 ready Workspace 在主界面右侧提供 Doc 抽屉，复用同一份 Document / Todos 与自动保存。默认展开，宽度为 Workspace 内容区的 1/3，与 Terminal 区域（包含标签栏）同顶同底并排显示；Workspace Header 不在抽屉高度内。标签栏右侧按钮可主动展开或收起，Doc 关闭按钮也可收起；收起时立即保存，Terminal 占满内容区，PTY 和标签选择保持。独立 Workspace 不显示 Doc。不提供 Focus Mode。
 - Doc 左边界可拖动调宽，也可聚焦分隔条后用左右方向键调整；双击或 Enter 恢复 1/3，Home / End 调到最小 / 最大比例。宽度偏好限定 20%–65%，窄窗口额外保证 Doc 至少 260px、Terminal 至少 240px；因此默认比例在窄窗口可被最小尺寸约束。宽度及收起状态作为本地 workbench 偏好跨 Workspace 与重启保留。缩放不重建文档编辑器或终端，Browser / File Preview 原生视图随内容边界同步，拖动期间暂时隐藏。
-- TODO 保存 id、1–500 字符标题、`YYYY-MM-DD` 日期、创建/更新时间以及可选完成时间；新建日期默认为用户本地的今天，支持编辑标题/日期、完成、重新打开和删除。所有修改经校验 IPC 在主进程串行持久化，与 Markdown 保存互不覆盖，TODO 修改不改变文档更新时间。
-- WorkThread 的 Todos 显示全部未完成项及完成时间距当前不超过 7 × 24 小时的已完成项，按日期分组并区分 Incomplete / Completed；到期记录只从此视图隐藏，不删除。页面定时以及窗口重新聚焦时刷新时间筛选。
-- 左侧 All todos 汇总所有 active 和 archived WorkThread 的全部 TODO，区分未完成与已完成、按日期分组并显示所属 WorkThread，可新增、编辑、完成、重新打开和删除；侧栏数字表示未完成总数。历史完成记录无时间限制。
-- All todos 新建表单的 Work thread 选择器支持输入名称检索，不区分大小写、标点按字面匹配，仅提供当前 Work / Life 类型的 active 线程；即使只有一个活跃线程也保留选择器。默认选择 No work thread，可不关联线程直接创建 TODO，没有线程时同样可新增。支持鼠标、方向键、Enter 选择、Escape 取消搜索及 Tab 离开，中文组合输入不会误选择或提交。选中线程归档或删除后必须重新选择，不自动改存其他位置；主进程也拒绝向 archived 线程新增 TODO，但其历史 TODO 仍可编辑、完成、重开和删除。
-- 独立 TODO 作为 `AppSnapshot.standaloneTodos` 清单数据保存，每项沿用 Todo 字段并保存必填 `type: work | life`，不创建隐藏 WorkThread 或执行任务。创建时跟随当前 Work / Life，All todos 与侧栏未完成计数同步按类型包含独立项，所属位置显示 No work thread；线程内 Todos 不包含独立项。独立项支持相同的编辑、完成、重开、删除及重启保留行为，不受线程归档、移动或删除影响。schema 19 为旧快照补充空清单，保留原线程 TODO。既有 TODO IPC 的 `workThreadId` 改为可选，省略表示独立项；创建独立项可传 type（兼容旧调用默认 Work），空/无效关联 ID 被拒绝，提供了关联 ID 时不能回退修改独立项。
-- TODO 随 WorkThread 归档、恢复及应用重启保留；永久删除 WorkThread 同时删除全部 TODO，确认文案须说明文档和 TODO 都将删除。旧快照升级至 schema 12 时为 WorkThread 补充空 TODO 列表，不改变既有文档与运行数据。
+- TODO 保存 id、1–500 字符标题、创建/更新时间、可选的 `YYYY-MM-DD` 计划完成日期以及可选的实际完成时间。新建时计划日期默认留空，编辑时可设置、更改或清除。既有 `date` 值沿用为计划完成日期。每行用图标和数字格式显示本地创建时间，悬停及屏幕阅读器可识别 Created；计划日期标为 Due，未设置时显示 No due date。所有修改经校验 IPC 在主进程串行持久化，与 Markdown 保存互不覆盖，TODO 修改不改变文档更新时间。
+- 新建和编辑 TODO 时，计划日期用日期控件前的行内 Due 标签说明。编辑时标题输入框、日期输入框和操作按钮底部对齐，窄窗允许换行。点击编辑行外自动保存，Save 或 Enter 也可提交，Cancel 或 Escape 放弃编辑。标题无效或保存失败时保留当前编辑内容。
+- 线程 Todos 面板宽度在 360px 及以下时，标题输入框独占一行。事项卡片首行显示复选框和可换行的完整标题，次行左侧显示日期，右侧并排放置编辑与删除按钮。未完成事项与完成历史采用同一布局。调整抽屉宽度时，切换栏会滚动到当前标签，使标签完整可见。
+- All todos 与 WorkThread 的 Todos 默认只显示未完成事项，依次显示 Overdue、Due today、Upcoming、No planned date，空分组隐藏。有计划日期的事项按日期升序排列，同日和未排期事项按创建时间倒序排列。逾期与今天到期按本地日历判断，页面定时及窗口重新聚焦时刷新。All todos 汇总各状态的线程与独立事项，每行显示所属 WorkThread 或 No work thread，侧栏数字表示未完成总数。线程内仅显示所属事项，新建自动关联当前线程。
+- All todos 页头与线程 Todos 工具栏均提供 Completed history，按本地实际完成日期查看当前范围内的全部完成记录。日期由近到远排列，同日按实际完成时间倒序。历史无时间限制，可编辑、重新打开或删除。重新打开的事项回到未完成列表。
+- All todos 新建表单的 Work thread 选择器支持输入名称检索，不区分大小写、标点按字面匹配，提供所有 active、planned 和 pending 线程；即使只有一个活跃线程也保留选择器。默认选择 No work thread，可不关联线程直接创建 TODO，没有线程时同样可新增。支持鼠标、方向键、Enter 选择、Escape 取消搜索及 Tab 离开，中文组合输入不会误选择或提交。选中线程结束或删除后必须重新选择，不自动改存其他位置；主进程也拒绝向 finished 线程新增 TODO，但其历史 TODO 仍可编辑、完成、重开和删除。
+- 独立 TODO 作为 `AppSnapshot.standaloneTodos` 清单数据保存，每项沿用 Todo 字段，不创建隐藏 WorkThread 或执行任务。All todos 与侧栏未完成计数均包含独立项，所属位置显示 No work thread；线程内 Todos 不包含独立项。独立项支持相同的编辑、完成、重开、删除及重启保留行为，不受线程结束或删除影响。schema 19 为旧快照补充空清单，保留原线程 TODO。既有 TODO IPC 的 `workThreadId` 改为可选，省略表示独立项，空/无效关联 ID 被拒绝，提供了关联 ID 时不能回退修改独立项。
+- TODO 随 WorkThread 结束、恢复及应用重启保留；永久删除 WorkThread 同时删除全部 TODO，确认文案须说明文档和 TODO 都将删除。旧快照升级至 schema 12 时为 WorkThread 补充空 TODO 列表，不改变既有文档与运行数据。
 - 关闭窗口前等待未完成的文档保存；保存失败时保留窗口和草稿。
-- WorkThread 置顶由用户手动设置，默认为非置顶；置顶条目移入侧栏独立 Pinned 区域，原 Work Threads 区域仅显示未置顶条目；置顶与非置顶条目分别支持拖动调整组内顺序，拖动时显示插入位置，顺序本地持久化并在应用重启后恢复。尚未手动排序时保持创建顺序，新建条目追加到非置顶组末尾。聚焦条目后也可用 Option+↑/↓ 调整组内顺序。排序不改变置顶状态、文档更新时间或 All work threads 页的排序。在侧栏右键 WorkThread 可选择置顶或取消置顶。
-- Pinned 位于 Work Threads / Workspaces 之前，可折叠并记住折叠状态。活跃置顶 WorkThread 在前，继续保留展开 Workspace、拖动及 Option+↑/↓ 组内排序，使用 MessagesSquare 图标；来自 Workspaces 的独立 Workspace 在后，按原列表顺序显示，使用 Layers3 图标并保留设备/项目上下文。原区域不重复显示置顶条目。右键独立 Workspace 可置顶/取消置顶，取消后回到 Workspaces；线程内 Workspace 随所属线程置顶，不单独置顶。空区域提供右键置顶提示。
-- Workspace 的可选 `pinned` 布尔字段随快照持久化，旧快照缺省为未置顶，无需迁移。`setWorkspacePinned({ id, pinned })` 经严格 IPC 校验并串行保存，只修改置顶状态及更新时间；删除 Workspace 自然清除置顶。置顶线程遵循 Work / Life 筛选，归档后隐藏、恢复后重新出现；独立 Workspace 不受类型筛选影响。
+- WorkThread 置顶由用户手动设置，默认为非置顶；置顶条目保留在 Work Threads 分组内并排在未置顶条目前；置顶与非置顶条目分别支持拖动调整组内顺序，拖动时显示插入位置，顺序本地持久化并在应用重启后恢复。尚未手动排序时保持创建顺序，新建条目追加到非置顶组末尾。聚焦条目后也可用 Option+↑/↓ 调整组内顺序。排序不改变置顶状态、文档更新时间或 All work threads 页的排序。在侧栏点击行末图钉或右键 WorkThread 可选择置顶或取消置顶。
+- 置顶使用各 Tab 内排序，不显示 Pinned 标题、分隔线或空态。置顶的 Active 和 Planned WorkThread 排在列表顶部，置顶的 Pending 排在底部的 Pending 条目之前。独立 Workspace 在 Workspaces Tab 内按置顶在前、各组原列表顺序展示，置顶项使用 Layers 图标并保留设备/项目上下文。每个条目仅显示一次。行末 16px 斜向图钉为独立按钮：置顶时常显普通图钉，未置顶时使用同一图钉加斜线；未置顶图标只在悬停行或图钉按钮获得键盘焦点时显示，鼠标选择条目和取消置顶后的残留焦点不保持图标显示，点击不打开条目。右键菜单的 Pin / Unpin 使用普通／带斜线图钉表达动作。线程内 Workspace 随所属线程置顶，不单独置顶。保留旧快照与置顶数据，旧分组折叠偏好不再影响条目可见性。
+- Workspace 的可选 `pinned` 布尔字段随快照持久化，旧快照缺省为未置顶，无需迁移。`setWorkspacePinned({ id, pinned })` 经严格 IPC 校验并串行保存，只修改置顶状态及更新时间；删除 Workspace 自然清除置顶。置顶线程结束后隐藏、恢复后重新出现。
 - 侧栏缩到最小宽度时，菜单、WorkThread、Workspace 与 Project 名称在右侧 padding 内显示省略号，不能撑宽列表或贴到分隔边线；悬停名称可查看完整文字。
-- All work threads 页不显示置顶状态；提供 All / Active / Archived，默认 Active，均按文档更新时间从新到旧排序，未编辑过的文档使用 WorkThread 创建时间。All 将两种状态合并排序，且仅在 All 的每行显示 Active / Archived 标识。列表不提供 Terminal 或 Doc 按钮，点击记录打开 Doc；Restore 及 More 中的操作根据每个线程的真实状态提供。归档、恢复或置顶变更不改变文档排序时间。
-- All work threads 页提供项目与时间筛选，搜索框缩窄，All / Active / Archived 使用固定 246px 总宽及固定分段宽度，数量采用等宽数字并预留 2 位数空间；更长数量省略展示，悬停及可访问名称保留完整值。筛选结果数量变化不改变状态控件或后续控件的位置。普通宽度下全部控件在同一行；窄列表可换行，但项目下拉与时间控件保持同一行。去掉 Project / Last update 的可见标签，保留 aria-label 和悬停说明；项目下拉固定 200px 宽度；清空筛选图标始终预留固定位置，无有效筛选时仅隐藏并禁用，不移出布局，避免日期筛选开关造成位移。默认 All projects，时间数字为 0、单位为周。Project 按线程任一 Workspace 的 projectId 匹配，包含归档线程及跨项目/设备的 Workspace，同一线程只出现一次；项目选项显示名称与 code，名称相同时可区分。成功删除 Workspace（包括 Finish）在同一持久化事务中将其项目 ID 去重保留到 WorkThread 的可选 projectIds；创建失败的回滚不新增历史关联。删除 Project 时清理对应历史 ID。原快照无需迁移，保留的可选字段可直接读写；旧版本已删除 Workspace 且没有关联记录的线程无法反推项目。
-- 时间使用 0–12 的数字下拉框，后接可点击选中的「周｜月」，单位按钮通过 aria-pressed 表达选择，选中项使用高对比实心背景和反色文字，不显示勾选图标。数字为 0 时选中项改用灰色实心背景和反色文字，保持灰显且仍可区分单位。0 代表不进行时间筛选，整组时间控件呈灰色但仍可操作；切换周/月时保留数字，数字为 0 时切换单位不启用筛选。1–12 代表最近相应周或月，按文档更新时间（未编辑时为创建时间）筛选，不使用归档、重命名、TODO 或运行状态的时间。周为连续 7 × 24 小时，月按本地日历回退并将月底夹到目标月最后一天，边界包含。每分钟及窗口重新聚焦时刷新。项目、时间与关键词按交集组合，三个状态的数量均反映当前组合；切换状态及打开/关闭文档保留全部筛选，筛选变化不关闭文档，无结果时提供清空筛选，页面离开后不持久化这些筛选。
-- All work threads 页提供名称与已保存 Document 可见文字的本地搜索，All / Active / Archived 共用关键词并分别显示匹配数量，切换标签保留关键词；任一字段命中即展示，保留原文档更新时间排序。搜索不区分大小写，首尾空白去除、连续空白归一化，按连续文本匹配，标点按字面处理；不包含 TODO、Workspace 文件、终端和未保存草稿。输入防抖 150ms，中文组合输入完成后再搜索，空关键词恢复当前项目/时间范围内的列表，搜索词仅在当前页面保留。
+- All work threads 页不显示置顶状态；提供 All / Active / Planned / Pending / Finished，默认 Active；Pending 按最近挂起时间排序，其他列表按文档更新时间从新到旧排序，未编辑过的文档使用 WorkThread 创建时间。All 将四种状态合并排序，且仅在 All 的每行显示 Active / Planned / Pending / Finished 标识。列表不提供 Terminal 或 Doc 按钮，点击记录打开 Doc；Reopen 及 More 中的操作根据每个线程的真实状态提供。结束、恢复或置顶变更不改变文档排序时间。
+- All work threads 页提供项目与时间筛选，搜索框缩窄，All / Active / Planned / Pending / Finished 使用固定 418px 总宽及固定分段宽度，数量采用等宽数字并预留 2 位数空间；更长数量省略展示，悬停及可访问名称保留完整值。筛选结果数量变化不改变状态控件或后续控件的位置。普通宽度下全部控件在同一行；窄列表可换行，但项目下拉与时间控件保持同一行。去掉 Project / Last update 的可见标签，保留 aria-label 和悬停说明；项目下拉固定 200px 宽度；清空筛选图标始终预留固定位置，无有效筛选时仅隐藏并禁用，不移出布局，避免日期筛选开关造成位移。默认 All projects，时间数字为 0、单位为周。Project 按线程任一 Workspace 的 projectId 匹配，包含结束线程及跨项目/设备的 Workspace，同一线程只出现一次；项目选项显示名称与 code，名称相同时可区分。成功删除 Workspace（包括 Finish）在同一持久化事务中将其项目 ID 去重保留到 WorkThread 的可选 projectIds；创建失败的回滚不新增历史关联。删除 Project 时清理对应历史 ID。原快照无需迁移，保留的可选字段可直接读写；旧版本已删除 Workspace 且没有关联记录的线程无法反推项目。
+- 时间使用 0–12 的数字下拉框，后接可点击选中的「周｜月」，单位按钮通过 aria-pressed 表达选择，选中项使用高对比实心背景和反色文字，不显示勾选图标。数字为 0 时选中项改用灰色实心背景和反色文字，保持灰显且仍可区分单位。0 代表不进行时间筛选，整组时间控件呈灰色但仍可操作；切换周/月时保留数字，数字为 0 时切换单位不启用筛选。1–12 代表最近相应周或月，按文档更新时间（未编辑时为创建时间）筛选，不使用结束、重命名、TODO 或运行状态的时间。周为连续 7 × 24 小时，月按本地日历回退并将月底夹到目标月最后一天，边界包含。每分钟及窗口重新聚焦时刷新。项目、时间与关键词按交集组合，五个筛选项的数量均反映当前组合；切换状态及打开/关闭文档保留全部筛选，筛选变化不关闭文档，无结果时提供清空筛选，页面离开后不持久化这些筛选。
+- All work threads 页提供名称与已保存 Document 可见文字的本地搜索，All / Active / Planned / Pending / Finished 共用关键词并分别显示匹配数量，切换标签保留关键词；任一字段命中即展示，保留原文档更新时间排序。搜索不区分大小写，首尾空白去除、连续空白归一化，按连续文本匹配，标点按字面处理；不包含 TODO、Workspace 文件、终端和未保存草稿。输入防抖 150ms，中文组合输入完成后再搜索，空关键词恢复当前项目/时间范围内的列表，搜索词仅在当前页面保留。
 - 搜索结果高亮名称命中，文档命中时展示首个命中附近至多约 180 字符的纯文本片段并高亮，覆盖 Markdown 标题、列表、表格、代码与链接文字；不执行文档 HTML。无匹配结果时显示独立空态及清空操作。点击继续打开现有 Doc 抽屉，不在编辑器内定位或高亮；改变搜索不关闭已打开的文档，关闭抽屉时若原触发结果已被过滤则将焦点返回搜索框。自动保存成功后搜索结果随快照更新，文档提取结果按内容缓存。
 - 列表显示 Last update，使用用户本地时间、24 小时制及 `MMDD HH:mm` 格式（如 `1008 09:05`）。
-- 点击列表记录（包括卡片留白）打开页面内覆盖式 Markdown 编辑抽屉，键盘可聚焦记录并通过 Enter / Space 打开；Restore / More 不触发文档打开。列表不再提供 Terminal 跳转或重复的 Doc 按钮。抽屉使用固定布局宽度，从右侧滑入、关闭时滑出，不在动画期间反复缩放编辑器；快速关闭/重开反转当前动画。所有窗口中抽屉均覆盖在当前列表上方，宽度为 Work Threads 内容区的 2/3；底层列表不缩窄、不换行重排，遮罩点击只关闭抽屉，不执行被遮挡的列表或标题栏动作；悬停显示普通箭头，按下时不变色或闪白。收起后保留筛选与滚动。抽屉复用自动保存，关闭立即保存草稿，支持关闭按钮和 Escape；退出动画结束后卸载编辑器并恢复焦点。系统开启减少动态效果时直接切换；Archived 文档也可编辑。
-- Finish 是独立的收尾操作，可从侧栏 WorkThread 菜单、All work threads 的 More 和 active Doc 标题栏进入。先展示全部 Workspace 的项目/设备、路径、目录保留或 worktree/branch 删除后果、运行终端数量及与单独删除相同的 Git 风险检查；风险项逐个勾选确认强制删除，检查失败不能强制绕过。返回或关闭弹窗不删除任何数据。
-- Finish 弹窗可选择完成情况 Completed（完成，默认）或 Cancelled（取消），并填写可选的多行说明（最多 5,000 字符，保留空白）。两种结果均执行相同的 Workspace 清理与归档；Go back 仅关闭弹窗，不执行 Finish。刷新检查及失败重试保留当前完成情况与说明，重新打开弹窗默认完成、空说明。
-- 主进程接收 `finishWorkThread({ id, workspaceIds, forceWorkspaceIds, outcome?, note? })`，校验确认列表与当前归属完全一致、force ID 不越界；先复查整组，删除时逐项再次检查。未提交改动、未跟踪文件、未合并提交均沿用 `deleteWorkspace` 的检查；main/普通目录及历史 base alias 仅删除 metadata 与终端/浏览器/预览记录，保留项目目录。`inspectWorkThreadFinish(id)` 返回确认所需的逐项检查结果，不改变数据。
-- Finish 仅适用于 active 线程，创建中不能执行；执行期间禁止同线程重复 Finish、Archive、Delete，以及创建/单独删除其 Workspace 或新建终端。全部 Workspace 删除后才归档；文档、TODO 与项目/checkouts 保留，不增加 finished 状态。空线程可以直接 Finish。
-- 全部清理成功后，将 `completion: { outcome, note, finishedAt }` 与归档状态在同一事务中持久化；省略 outcome / note 的旧调用默认 completed / 空字符串，非法结果或超长说明在 IPC 入口拒绝。旧记录不推断完成情况，普通 Archive 不新增完成记录，不需要快照迁移。Doc 顶部可展开查看最后一次 Finish 的结果、时间与原文说明；恢复为 active 后标为 Last finish，下次成功 Finish 覆盖。说明独立于文档和 TODO，不影响文档搜索及更新时间。
-- 删除中途失败立即停止，显示已删除数量和失败原因，线程不归档，也不更新完成记录；已删除 Workspace 不回滚，重新检查后仅处理剩余项。确认后新增/减少 Workspace 必须刷新重审；新出现的 Git 风险仍会阻止未经 force 确认的删除。Restore 仅恢复线程，不能恢复已删除的 worktree。
-- 归档只隐藏整组内容，不停止 Session 或删除 Git Worktree。
+- 点击列表记录（包括卡片留白）打开页面内覆盖式 Markdown 编辑抽屉，键盘可聚焦记录并通过 Enter / Space 打开；Reopen / More 不触发文档打开。列表不再提供 Terminal 跳转或重复的 Doc 按钮。抽屉使用固定布局宽度，从右侧滑入、关闭时滑出，不在动画期间反复缩放编辑器；快速关闭/重开反转当前动画。所有窗口中抽屉均覆盖在当前列表上方，宽度为 Work Threads 内容区的 2/3；底层列表不缩窄、不换行重排，遮罩点击只关闭抽屉，不执行被遮挡的列表或标题栏动作；悬停显示普通箭头，按下时不变色或闪白。收起后保留筛选与滚动。抽屉复用自动保存，关闭立即保存草稿，支持关闭按钮和 Escape；退出动画结束后卸载编辑器并恢复焦点。系统开启减少动态效果时直接切换；Finished 文档也可编辑。
+- Finish 是独立的收尾操作，可从侧栏 WorkThread 菜单、All work threads 的 More 和 Active / Pending Doc 标题栏进入。先展示全部 Workspace 的项目/设备、路径、目录保留或 worktree/branch 删除后果、运行终端数量及与单独删除相同的 Git 风险检查；风险项逐个勾选确认强制删除，检查失败不能强制绕过。返回或关闭弹窗不删除任何数据。
+- Finish 弹窗可选择完成情况 Completed（完成，默认）或 Cancelled（取消），并填写可选的多行说明（最多 5,000 字符，保留空白）。两种结果均执行相同的 Workspace 清理与结束；Go back 仅关闭弹窗，不执行 Finish。刷新检查及失败重试保留当前完成情况与说明，重新打开弹窗默认完成、空说明。
+- 主进程接收 `finishWorkThread({ id, workspaceIds, forceWorkspaceIds, startThreadIds?, outcome?, note? })`，校验确认列表与当前归属完全一致、force ID 不越界；先复查整组，删除时逐项再次检查。未提交改动、未跟踪文件、未合并提交均沿用 `deleteWorkspace` 的检查；main/普通目录及历史 base alias 仅删除 metadata 与终端/浏览器/预览记录，保留项目目录。`inspectWorkThreadFinish(id)` 返回确认所需的逐项检查结果，不改变数据。
+- Finish 适用于 active 与 pending，创建或终端初始化中不能执行；执行期间禁止重复 Finish、Pending、Continue、Reopen、Delete 及 Workspace／Terminal 创建和删除。全部 Workspace 清理后进入 finished；文档、TODO、项目与 checkout 保留。空线程可以直接 Finish。
+- 全部清理成功后，`completion: { outcome, note, finishedAt }`、finished 状态和计时结算在同一事务保存；默认 completed／空说明，IPC 校验结果与长度。旧归档没有 completion 时不推断 Completed。Doc 顶部展开最近 Finish 记录，Reopen 后显示 Last finish，下次成功 Finish 覆盖；不改变文档更新时间。
+- 删除中途失败立即停止，显示已删除数量和原因，保留原 Active／Pending 状态和上次完成记录；已删除 Workspace 不回滚，重试只处理剩余项。Active 继续计时，Pending 继续冻结。确认列表或风险改变后重新检查。Reopen 不恢复已删除的 worktree 或进程。
 - 只有没有 Workspace 的 WorkThread 可以永久删除；删除确认必须说明其文档和全部 TODO 也将永久删除。
 
 ---
@@ -592,7 +645,7 @@ interface Workspace {
   branch: string
   baseBranch: string
 
-  // 首次从 iTerm 打开时分配并持久化；每个 Workspace 唯一
+  // 旧快照兼容 metadata；不再提供 tmux / iTerm 集成
   tmuxSessionName?: string
 
   status:
@@ -622,7 +675,7 @@ interface Workspace {
 
 规则：
 
-- All workspaces 打开独立总览，不自动进入 Workspace；点击列表项后进入对应 Workspace。总览和对应 Project 视图显示独立 Workspace 与活跃 WorkThread 的 Workspace，隐藏归档 WorkThread 的 Workspace。页面与每行分别展示本机正在执行工作的 Terminal 数量（`status=running && activityStatus=busy`）以及已连接的远程 Terminal 数量（`status=running && activityStatus=unknown`）。远程不做忙闲探测，连接数不代表正在执行工作。按两者合计降序排列，同数量保持原顺序，并随运行状态更新。
+- All workspaces 打开独立总览，不自动进入 Workspace；点击列表项后进入对应 Workspace。总览和对应 Project 视图显示独立 Workspace 与活跃 WorkThread 的 Workspace，隐藏结束 WorkThread 的 Workspace。页面与每行分别展示本机正在执行工作的 Terminal 数量（`status=running && activityStatus=busy`）以及已连接的远程 Terminal 数量（`status=running && activityStatus=unknown`）。远程不做忙闲探测，连接数不代表正在执行工作。按两者合计降序排列，同数量保持原顺序，并随运行状态更新。
 - Workspace 名称在创建时决定 worktree 路径与 `work/{workspace-name}` 分支，且在同一 Device 上唯一。
 - 侧栏右键和 Workspace 操作菜单可编辑 Workspace 信息；只有名称可以修改，归属、Project、Device、路径、分支与 Base branch 均只读。
 - 重命名只更新展示名称与 `updatedAt`，不重命名目录、不改分支、不改 tmux session 名称，也不影响已存在的 Session 与其工作目录。
@@ -632,13 +685,13 @@ interface Workspace {
 
 # 11. Workspace Creation
 
-Workspace 操作菜单提供 **Push & create MR…**（GitHub 为 PR）。每次打开菜单检查真实 Git 分支并从 Mac 查询 origin 推送仓库的全部 MR/PR；任意状态（打开、关闭、已合并）已有请求时隐藏创建选项，分页并核对源仓库，避免其他 fork 的同名分支误挡。未连接平台时显示 Connect code hosting；查询错误时显示 Review MR setup，进入同一面板恢复，不假定不存在请求。普通目录、无 origin、detached HEAD、当前分支等于基础分支或多个 origin push URL 不提供创建入口。
+就绪的 Git Workspace 在操作菜单中提供 **Push & create MR…**（GitHub 为 PR）。点击后打开面板并显示检查进度，读取真实 Git 分支，再从 Mac 分页查询 origin 推送仓库的 MR/PR，按源仓库和源分支匹配。同分支已有打开或关闭但未合并的请求时，面板提供已有请求链接并阻止创建。只有已合并的请求匹配时，面板显示原请求地址与 **Open Request** 按钮，选择 **Push & Create a New MR** 即确认复用分支并开始推送与创建。普通目录无入口；无 origin、detached HEAD、当前分支等于基础分支或多个 origin push URL 时，面板显示原因。未连接平台时进入 Connect code hosting；查询失败时在面板显示错误与恢复操作。
 
 首次使用在统一面板配置 GitHub.com、GitLab.com 或自托管 GitLab。Mac 管理 API Token，设备仅负责 Git 操作，均无需 gh/glab。表单提供平台类型、HTTP/HTTPS 地址、Token 权限说明、系统浏览器创建 Token 链接、可显示/隐藏的密码式输入框；验证账号与当前仓库读取权限后保存并进入确认页，不自动推送。GitHub 引导 Fine-grained Token，指定仓库及 Pull requests 写入、Contents 读取；GitLab 引导 api scope。只读验证不保证创建权限，403/组织审批/SSO 等错误在创建时明确展示。GitLab 支持自定义端口及部署路径前缀；SSH 别名映射按设备与 Git 远端主机保存，可显式选择已有连接。每个平台地址保留一个账号，供本机各 Workspace 复用。
 
 Settings 的 Code hosting connections 支持查看账号与平台地址、重新验证、替换 Token 和移除连接；移除删除本机 Token 及映射，不撤销平台 Token。Token 在主进程使用当前 Electron 的 safeStorage 加密，独立原子保存到应用数据目录 git-hosting.json，文件权限 0600；密文绑定平台类型和地址，加密或解密不可用时阻止保存/使用，不回退明文。Token 仅经受校验 IPC 输入一次，不可回读，不进入领域快照、workbench 持久化、查询缓存、终端、SSH 或日志。API 请求由 Mac 发起，凭据仅发送到确认的平台 API，拒绝重定向。Mac 须能访问 API；网络、代理/VPN、证书错误可修改连接及重试，不自动改用远端 CLI 或跳过证书验证。
 
-确认页只读展示仓库、设备、API 账号、源/目标分支和待推送提交；标题预填最新提交主题，正文默认空，均可编辑。存在未提交文件时说明只推送已提交内容。提交前重新验证分支、HEAD、目标、推送地址及连接版本，变化时要求刷新重审并保留输入；推送固定 URL、提交及明确同名分支 refspec，不自动提交、强制推送、推送其他分支/标签或递归推送子模块。API 创建目标为 Workspace 基础分支，仅支持同仓库请求，不自动创建 fork。
+确认页只读展示仓库、设备、API 账号、源/目标分支和待推送提交；标题预填最新提交主题，正文默认空，均可编辑。存在未提交文件时说明只推送已提交内容。提交前重新验证分支、HEAD、目标、推送地址、连接版本及已确认的合并请求链接，变化时要求刷新重审并保留输入；推送固定 URL、提交及明确同名分支 refspec，不自动提交、强制推送、推送其他分支/标签或递归推送子模块。API 创建目标为 Workspace 基础分支，仅支持同仓库请求，不自动创建 fork。
 
 同一面板展示 Checking → Pushing → Creating → Success/Failed；主进程按目录去重并保留进度，运行中可 Hide，重开恢复，禁止删除该目录的 Workspace 或 Finish 清理。Git push 使用设备既有 SSH key/credential helper，失败提供所属设备的新 Git push repair Terminal；不注入命令或复制 API Token，修复后重开面板刷新重试。API 401 可重新连接，权限/仓库/限流/网络错误分类显示并保留草稿；若分支已推送明确标记部分成功。POST 失败或超时先查询是否已有请求，重试同样先查询，避免重复创建。成功显示请求链接。草稿、进度与结果仅在当前应用运行时保留；重启后使用加密连接重新检查，不恢复或自动重放推送。领域数据无需迁移，已有 CLI 登录不自动导入。
 
@@ -647,7 +700,7 @@ Settings 的 Code hosting connections 支持查看账号与平台地址、重新
 Workspace 有两种创建模式：
 
 - 普通文件夹自动选择 `main`，禁用 worktree、base branch 和 Link files and folders；主进程同样拒绝普通目录的 worktree 与链接请求。终端、浏览器与文件预览继续可用，branch/baseBranch 为空，界面不展示空的 Git 分支项。
-- `main`：直接使用所选 `Project × Device` 的 base checkout，不创建 worktree 或分支。不同 WorkThread 可以共用同一主目录，独立 Workspace 也可与线程共用；每个 WorkThread 内及独立 Workspace 分组内，同一 `Project × Device` 最多保留一个 main Workspace，主进程以串行事务校验。Workspace 名称仍在同一设备内唯一。配置表单及向导确认页列出共用目录的 Workspace 名称和所属 WorkThread（包括归档线程）或 Standalone，并非阻断地提醒文件改动、Git 分支切换会相互影响，建议需要隔离时使用 worktree。各 Workspace 保持独立记录及终端；删除或 Finish 只清理自己的记录及会话，保留主目录与其他共用者。
+- `main`：直接使用所选 `Project × Device` 的 base checkout，不创建 worktree 或分支。不同 WorkThread 可以共用同一主目录，独立 Workspace 也可与线程共用；每个 WorkThread 内及独立 Workspace 分组内，同一 `Project × Device` 最多保留一个 main Workspace，主进程以串行事务校验。Workspace 名称仍在同一设备内唯一。配置表单及向导确认页列出共用目录的 Workspace 名称和所属 WorkThread（包括结束线程）或 Standalone，并非阻断地提醒文件改动、Git 分支切换会相互影响，建议需要隔离时使用 worktree。各 Workspace 保持独立记录及终端；删除或 Finish 只清理自己的记录及会话，保留主目录与其他共用者。
 - `worktree`：从 base checkout 的本地 ref 创建隔离的 Git worktree 和 `work/{workspace-name}` 分支。
 
 用户：
@@ -775,7 +828,7 @@ Done
 
 ### Submodule 改动摘要与留存
 
-- Finish 与单独删除在清理前同时采集主仓库 commits，存入各 Workspace 的 `workspaceChanges[].changes.repository`（可选，含 `currentCommit`、完整 `commits: { hash, subject }[]` 与可选 `warning`）。范围为创建时固定 commit 到本次固定 HEAD 的 Git 可达差集，不依赖当前 base 或是否已合并，不按日期或作者过滤，包含 merge 带入的历史；主仓库不使用子模块的 20 条展示上限。main 目录 Workspace 同样采集。Changes 页提供带数量的可展开列表，并复用复制、导出及明确追加到 Doc；不自动改写正文。记录沿用 pending/deleted/failed、按 workspace ID 重试及归档/恢复/重启保留规则。
+- Finish 与单独删除在清理前同时采集主仓库 commits，存入各 Workspace 的 `workspaceChanges[].changes.repository`（可选，含 `currentCommit`、完整 `commits: { hash, subject }[]` 与可选 `warning`）。范围为创建时固定 commit 到本次固定 HEAD 的 Git 可达差集，不依赖当前 base 或是否已合并，不按日期或作者过滤，包含 merge 带入的历史；主仓库不使用子模块的 20 条展示上限。main 目录 Workspace 同样采集。Changes 页提供带数量的可展开列表，并复用复制、导出及明确追加到 Doc；不自动改写正文。记录沿用 pending/deleted/failed、按 workspace ID 重试及结束/恢复/重启保留规则。
 - 创建时为空 Git 仓库记录 `gitBaseline.unborn: true`，之后从首个 commit 开始采集。旧 Workspace 仍使用明确标注的 inferred 起点；unknown 起点显示不能确定期间提交。已保存的旧摘要没有 repository 字段时显示「当时未采集」，不反推已删除 worktree 的历史，不需要快照迁移。重写或切换历史导致起点不再为 HEAD 祖先时显示警告；被 reset/rebase 丢弃、不再可达的提交不包含在范围中，也不声称所有提交均由本次工作作者创建。已知起点但对象缺失或 Git log/SSH 读取失败会阻止清理，不保存假空列表。
 
 - schema 17 为 Workspace 增加可选 `gitBaseline`，为 WorkThread 增加可选 `workspaceChanges`；均为所属对象的嵌入数据，不引入新的顶级领域对象。旧快照不回填虚假的创建起点。
@@ -783,10 +836,10 @@ Done
 - 旧 Workspace 使用当前 Git 历史的 merge-base 推导起点，明确标为 inferred，说明原始创建点未知；无法推导或缺少对象时标记 unknown。当前 base branch 的移动不能改变新 Workspace 的固定起点。
 - 单独删除采用应用 Modal，和 Finish 共用逐项摘要，显示路径、本次是否涉及改动（未发现变化/文件变化/版本更新/新增/删除/无法确认）、起始/当前 commit、未提交/未跟踪状态、相对当前 base gitlink 尚未合入的提交。父仓库 index 中记录的版本与实际检出 HEAD 不同时单独显示，已暂存但未检出的版本更新仍计入本次变化和未合入风险。详情列出文件路径和起点后的提交 hash/subject，每个子模块最多显示 100 个文件和 20 个提交，截断时明确说明。纯版本变化不推断代码作者；摘要不是对改过后完全撤销的编辑行为的完整审计。
 - 当前删除风险与本次改动分开：已合入当前 base 的提交仍能显示为本次版本变化；检查不完整仍是可确认警告。未初始化且无风险的子模块无需额外 force。main Workspace 仅展示摘要，继续保留项目目录，不因子模块改动要求 force。
-- 预检查、刷新与取消不写入删除记录、不停止终端；worktree 检查可 fetch 更新 Git 远端跟踪 ref，但不修改本地分支、文件或 index。用户确认后，线程所属 Workspace 的完整摘要先保存为 pending，再清理 Git/终端，成功后与 metadata 删除一起保存为 deleted；清理失败保存 failed 和错误。应用中断遗留的 pending 显示“结果未确认”，不能声称删除成功。重试按 workspace ID 更新同一记录，保留已成功项的摘要，整组 Finish 仍仅在全部清理成功后归档。
+- 预检查、刷新与取消不写入删除记录、不停止终端；worktree 检查可 fetch 更新 Git 远端跟踪 ref，但不修改本地分支、文件或 index。用户确认后，线程所属 Workspace 的完整摘要先保存为 pending，再清理 Git/终端，成功后与 metadata 删除一起保存为 deleted；清理失败保存 failed 和错误。应用中断遗留的 pending 显示“结果未确认”，不能声称删除成功。重试按 workspace ID 更新同一记录，保留已成功项的摘要，整组 Finish 仍仅在全部清理成功后结束。
 - 删除开始前同时将摘要保存为 Workspace 的可选 `deletion` 清理凭据，独立 Workspace 也保留，成功清理时随 Workspace metadata 移除；无需迁移旧快照。部分删除或应用中断后，Delete / Finish 只向前继续，不重建 Git 或目录。只有存在匹配 Workspace ID、路径和分支的 pending/failed 凭据时，才允许进入恢复；旧 WorkThread 可使用 Changes 中已有的同类记录。Git worktree 完整时仍执行最新 base/risk/commit 检查；Git registration 或 `.git` 已被移除时保留原起点、commits、submodule 摘要和检查时间，不再尝试从残缺目录重新采集历史，并提示剩余文件无法检查新增改动，要求显式逐项确认后继续清理。
-- 恢复清理重新检查所属 Device 的目录与精确 worktree registration：目录尚存时重试删除，目录或对应分支已不存在时按该步骤已完成继续，仅清理对应 registration、branch、Session/tabs 和 Workspace metadata，不全局 prune，不使用 sudo。权限不足继续保存失败记录，提示用户在所属设备修复权限或手动移除目录，再 Refresh checks 并重试 Delete / Finish；不能将 SSH、权限或探测失败当成目录不存在。远端恢复探测要求 Python 3；清理拒绝指向其他位置的 Workspace 软链接及 base checkout（包括别名）或其祖先目录。全部 Workspace 清理成功后 Finish 才归档，保留原摘要、Doc、TODO 和项目关联；普通 Archive 仍只隐藏整组，不触发清理。
-- WorkThread 的 Changes 页签提供摘要、结果、复制 Markdown、原生保存对话框导出 `.md`，在 Workspace 删除、Finish、归档与重启后保留。Add summary to Doc 明确追加到当前本地草稿后自动保存，不由删除流程自动重写用户文档。导出取消或失败不影响已有目标文件。
+- 恢复清理重新检查所属 Device 的目录与精确 worktree registration：目录尚存时重试删除，目录或对应分支已不存在时按该步骤已完成继续，仅清理对应 registration、branch、Session/tabs 和 Workspace metadata，不全局 prune，不使用 sudo。权限不足继续保存失败记录，提示用户在所属设备修复权限或手动移除目录，再 Refresh checks 并重试 Delete / Finish；不能将 SSH、权限或探测失败当成目录不存在。远端恢复探测要求 Python 3；清理拒绝指向其他位置的 Workspace 软链接及 base checkout（包括别名）或其祖先目录。全部 Workspace 清理成功后 Finish 才结束，保留原摘要、Doc、TODO 和项目关联；
+- WorkThread 的 Changes 页签提供摘要、结果、复制 Markdown、原生保存对话框导出 `.md`，在 Workspace 删除、Finish、结束与重启后保留。Add summary to Doc 明确追加到当前本地草稿后自动保存，不由删除流程自动重写用户文档。导出取消或失败不影响已有目标文件。
 - 独立 Workspace 提供相同的复制和导出能力，成功删除后结果对话框保持打开，Done 才关闭；独立摘要不作为新的全局历史集合保存。
 - 新窄 IPC `inspectWorkspaceDeletion(id)` 预检查（含必要的 base fetch）；`exportWorkspaceChanges(markdown)` 校验有界文本并通过所属窗口的原生保存对话框写入本机，renderer 不获得通用文件写入能力。`deleteWorkspace` 返回删除结果摘要，执行前仍重新 fetch 并检查风险。
 
@@ -904,13 +957,9 @@ Workspace 的新建 Terminal 菜单提供 `Custom…`，可创建、编辑和删
 创建 Session 只支持普通 shell Terminal：
 
 - `shell`：普通 Terminal，在 Workspace 当前目录启动 shell。
-- `tmux` 不创建 SuperThread Session 或内嵌 Terminal。每个 Workspace 只拥有一个 tmux session；首次选择 `tmux in iTerm` 时按 Workspace 名称分配并持久化 session 名称，若 Device 上已有同名 session，则依次追加 `-2`、`-3` 等数字。Runtime 在 Workspace 所属 Device 上确保该 session 存在，然后让 iTerm 通过本地命令或 SSH 直接 attach，不加载可能截断命令的交互式登录 shell。已有 iTerm terminal window 时在当前窗口新建并选中 tab；没有 terminal window 时才新建 window。重复打开必须复用同一个 tmux session，不得创建额外 tmux window 或 SuperThread Session 记录。缺少 tmux 或 iTerm 时直接提示错误，不回退为内嵌 shell。
 
-iTerm attach 必须使用可用性探测得到的 tmux 绝对路径。Local Device 通过非交互式 `/bin/sh -c` 解释 `cd` 与 `exec`，不得依赖 iTerm profile 的 PATH 或把 shell 语法直接作为 profile command；Remote Device 则把相同的绝对路径和 attach 命令交给 SSH 执行。
+不提供 Workspace tmux / iTerm 集成；用户可在普通 Terminal 中自行运行 tmux 等 CLI。旧快照的 tmux 名称仅作为兼容 metadata 保留，不再探测、创建或 attach tmux，不启动 iTerm。
 
-Workspace tmux 的可用性探测、创建必须使用 Device 用户的交互式登录 shell，使 SSH
-设备上的 `.bashrc` / `.zshrc`、Conda、nvm 等 PATH 配置与普通 Terminal 中的行为一致；iTerm attach
-是例外，必须直接执行，避免有 TTY 时的 shell 初始化逻辑替换 attach 命令。
 新建 Terminal 后，Renderer 必须立即展示并选中仅存在于 UI 状态中的初始化标签页；
 成功后用持久化 Session 替换该标签页，失败后保留错误、Retry 和 Close，且 Retry 复用同一标签页。
 未创建成功的初始化标签页不得写入持久领域数据。
@@ -931,8 +980,8 @@ SSH 活动查询，不创建 PID 探测文件，不读取 Codex index，也不�
 查询；无法检查（如连接建立中、SSH 不通、权限或命令不支持）单独列为「无法确认」，不冒充运行程序。
 取消确认保留 Terminal；重复退出或关闭同一 Terminal 不叠加弹窗。已退出任务和 zombie 不算运行，
 已脱离终端且不再属于 shell 进程树的服务不在此检查范围。macOS 仅关闭窗口仍保留 PTY，不做终止确认。
-创建 Session 的 UI、IPC 和 runtime 只接受 shell；Codex Resume 仅在新 shell 中一次性执行 CLI 恢复命令，不新增 Codex Session kind、后台探测或持久化的自动恢复命令。tmux 仍只通过 iTerm 打开。
-用户仍可自行在普通 shell 或 iTerm 中运行任何 CLI。
+创建 Session 的 UI、IPC 和 runtime 只接受 shell；Codex Resume 仅在新 shell 中一次性执行 CLI 恢复命令，不新增 Codex Session kind、后台探测或持久化的自动恢复命令。不提供 tmux / iTerm 集成。
+用户仍可自行在普通 shell 中运行任何 CLI。
 
 ### Codex 会话记录
 
@@ -954,11 +1003,30 @@ Terminal 启动时生成只用于当前 PTY 的随机标识。转发层（或明
 
 记录是 WorkThread 的 `codexSessions` 值记录，不改变代表 shell PTY 的 `Session`，不引入 Agent / Task / Workflow。保存 Codex ID、项目 ID/名称/code、设备 ID/名称、Workspace ID/名称、首次 Terminal ID、cwd、可选原生会话标题 `sessionTitle`，以及首条观察到的提问摘要（独立保留为 `title` / `titleSource: prompt`，回退展示时明确标注「提问摘要」）、首次/最近观察时间。不保存完整提示词、会话正文或历史日志。按 `(workThreadId, projectId, deviceId, codexSessionId)` 去重；resume / compact 同一 ID 不增加数量；新建、clear 或 fork 产生新 ID 时新增。一个 ID 在不同 WorkThread 中被使用时，各线程记录自己观察到的关联。
 
-WorkThread 的 Document / Todos / Changes 后增加 **Codex (数量)** 页签，支持同样的键盘导航，按 Project 分组、组内按最近观察时间倒序展示记录；数量为唯一会话数，不是进程启动数、提问数或完整历史总数。没有记录时说明开启、新 Terminal 和普通 `codex` 即可同时记录与保留桌面共享；版本不兼容时优先升级，显式 `--no-daemon` 配合受信任 Hook 是可选方案。每条记录末尾提供 Resume 按钮；正文查看和删除记录仍不支持。关闭 Terminal、删除 Workspace、Finish、归档、重启均保留记录及项目/设备名称快照；删除整个 WorkThread 才随之删除。
+WorkThread 的 Document / Todos / Changes 后增加 **Codex (数量)** 页签，支持同样的键盘导航，按 Project 分组、组内按最近观察时间倒序展示记录；数量为唯一会话数，不是进程启动数、提问数或完整历史总数。没有记录时说明开启、新 Terminal 和普通 `codex` 即可同时记录与保留桌面共享；版本不兼容时优先升级，显式 `--no-daemon` 配合受信任 Hook 是可选方案。每条记录末尾提供 Resume 按钮；正文查看和删除记录仍不支持。关闭 Terminal、删除 Workspace、Finish、结束、重启均保留记录及项目/设备名称快照；删除整个 WorkThread 才随之删除。
+
+#### Codex 读写 WorkThread Document
+
+当前 Mac 或 SSH Device 的 WorkThread Workspace 内，新建 Bash / Zsh Terminal 并运行普通交互式 `codex`，在共享 daemon 的会话内接入 `superthread_document` MCP。会话记录开关独立控制元数据采集。独立 Workspace、外部终端和绕过共享 relay 的启动方式没有新文档授权。主进程根据真实的 Session / Workspace 关联签发凭证。模型可以按需读取已保存 Markdown，按版本追加或替换唯一匹配的原文。终端关闭或断开时释放它持有的授权。同一应用运行期内从正确 WorkThread 恢复时可重新取得该会话的绑定。通过内置 relay 从另一 WorkThread 恢复或 fork 已绑定会话会收到明确错误。新启动的 Mac 进程会使旧桥凭证失效，仍在共享 daemon 内加载的旧会话可能需要卸载后重新恢复。
+
+本地终端连接 Mac 回环 MCP 服务。每个已保存的 SSH Device 自动拥有独立的 **Codex Document** 反向转发，远端回环端口由应用分配，转发到 Mac 回环 MCP 服务。在设备卡和编辑页面的 SSH tunnels 区域常驻展示实际映射及连接状态。设备卡仅折叠自定义映射。该项由运行时生成，不能编辑、移除或作为自定义映射保存。沿用现有连接保活和重连规则。SSH 设备需允许 reverse TCP forwarding，且 `GatewayPorts` 不强制公开监听。转发失败不会阻断普通终端，新 Codex 会话可以在没有 Document 工具的情况下启动。
+
+主进程在串行持久化事务内核对文档版本。旧文档初始版本为 0。每次成功修改更新现有文档的时间、版本和搜索结果。打开的干净编辑器应用新正文，存在冲突的草稿保留在编辑器和本地恢复存储中。冲突可查看当前保存版本，再明确采用保存版本或以草稿替换，并再次校验版本。CLI 的过期写入返回冲突，避免重试时重复追加。
+
+#### Codex 创建有序 Work Threads
+
+在 Work Thread 或独立 Workspace 的本地或 SSH Bash / Zsh Terminal 中启动交互式 Codex，SuperThread 将 `$plan-superthread-okr` 安装到该设备的 Codex 技能目录。用户可提供 OKR，或请 Codex 读取当前 Work Thread 的 Doc。Terminal 的来源由实际 Workspace 关联决定，切换工作目录后仍可使用。授权独立于 Codex 会话记录开关。
+
+- `list_work_threads` 返回全局 Active、Planned、Pending 线程的 ID、名称、状态、前序 ID 和保存的 Doc 摘要。每页最多 25 项，用 `nextAfterId` 继续分页。Codex 对照现有工作识别重复、重叠和依赖冲突，展示整批方案，待用户确认后复查并创建。比如「读完两本书并写一篇比较笔记」可安排为「精读第一本 → 精读第二本 → 写比较笔记」，每条 Doc 标明对应的关键结果与完成标准，Todo 保存具体行动。
+
+- `create_work_threads({ threads })` 接收按顺序提交的 1–20 条计划。每条包含唯一临时 `key`、`name`、Markdown `content`，可附最多 30 个原生 `todos`，每项包含 `title` 和可选 `date`（YYYY-MM-DD）。
+- `predecessor` 可引用本批较早条目的 key。Work Thread Workspace 也可使用保留值 `current` 指向来源线程。省略时可独立开始。存在前序时，`activation` 默认 `manual`，也可指定 `automatic`。多个条目可等待同一前序。
+- 主进程在单次事务内复核会话授权和前序，验证名称与 TODO，再一起保存。失败时整批无效。返回结果按提交顺序给出临时 key、真实 ID、名称、状态、前序 ID、激活方式和 TODO 数量。
+- 新线程以 Planned 状态按提交顺序加入侧栏。它们继承来源线程的项目和设备关联，或独立 Workspace 的 checkout。Workspace 配置保持为空，全部新线程留待后续激活。前序以 Completed 结束后，后续按原有手动或自动规则开始。
 
 #### 侧栏 Activity 视图
 
-侧栏默认为 Workspace 视图，通过标题栏的 Activity 图标按钮切换到活动视图，再次点击返回 Workspace；不使用 tab 或 segmented 切换栏。Activity 按钮在选中时高亮，使用 aria-pressed 表达状态。切换只改变侧栏内容，保留当前 Workspace 和 Terminal；选择偏好保存在 renderer 本地，旧版 Codex 视图偏好重置为 Workspace。Activity 视图汇总本应用已采集、仍打开的 Codex CLI 会话，以及真实进程树检查确认有程序的普通 Terminal，跨 Work / Life、归档线程与独立 Workspace。Codex 优先展示原生会话标题，未命名时回退到首条提问摘要，再缺失时使用短 ID；标题单行超长省略，悬停或键盘聚焦条目时显示包含完整标题的提示框，支持鼠标移入提示框阅读、Escape 关闭，点击条目仍直接切换终端，普通条目展示 Terminal 名称与程序名；均保留线程、Workspace、设备、项目上下文。点击打开原 Workspace 并选中原 Terminal，不新建或 resume 会话；归档线程只允许直接打开仍有 Activity 条目的原 Workspace，不恢复线程或将其加入全局 Workspace 列表。
+侧栏默认为 Workspace 视图，通过标题栏的 Activity 图标按钮切换到活动视图，再次点击返回 Workspace；不使用 tab 或 segmented 切换栏。Activity 按钮在选中时高亮，使用 aria-pressed 表达状态。切换只改变侧栏内容，保留当前 Workspace 和 Terminal；选择偏好保存在 renderer 本地，旧版 Codex 视图偏好重置为 Workspace。Activity 视图汇总本应用已采集、仍打开的 Codex CLI 会话，以及真实进程树检查确认有程序的普通 Terminal，涵盖所有线程（含 Pending）与独立 Workspace。Codex 优先展示原生会话标题，未命名时回退到首条提问摘要，再缺失时使用短 ID；标题单行超长省略，悬停或键盘聚焦条目时显示包含完整标题的提示框，支持鼠标移入提示框阅读、Escape 关闭，点击条目仍直接切换终端，普通条目展示 Terminal 名称与程序名；均保留线程、Workspace、设备、项目上下文。点击打开原 Workspace 并选中原 Terminal，不新建或 resume 会话；Pending 线程可从详情和 Activity 打开已有 Workspace，仍保持挂起且不加入全局 Workspace 列表。
 
 普通 Terminal 的 active 指有前台程序占用终端，尚未回到原登录 shell 的可输入提示符。`TerminalRuntime.inspectForegroundPrograms` 按真实 `pgid` / `tpgid` 判断：终端前台进程组必须与 shell 进程组不同，且有仍存活的前台子进程；后台、暂停、zombie 任务和已交还 shell 输入的终端不纳入，不使用历史 busy、运行标记或输出频率推断。关闭 Terminal / 退出 SuperThread 继续使用独立的 `inspectPrograms` 检查全部前台、后台与暂停任务，不将退出检查结果写入 Activity 缓存。已有 Codex 条目的 Terminal 不再重复展示普通程序条目；无法检查的 Terminal 单独列入可展开的「Could not check terminals」，不计入确认 active 数量。
 
@@ -968,9 +1036,9 @@ Codex 运行状态独立于历史 `codexSessions`：采集 launcher 每次生成
 
 #### 从记录恢复 Codex
 
-`resumeCodexSession({ workThreadId, projectId, deviceId, codexSessionId })` 是独立、严格校验的窄 IPC，只接受记录标识，不能指定 shell 命令或任意路径。主进程按完整标识查找 WorkThread 已保存的记录，验证线程 active、原 Workspace ready 且仍属于同一线程/项目/设备，阻止 Finish 或 Workspace 删除期间启动。归档、已删除或不可用的原 Workspace/设备在记录旁显示不可用原因，不自动恢复线程或创建替代 Workspace。
+`resumeCodexSession({ workThreadId, projectId, deviceId, codexSessionId })` 是独立、严格校验的窄 IPC，只接受记录标识，不能指定 shell 命令或任意路径。主进程按完整标识查找 WorkThread 已保存的记录，验证线程 active、原 Workspace ready 且仍属于同一线程/项目/设备，阻止 Finish 或 Workspace 删除期间启动。结束、已删除或不可用的原 Workspace/设备在记录旁显示不可用原因，不自动恢复线程或创建替代 Workspace。
 
-主进程在记录所属 Device 验证 cwd 可访问，创建新的普通 shell Session（不复用首次观察 Terminal），在真实登录/交互 shell 的启动文件加载后执行 `codex resume <安全引用的 session ID>`，并在界面选中该 Workspace 和 Terminal。本机和 SSH 共用此流程；远程仍只有该 Terminal 的一个交互 SSH 连接，目录验证只在点击时按需执行。检查期间归档、删除等状态变化须重新验证；同一记录的并发点击只创建一个 Terminal。
+主进程在记录所属 Device 验证 cwd 可访问，创建新的普通 shell Session（不复用首次观察 Terminal），在真实登录/交互 shell 的启动文件加载后执行 `codex resume <安全引用的 session ID>`，并在界面选中该 Workspace 和 Terminal。本机和 SSH 共用此流程；远程仍只有该 Terminal 的一个交互 SSH 连接，目录验证只在点击时按需执行。检查期间结束、删除等状态变化须重新验证；同一记录的并发点击只创建一个 Terminal。
 
 保持原 Codex 配置、权限确认与共享 daemon 行为；记录开关关闭时仍允许恢复已有记录。recording 开启时继续使用采集集成，resume 同一 ID 不增加 Codex 记录。找不到命令、会话不可用或设备连接错误由原生终端/CLI 展示，不创建新 Codex 会话作为替代。退出 Codex 后回到可用 shell；一次性恢复命令不写入 Session，也不会在重开窗口、应用重启或恢复退出的 shell 时重放。
 
@@ -1067,13 +1135,13 @@ Desktop Runtime 启动时必须核对持久化 Session 与真实 runtime 状态�
 
 单个 Session 恢复失败时只影响自身：状态变为 `restore-failed`，保留 `restoreError`，UI 提供 Resume 重试和新建同类型 Session 入口。其他 Session 的恢复继续执行。
 
-用户主动关闭 Terminal tab 时，Runtime 关闭当前 PTY 或远程连接，并删除该 Session 的持久化记录。Workspace tmux 不显示为 Terminal tab，其生命周期由远端 tmux 与 iTerm 客户端负责。主动关闭的 Terminal 不会在下次打开 Workspace 时自动恢复。Terminal 名称、顺序、类型、工作目录和恢复标识需要持久化。
+用户主动关闭 Terminal tab 时，Runtime 关闭当前 PTY 或远程连接，并删除该 Session 的持久化记录。主动关闭的 Terminal 不会在下次打开 Workspace 时自动恢复。Terminal 名称、顺序、类型、工作目录和恢复标识需要持久化。
 
 Session 进入 `exited` 或 `restore-failed` 状态后，Terminal 页面中央提供 Resume 操作。Resume 保留原 Session 的 id、名称与标签页，在记录的 cwd 或 Workspace 路径中重新启动 PTY，并将 Session 状态更新为 `running`；它不承诺恢复已经退出的 shell 进程内存或历史终端缓冲。
 
 切入 Workspace 时，若当前显示的 Terminal 为 `exited` 或 `restore-failed`，自动调用同一 Resume 流程，无需点击。每次进入只自动尝试一次；失败后保留错误和手动 Resume，再次离开并返回时可重新自动尝试。后台 Workspace、未选中的 Terminal、Browser 和 File Preview 不触发恢复；停留期间的进程退出也不触发循环重启，同一 Workspace 恢复进行中不重复提交。
 
-Remote Session 的交互式 SSH 连接必须配置连接超时和 server keepalive。SSH 在 Session 创建、恢复或网络中断时退出，即使退出发生在持久化启动状态之前，也必须把原 Session 记录为 `exited` 并显示 Resume；不得遗留没有真实 PTY 的 `running` 状态。Resume 必须复用原 Session metadata。iTerm 中的远程 tmux 连接使用相同的连接超时与 server keepalive 参数。
+Remote Session 的交互式 SSH 连接必须配置连接超时和 server keepalive。SSH 在 Session 创建、恢复或网络中断时退出，即使退出发生在持久化启动状态之前，也必须把原 Session 记录为 `exited` 并显示 Resume；不得遗留没有真实 PTY 的 `running` 状态。Resume 必须复用原 Session metadata。
 
 内嵌 Remote shell 采用「断连后清理，重连新建 shell」策略，不承诺跨休眠保留程序。远端必须有 Python 3；缺失时显示安装说明并退出，不降级为无法清理的普通 SSH shell。每个交互连接启动一个非持久监督进程，通过内部 PTY 启动原登录 shell（包括可选的 Codex 采集/一次性 Resume），并报告该 shell PID。主进程收到就绪帧后每 5 秒经同一连接发送心跳；输入采用独立编码帧，心跳/缩放/关闭帧由监督进程消费，不进入 shell。SSH 认证期间仍允许正常输入，不发送协议帧；不新增周期 SSH 连接、远端 daemon 或 PID 文件。
 
@@ -1133,34 +1201,33 @@ Agent Page
 
 # 18. UI Information Architecture
 
-左侧栏负责选择 scope：
+左侧栏通过 Tab 展示线程或独立工作区，完整总览入口分布在当前列表工具栏与底部，均一键可达：
 
 ```text
-All workspaces
-All projects
-All work threads
-All devices
-
-────────
-
-Work Threads
-
-▾ Improve FP4
+[Work Threads] [Workspaces]
+All threads ↗           +
+▾ Improve FP4           pin
   nvfp4-kernel
-  llama.cpp
   quant-test
-  modelopt
 ▸ Benchmarks
+  ⏸ Waiting for server
 
-Workspaces
-  local-sandbox
+切换 Workspaces Tab：
+All workspaces ↗        +
+  local-sandbox        pin
+
+──────── 固定底部 ────────
+Todos                  8
+Projects
+Devices
+Settings             ⌘ ,
 ```
 
-Work Threads 与 Workspaces 是两个独立可折叠的分组，默认展开，分别保存折叠状态。折叠时保留当前页面与线程节点的展开状态，分组的新建按钮始终可用。Workspaces 分组只列出独立 Workspace，线程所属 Workspace 继续显示在对应线程下。
+Work Threads 与 Workspaces 使用独立 Tab，默认选中 Work Threads，不再提供整个分组折叠。Tab 切换保留当前页面、终端选择、线程节点展开状态与各列表滚动位置，并跨重启记忆选中 Tab；支持左右方向键、Home / End 切换。Workspaces Tab 只列出独立 Workspace，线程所属 Workspace 继续显示在对应线程下。All threads / All workspaces 属于整个列表，单独进入总览；新建按钮位于同一工具栏右侧。
 
 侧栏的 Workspace 统一使用两行布局：第一行显示 Workspace 名称，第二行显示「Device 名称 · Project 名称」，同项目在不同设备上的 Workspace 可直接通过设备名称区分。保留本机／远程图标，设备名称始终显示，不依赖颜色或悬停辨认。窄侧栏中设备名称最多占上下文行的 65%，项目名使用剩余空间，两者独立省略；悬停整行及无障碍名称提供完整 Workspace、Device 和 Project 信息。线程内与独立 Workspace 使用相同规则，保留现有分组、排序和点击／右键行为。
 
-Project 和单个 WorkThread 都是 Workspace filter。侧栏中的 WorkThread 提供右键菜单，用于调整优先级或归档；展开后的 Workspace 提供右键菜单，用于编辑 Workspace 信息，其中只有名称可以修改。All projects 打开 Project 管理页面，可新增、重命名和删除未被 Workspace 使用的 Project。All work threads 打开 All / Active / Archived 管理页面，支持项目和文档更新时间筛选；All devices 打开 Device 管理页面，可查看连接状态和资源占用、添加或编辑 Remote Device、检测连接，并删除未被 checkout 使用的 Remote Device。Local Device 由应用管理，不能编辑或删除。归档 WorkThread 及其 Workspace 不出现在其他 active scope。
+Project 和单个 WorkThread 都是 Workspace filter。侧栏中的 WorkThread 提供右键菜单，用于调整优先级或结束；展开后的 Workspace 提供右键菜单，用于编辑 Workspace 信息，其中只有名称可以修改。All projects 打开 Project 管理页面，可新增、重命名和删除未被 Workspace 使用的 Project。All work threads 打开 All / Active / Planned / Pending / Finished 管理页面，支持项目和文档更新时间筛选；All devices 打开 Device 管理页面，可查看连接状态和资源占用、添加或编辑 Remote Device、检测连接，并删除未被 checkout 使用的 Remote Device。Local Device 由应用管理，不能编辑或删除。结束 WorkThread 及其 Workspace 不出现在其他 active scope。
 
 例如点击：
 
@@ -1218,6 +1285,8 @@ Terminal 永远属于 Workspace。
 
 左侧栏可以整栏隐藏。隐藏时主界面只保留左上角展开按钮，按钮必须避开 macOS 交通灯。侧栏展开/隐藏状态、原宽度以及每个 WorkThread 的展开状态是本地 workbench 偏好，重开应用后保持。
 
+侧栏隐藏时，独立 Doc 与 Workspace 的紧凑标题栏使用 52px 高度，与 AppKit 实际 16px 高、顶部边距 18px 的交通灯共用距顶部 26px 的中心线；保留左侧 112px 安全区。展开按钮、标题图标与文字垂直居中，底部分隔线以内阴影绘制，不占布局高度。侧栏展开及内嵌 Doc 的标题栏保持 40px。
+
 ---
 
 # 20. Workspace Header
@@ -1225,16 +1294,16 @@ Terminal 永远属于 Workspace。
 Workspace Header 固定为 40px 的单行，显示：
 
 ```text
-nvfp4-kernel ▾ · dev-cuda · work/nvfp4-kernel       [Focus 图标] [⋯]
+nvfp4-kernel ▾ · dev-cuda · work/nvfp4-kernel       [⋯]
 ```
 
 Workspace 名称优先保留，Device 与 Branch 使用次级文字。宽度不足时省略并可悬停查看完整文字，Header 与操作区均不换行；侧栏收起时保留 macOS 交通灯与展开侧栏按钮的安全区。点击名称展开现有详情浮层，查看 WorkThread、Project、Device、Type、Branch、Base 与完整 Path。
 
-右侧保留 Focus 图标和 Workspace actions 菜单。菜单提供 `Open in VS Code`、`tmux in iTerm`、`New Workspace`、`Rename workspace…` 和 `Delete workspace`；标签栏 `＋` 仍负责新建 Terminal、Browser 和 File Preview。VS Code 对本地 Workspace 使用本地文件 URI，对 Remote Workspace 使用 Remote-SSH URI，并沿用 Device 已保存的 SSH user、host 和非默认 port。两类 URI 均携带 `windowId=_blank`：由 VS Code 按完整目录 URI 匹配并置前已打开的窗口，没有匹配时新建窗口，不替换其他目录的窗口；同项目的不同 worktree 按各自目录分别打开。tmux 操作在 iTerm 当前窗口打开 Workspace 的唯一 tmux session。Workspace 尚未 ready 时禁用 Focus 与外部打开操作；外部打开期间禁用对应菜单项。菜单或详情可通过 Escape 或点击外部关闭，Escape 将焦点归还入口。
+右侧提供 Workspace actions 菜单，不提供 Focus Mode。菜单提供 `Open in VS Code`、`New Workspace`、`Rename workspace…` 和 `Delete workspace`；标签栏 `＋` 仍负责新建 Terminal、Browser 和 File Preview。VS Code 对本地 Workspace 使用本地文件 URI，对 Remote Workspace 使用 Remote-SSH URI，并沿用 Device 已保存的 SSH user、host 和非默认 port。两类 URI 均携带 `windowId=_blank`：由 VS Code 按完整目录 URI 匹配并置前已打开的窗口，没有匹配时新建窗口，不替换其他目录的窗口；同项目的不同 worktree 按各自目录分别打开。Workspace 尚未 ready 时禁用外部打开操作；外部打开期间禁用对应菜单项。菜单或详情可通过 Escape 或点击外部关闭，Escape 将焦点归还入口。
 
 有需要注意的 Session 时只显示一个紧凑计数标记，汇总正在执行、等待输入与恢复失败的数量；悬停及辅助技术可读取各项数量，标记颜色优先表示恢复失败、其次等待输入。远程未知活动不推断为忙碌或等待。
 
-Terminal、Browser 和文件预览共用的标签栏固定高 32px，保留关闭、拖动排序及 ⌘1–⌘9；标签过多时横向滚动。Browser 和文件预览工具栏均为 32px，使用 28px 控件，文件预览顶部总高为 104px。普通 Browser 地址可编辑，文件路径保持只读并通过文件夹入口选择文件。Focus 标题栏同样为 40px，保留退出入口及交通灯安全区。正文、弹窗和全局 34px 控件不缩放。
+Terminal、Browser 和文件预览共用的标签栏固定高 32px，保留关闭、拖动排序及 ⌘1–⌘9；标签过多时横向滚动。Browser 和文件预览工具栏均为 32px，使用 28px 控件，文件预览顶部总高为 104px。普通 Browser 地址可编辑，文件路径保持只读并通过文件夹入口选择文件。正文、弹窗和全局 34px 控件不缩放。
 
 ---
 
@@ -1460,7 +1529,7 @@ SSH → Relay
 
 Control Plane 与 Device Runtime 之间只暴露 primitive operations。
 
-WorkThread 属于 Control Plane metadata，提供 create/archive/restore/delete；归档不向 Device Runtime 发送命令。
+WorkThread 属于 Control Plane metadata，提供 create/plan/start/pending/continue/finish/reopen/delete；Pending / Continue / Reopen 不向 Device Runtime 发送命令；Finish 沿用已有清理流程。
 
 ## Device
 
@@ -1664,7 +1733,7 @@ Session = exited
 ```text
 create
 list
-archive / restore
+pending / continue / finish / reopen
 delete when empty
 group workspaces
 ```
@@ -1829,6 +1898,8 @@ Review
 
 
 ## Workspace Browser Tabs
+
+- Browser 默认使用深色外观，网页通过 `prefers-color-scheme: dark` 获得深色偏好；站点自行定义的颜色不强制覆盖。原生网页视图的加载底色为 `#181818`。Browser 中打开的 PDF 默认将白纸黑字显示为黑底白字，仅在屏幕上反色 PDF 内容，工具栏保留深色，原文件、下载和打印不变；PDF 内图片和图表也会反色。刷新、导航及窗口重开后继续应用，普通网页不执行 PDF 样式脚本。
 
 - Browser 在窗口连续缩放时保持网页可见，只更新原生视图边界；切换标签或显示覆盖层时才隐藏。菜单、弹窗或拖动覆盖 Browser / File Preview 时，先获取当前视口快照并绘制在 renderer 中，再隐藏原生视图，避免内容区域变黑；关闭覆盖层后恢复同一原生页面，不重载或重置滚动位置。快照只在内存中保留，恢复、切换或关闭标签时释放，过期截图不得隐藏或覆盖新的页面。
 

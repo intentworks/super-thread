@@ -17,7 +17,7 @@ import { testEncryption } from "./helpers/git-hosting";
 async function fixture(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), "workspace-mr-service-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const state = { username: "alice", head: "a".repeat(40), pushError: false, createError: false, createdOnFailure: false, existing: false, authError: false, permissionError: false, createCount: 0, pushGate: undefined as Promise<void> | undefined, onPush: undefined as (() => void) | undefined };
+  const state = { username: "alice", head: "a".repeat(40), pushError: false, createError: false, createdOnFailure: false, existing: false, mergedRequestId: undefined as number | undefined, authError: false, permissionError: false, createCount: 0, pushGate: undefined as Promise<void> | undefined, onPush: undefined as (() => void) | undefined };
   const calls: string[][] = [], connections: DeviceConnection[] = [], apiCalls: Array<{ url: string; init: RequestInit }> = [], stages: WorkspaceMergeRequestOperation[] = [];
   const runner: CommandRunner = { async run(program, args) {
     calls.push([program, ...args]);
@@ -48,12 +48,18 @@ async function fixture(t: TestContext) {
       state.existing = true;
       return Response.json({ web_url: "https://gitlab.test/prefix/team/repo/-/merge_requests/3" });
     }
-    if (url.includes("/merge_requests?")) return Response.json(state.existing ? [{ source_project_id: 1, source_branch: "work/demo", state: "closed", web_url: "https://gitlab.test/prefix/team/repo/-/merge_requests/3" }] : []);
+    if (url.includes("/merge_requests?")) {
+      const entry = (id: number, requestState: string) => ({ source_project_id: 1, source_branch: "work/demo", state: requestState, web_url: `https://gitlab.test/prefix/team/repo/-/merge_requests/${id}` });
+      return Response.json([
+        ...(state.mergedRequestId ? [entry(state.mergedRequestId, "merged")] : []),
+        ...(state.existing ? [entry(3, "closed")] : [])
+      ]);
+    }
     return Response.json({ id: 1, path_with_namespace: "team/repo" });
   };
   const hosting = new GitHostingService(new GitHostingStore(join(root, "hosting.json"), testEncryption()), fetcher);
   const store = new JsonStore(join(root, "state.json"));
-  const service = new WorkspaceService(store, undefined, undefined, undefined, undefined, (connection) => { connections.push(connection); return runner; }, undefined, undefined, hosting);
+  const service = new WorkspaceService(store, undefined, undefined, undefined, undefined, (connection) => { connections.push(connection); return runner; }, undefined, hosting);
   await service.initialize(); t.after(() => service.shutdown());
   await store.update((draft) => {
     draft.devices.push({ id: "remote", name: "SSH", type: "remote", status: "online", createdAt: "now" });
@@ -136,6 +142,29 @@ test("a server-created request with a lost response is reconciled instead of POS
   assert.equal((await f.service.createWorkspaceMergeRequest(input)).created, false);
   assert.equal((await f.service.createWorkspaceMergeRequest(input)).created, false);
   assert.equal(f.state.createCount, 1);
+});
+
+test("merged history requires confirmation of the current link and cannot reconcile a failed creation", async (t) => {
+  const f = await fixture(t); await f.connect();
+  f.state.mergedRequestId = 1;
+  const inspected = await f.service.inspectWorkspaceMergeRequest("workspace");
+  assert.equal(inspected.state, "available");
+  assert.equal(inspected.mergedRequestUrl, "https://gitlab.test/prefix/team/repo/-/merge_requests/1");
+  const input = await f.input();
+  await assert.rejects(f.service.createWorkspaceMergeRequest(input), /Review the merged request/);
+  f.state.mergedRequestId = 2;
+  await assert.rejects(f.service.createWorkspaceMergeRequest({ ...input, confirmedMergedRequestUrl: inspected.mergedRequestUrl }), /Review the merged request/);
+  assert.equal(f.calls.some((call) => call[3] === "push"), false);
+  assert.equal(f.state.createCount, 0);
+
+  const confirmed = { ...input, confirmedMergedRequestUrl: "https://gitlab.test/prefix/team/repo/-/merge_requests/2" };
+  f.state.createError = true;
+  await assert.rejects(f.service.createWorkspaceMergeRequest(confirmed), /Branch pushed, but MR creation failed/);
+  f.state.createError = false;
+  assert.deepEqual(await f.service.createWorkspaceMergeRequest(confirmed), {
+    url: "https://gitlab.test/prefix/team/repo/-/merge_requests/3",
+    created: true
+  });
 });
 
 test("switching the account behind a connection requires fresh review before push", async (t) => {

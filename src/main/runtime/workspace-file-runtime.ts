@@ -1,4 +1,5 @@
 import { constants } from "node:fs";
+import { sshAuthenticationArgs, sshEnvironment } from "./ssh-auth";
 import { open, realpath, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -85,10 +86,10 @@ export class WorkspaceFileRuntime {
   private remote(mode: "inspect" | "read", path: string, maxBytes: number, signal?: AbortSignal): Promise<Buffer> {
     const { host, user, port } = this.connection.config;
     if (!host) throw new Error("SSH host is missing");
-    const args = ["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"];
+    const args = ["-T", ...sshAuthenticationArgs(this.connection), "-o", "ConnectTimeout=5"];
     if (port) args.push("-p", String(port));
     args.push("--", user ? `${user}@${host}` : host, `python3 -c ${quoteShellArgument(remoteFileHelper)}`);
-    return this.runner.run("ssh", args, { input: JSON.stringify({ root: this.root, path, mode, maxBytes }), maxBytes, signal });
+    return this.runner.run("ssh", args, { input: JSON.stringify({ root: this.root, path, mode, maxBytes }), maxBytes, signal, env: sshEnvironment(this.connection) });
   }
 
   async inspect(input: string, signal?: AbortSignal): Promise<WorkspaceFileLocation> {

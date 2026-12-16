@@ -21,7 +21,7 @@ function fixture() {
     snapshot: () => structuredClone(snapshot),
     createWorkThread: async (value: CreateWorkThreadInput, threadId: string) => {
       if (threadFailure) throw new Error("disk full");
-      snapshot.workThreads.push({ id: threadId, name: value.name, type: value.type, document: value.content, status: "active", pinned: false, createdAt: "now", updatedAt: "now" });
+      snapshot.workThreads.push({ id: threadId, name: value.name, document: value.content, status: "active", pinned: false, createdAt: "now", updatedAt: "now" });
       return threadId;
     },
     createWorkspace: async (value: CreateWorkspaceInput, workspaceId: string) => {
@@ -77,7 +77,7 @@ test("preflight rejects batch names, main ownership and unavailable checkout wit
     if (kind === "checkout") f.snapshot.checkouts = [];
     if (kind === "non-git") f.snapshot.checkouts[0]!.isGit = false;
     if (kind === "existing-name") f.snapshot.workspaces.push({ id: "old", name: "one", kind: "main", projectId: "project", deviceId: "local", checkoutId: "checkout-local", path: "/repo", branch: "main", baseBranch: "main", status: "ready", createdAt: "now", updatedAt: "now" });
-    if (kind === "thread-name") f.snapshot.workThreads.push({ id: "old", name: "FEATURE", status: "archived", pinned: false, createdAt: "now", updatedAt: "now" });
+    if (kind === "thread-name") f.snapshot.workThreads.push({ id: "old", name: "FEATURE", status: "finished", pinned: false, createdAt: "now", updatedAt: "now" });
     assert.throws(() => f.coordinator.submit(f.input));
     assert.equal(f.coordinator.current(), null);
     assert.equal(f.calls.length, 0);
@@ -86,7 +86,6 @@ test("preflight rejects batch names, main ownership and unavailable checkout wit
 
 test("midway failure pauses and retries only corrected or waiting items, preserving saved Doc", async () => {
   const f = fixture();
-  f.input.type = "life";
   f.failures.add("two");
   f.coordinator.submit(f.input);
   const paused = await f.finish();
@@ -94,13 +93,11 @@ test("midway failure pauses and retries only corrected or waiting items, preserv
   assert.deepEqual(paused.entries.map((entry) => entry.status), ["succeeded", "failed", "pending"]);
   f.snapshot.workThreads[0]!.document = "Edited independently";
   f.input.workspaces[1]!.configuration.name = "corrected";
-  f.coordinator.submit({ ...f.input, type: "work", content: "must not replace Doc" });
+  f.coordinator.submit({ ...f.input, content: "must not replace Doc" });
   assert.equal((await f.finish()).status, "completed");
   assert.deepEqual(f.calls, ["one", "two", "corrected", "three"]);
   assert.equal(f.snapshot.workThreads.length, 1);
   assert.equal(f.snapshot.workThreads[0]!.document, "Edited independently");
-  assert.equal(f.snapshot.workThreads[0]!.type, "life");
-  assert.equal(f.coordinator.current()!.type, "life");
 });
 
 test("first-item and thread-save failures can retry without duplicate thread records", async () => {
@@ -164,7 +161,7 @@ test("directory sharing warnings include all owners, archived threads and standa
   f.coordinator.submit(f.input);
   const created = await f.finish();
   const workspace = f.snapshot.workspaces[0]!;
-  f.snapshot.workThreads[0]!.status = "archived";
+  f.snapshot.workThreads[0]!.status = "finished";
   f.snapshot.workspaces.push({ ...workspace, id: "standalone", name: "standalone-main", workThreadId: undefined });
   const warning = projectDirectorySharingWarning(f.snapshot, configuration)!;
   assert.match(warning, /first-main.*Work Thread: Feature/);

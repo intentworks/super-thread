@@ -49,7 +49,10 @@ test("AddProject import records a checkout on the selected remote device", async
     }
   }));
 
-  await service.addProject({ projectCode: "demo", mode: "import", deviceId: "dev_remote", path: "/srv/demo" });
+  const result = await service.addProject({ projectCode: "demo", mode: "import", deviceId: "dev_remote", path: "/srv/demo" });
+
+  assert.equal(result.projectId, service.snapshot().projects[0]?.id);
+  assert.equal(result.checkoutId, service.snapshot().checkouts[0]?.id);
 
   assert.deepEqual(inspected, [{ deviceId: "dev_remote", path: "/srv/demo" }]);
   assert.equal(service.snapshot().projects[0]?.repositoryUrl, "git@example.com:team/demo.git");

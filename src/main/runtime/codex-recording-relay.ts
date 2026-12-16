@@ -1,6 +1,6 @@
-/** Observes the TUI's unchanged WebSocket stream to the original shared daemon. */
+/** Relays the TUI WebSocket to the original shared daemon. */
 export const codexRecordingRelay = String.raw`
-import signal, socket, socketserver, subprocess, threading
+import hashlib, hmac, http.client, signal, socket, socketserver, subprocess, threading
 
 MAX_RPC_BYTES = 64 * 1024 * 1024
 
@@ -119,21 +119,144 @@ class ConversationObserver:
         title = re.sub(r"[\x00-\x1f\x7f]", " ", title or "").strip()
         self.emit(thread_id, "SessionTitle", self.threads[thread_id], title)
 
+def websocket_text(payload, masked):
+    size = len(payload)
+    marker = 0x80 if masked else 0
+    if size < 126:
+        header = bytes([0x81, marker | size])
+    else:
+        length = 2 if size < 65536 else 8
+        header = bytes([0x81, marker | (126 if length == 2 else 127)]) + size.to_bytes(length, "big")
+    if not masked:
+        return header + payload
+    mask = os.urandom(4)
+    return header + mask + bytes(value ^ mask[index % 4] for index, value in enumerate(payload))
+
+def request_key(message):
+    identifier = message.get("id")
+    return (type(identifier), identifier) if type(identifier) in (str, int) else None
+
+class DocumentRelay:
+    def __init__(self, settings, reject):
+        self.settings, self.reject = settings, reject
+        self.url = "http://127.0.0.1:" + str(settings["port"])
+        self.pending = {}
+        self.warned = False
+
+    def control(self, params):
+        payload = json.dumps(params, separators=(",", ":")).encode()
+        nonce = os.urandom(32).hex()
+        secret = self.settings["secret"].encode()
+        sign = lambda data: hmac.new(secret, data, hashlib.sha256).hexdigest()
+        client = http.client.HTTPConnection("127.0.0.1", self.settings["port"], timeout=1.5)
+        try:
+            client.request("POST", "/session", payload, {
+                "Content-Type": "application/json",
+                "X-SuperThread-Terminal": self.settings["id"],
+                "X-SuperThread-Nonce": nonce,
+                "X-SuperThread-Proof": sign(nonce.encode() + b"\n" + payload),
+            })
+            response = client.getresponse()
+            result = response.read(4096)
+            if response.status != 200 or not hmac.compare_digest(
+                response.getheader("X-SuperThread-Proof", ""),
+                sign(nonce.encode() + b"\nresponse\n" + result)
+            ):
+                raise ValueError("Invalid document bridge response")
+            return json.loads(result)
+        finally:
+            client.close()
+
+    def warn(self):
+        if not self.warned:
+            print("[SuperThread] WorkThread Document is unavailable. Check the Codex Document tunnel in All devices.", file=sys.stderr)
+            self.warned = True
+
+    def outgoing(self, payload):
+        try:
+            message = json.loads(payload)
+        except (ValueError, UnicodeError):
+            return payload
+        if not isinstance(message, dict):
+            return payload
+        method = message.get("method")
+        if method not in ("thread/start", "thread/resume", "thread/fork"):
+            return payload
+        params = message.get("params")
+        key = request_key(message)
+        if key is None or not isinstance(params, dict) or params.get("ephemeral") is True:
+            return payload
+        action = method.split("/")[1]
+        thread_id = params.get("threadId")
+        context = {"action": action}
+        if isinstance(thread_id, str):
+            context["codexId"] = thread_id
+        try:
+            result = self.control(context)
+        except (OSError, ValueError, http.client.HTTPException):
+            self.warn()
+            # A new conversation can run without document tools.
+            if action == "start":
+                return payload
+            result = {"error": "Cannot verify this session's WorkThread Document. Reconnect the document tunnel or start a new session."}
+        if result.get("error"):
+            self.reject(json.dumps({"jsonrpc": "2.0", "id": message["id"],
+                "error": {"code": -32602, "message": result["error"]}}).encode())
+            return None
+        token = result.get("token")
+        if not token:
+            return payload
+        config = params.setdefault("config", {})
+        if config is None:
+            config = params["config"] = {}
+        if not isinstance(config, dict):
+            return payload
+        servers = config.setdefault("mcp_servers", {})
+        if not isinstance(servers, dict):
+            return payload
+        servers["superthread_document"] = {"url": self.url + "/mcp", "http_headers": {"Authorization": "Bearer " + token},
+                                          "startup_timeout_sec": 3, "required": False}
+        if len(self.pending) >= 128:
+            self.pending.pop(next(iter(self.pending)))
+        self.pending[key] = token
+        return json.dumps(message, separators=(",", ":")).encode()
+
+    def incoming(self, payload):
+        try:
+            message = json.loads(payload)
+            if not isinstance(message, dict) or "method" in message:
+                return payload
+            token = self.pending.pop(request_key(message), None)
+            if token:
+                result = message.get("result") or {}
+                thread = result.get("thread") or {}
+                if isinstance(thread.get("id"), str) and thread.get("ephemeral") is not True:
+                    confirmed = self.control({"action": "confirm", "token": token, "codexId": thread["id"]})
+                    if confirmed.get("error"):
+                        self.warn()
+        except (OSError, ValueError, http.client.HTTPException):
+            self.warn()
+        return payload
+
 class WebSocketObserver:
-    def __init__(self, observer, outgoing):
+    def __init__(self, observer, outgoing, forward=None, transform=None):
         self.observer, self.outgoing = observer, outgoing
         self.pending = bytearray()
         self.fragment = None
+        self.forward, self.transform = forward, transform
+        self.original = []
         self.upgraded = False
         self.enabled = True
 
     def disable(self):
+        if self.forward:
+            raise ValueError("Unsupported Codex document relay framing")
         self.enabled = False
         self.pending.clear()
         self.fragment = None
 
     def feed(self, chunk):
-        # Only inspect a copy. Unsupported framing disables observation, never forwarding.
+        # Ordinary recording observes a copy. The document relay also rewrites selected RPC messages.
         if not self.enabled:
             return
         self.pending.extend(chunk)
@@ -146,6 +269,8 @@ class WebSocketObserver:
             if end > 16384 or not self.pending.startswith(b"GET " if self.outgoing else b"HTTP/1.1 101 "):
                 self.disable()
                 return
+            if self.forward:
+                self.forward(bytes(self.pending[:end + 4]))
             del self.pending[:end + 4]
             self.upgraded = True
         while len(self.pending) >= 2:
@@ -172,8 +297,11 @@ class WebSocketObserver:
             if masked:
                 mask = self.pending[offset - 4:offset]
                 payload = bytes(value ^ mask[index % 4] for index, value in enumerate(payload))
+            frame = bytes(self.pending[:offset + size]) if self.forward else None
             del self.pending[:offset + size]
             if opcode >= 8:
+                if self.forward:
+                    self.forward(frame)
                 continue
             if opcode == 2 or (opcode == 0 and self.fragment is None) or (opcode == 1 and self.fragment is not None):
                 self.disable()
@@ -181,19 +309,28 @@ class WebSocketObserver:
             if opcode == 1:
                 self.fragment = bytearray()
             self.fragment.extend(payload)
+            if self.forward:
+                self.original.append(frame)
             if len(self.fragment) > MAX_RPC_BYTES:
                 self.disable()
                 return
             if final:
-                self.observer.observe(self.fragment, self.outgoing)
+                content = bytes(self.fragment)
+                transformed = self.transform(content) if self.transform else content
+                if transformed is not None:
+                    self.observer.observe(content, self.outgoing)
+                    if self.forward:
+                        self.forward(b"".join(self.original) if transformed == content else websocket_text(transformed, self.outgoing))
+                self.original.clear()
                 self.fragment = None
 
 class RecordingRelay(socketserver.ThreadingUnixStreamServer):
     daemon_threads = False
     block_on_close = True
 
-    def __init__(self, path, executable, environment, emit):
+    def __init__(self, path, executable, environment, emit, document=None):
         self.executable, self.environment, self.emit = executable, environment, emit
+        self.document = document
         self.active = set()
         self.active_lock = threading.Lock()
         self.emit_lock = threading.Lock()
@@ -237,7 +374,20 @@ class RecordingRelayConnection(socketserver.BaseRequestHandler):
             # This attaches to the existing daemon. Terminating the proxy never stops it.
             self.upstream = subprocess.Popen([self.server.executable, "app-server", "proxy"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=self.server.environment)
             observer = ConversationObserver(self.server.record)
-            outgoing, incoming = WebSocketObserver(observer, True), WebSocketObserver(observer, False)
+            settings = self.server.document
+            if settings:
+                send_lock = threading.Lock()
+                def send_client(chunk):
+                    with send_lock:
+                        self.request.sendall(chunk)
+                def send_upstream(chunk):
+                    self.upstream.stdin.write(chunk)
+                    self.upstream.stdin.flush()
+                doc = DocumentRelay(settings, lambda error: send_client(websocket_text(error, False)))
+                outgoing = WebSocketObserver(observer, True, send_upstream, doc.outgoing)
+                incoming = WebSocketObserver(observer, False, send_client, doc.incoming)
+            else:
+                outgoing, incoming = WebSocketObserver(observer, True), WebSocketObserver(observer, False)
             def receive():
                 try:
                     while True:
@@ -245,7 +395,8 @@ class RecordingRelayConnection(socketserver.BaseRequestHandler):
                         if not chunk:
                             break
                         incoming.feed(chunk)
-                        self.request.sendall(chunk)
+                        if not settings:
+                            self.request.sendall(chunk)
                 except (OSError, ValueError):
                     pass
                 finally:
@@ -257,8 +408,9 @@ class RecordingRelayConnection(socketserver.BaseRequestHandler):
                 if not chunk:
                     break
                 outgoing.feed(chunk)
-                self.upstream.stdin.write(chunk)
-                self.upstream.stdin.flush()
+                if not settings:
+                    self.upstream.stdin.write(chunk)
+                    self.upstream.stdin.flush()
         except (OSError, ValueError, EOFError):
             pass
         finally:
@@ -306,7 +458,7 @@ def shared_client_args(args):
         result = ["--cd", os.getcwd()] + result
     return result
 
-def launch_shared(executable, args, environment, token, tty):
+def launch_shared(executable, args, environment, token, tty, document=None):
     # Probe before starting any CLI session. Unsupported versions run unchanged.
     try:
         probe = subprocess.run([executable, "app-server", "proxy", "--help"], capture_output=True, timeout=5, env=environment)
@@ -322,7 +474,10 @@ def launch_shared(executable, args, environment, token, tty):
     try:
         directory = tempfile.TemporaryDirectory(prefix="st-codex-", dir="/tmp")
         path = str(Path(directory.name) / "rpc.sock")
-        relay = RecordingRelay(path, executable, environment, lambda session_id, event, cwd, title: emit_metadata(token, tty, session_id, event, cwd, title))
+        def emit(session_id, event, cwd, title):
+            if environment.get("SUPERTHREAD_CODEX_RECORDING_OFF") != "1":
+                emit_metadata(token, tty, session_id, event, cwd, title)
+        relay = RecordingRelay(path, executable, environment, emit, json.loads(document) if document else None)
         server = threading.Thread(target=relay.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         server.start()
     except (OSError, RuntimeError):

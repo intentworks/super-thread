@@ -17,11 +17,12 @@ export function workThreadTimeCutoff(unit: WorkThreadTimeUnit, count: number, no
 }
 
 export function filterWorkThreads(
-  threads: readonly WorkThread[], workspaces: readonly Workspace[], projectId: string, cutoff: number | null
+  threads: readonly WorkThread[], workspaces: readonly Workspace[], projectId: string, cutoff: number | null, checkouts: readonly { id: string; projectId: string }[] = []
 ): WorkThread[] {
+  const matches = new Set(checkouts.filter(c => c.projectId === projectId).map(c => c.id));
   const projectThreads = new Set(workspaces.filter((workspace) => workspace.projectId === projectId).map((workspace) => workspace.workThreadId));
   return threads.filter((thread) => {
-    if (projectId && !projectThreads.has(thread.id) && !thread.projectIds?.includes(projectId)) return false;
+    if (projectId && !projectThreads.has(thread.id) && !thread.projectIds?.includes(projectId) && !thread.environment?.checkoutIds.some(id => matches.has(id))) return false;
     return cutoff === null || Date.parse(workThreadDocumentUpdate(thread)) >= cutoff;
   });
 }

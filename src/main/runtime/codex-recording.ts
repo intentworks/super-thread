@@ -3,6 +3,7 @@ import { loginShellArgs, quoteShellArgument } from "./login-shell";
 import { codexRecordingScript } from "./codex-recording-script";
 import type { DeviceConnection } from "../../shared/domain";
 import { DeviceCommandRunner } from "./command-runner";
+import type { CodexDocumentTerminal } from "./codex-document-mcp";
 
 export const CODEX_FRAME_PREFIX = "\x1b]777;superthread-codex;";
 const eventSchema = z.object({
@@ -15,10 +16,12 @@ const eventSchema = z.object({
 }).strict().refine((value) => value.event === "SessionTitle" || (value.title?.length ?? 0) <= 320);
 export type CodexRecordingEvent = Omit<z.infer<typeof eventSchema>, "token"> & { terminalId: string };
 
-export function codexRecordingCommand(mode: "install" | "bootstrap", token?: string, startupCommand?: string): string {
-  const source = Buffer.from(codexRecordingScript).toString("base64");
+export function codexRecordingCommand(mode: "install" | "bootstrap", token?: string, startupCommand?: string, document?: CodexDocumentTerminal, record = true, planningSkill?: string): string {
+  const skill = planningSkill ? `PLANNING_SKILL = "${Buffer.from(planningSkill).toString("base64")}"\n` : "";
+  const source = Buffer.from(skill + codexRecordingScript).toString("base64");
   const loader = `import base64; _source=base64.b64decode('${source}'); exec(compile(_source, '<superthread-codex>', 'exec'))`;
-  const command = `python3 -c ${quoteShellArgument(loader)} ${mode}${token ? ` ${quoteShellArgument(token)}` : ""}${startupCommand ? ` ${quoteShellArgument(startupCommand)}` : ""}`;
+  const args = mode === "bootstrap" ? [token!, startupCommand ?? "", document ? JSON.stringify(document) : "", record ? "1" : "0"] : [];
+  const command = ["python3", "-c", quoteShellArgument(loader), mode, ...args.map(quoteShellArgument)].join(" ");
   const fallback = `exec "\${SHELL:-/bin/sh}" ${loginShellArgs(startupCommand).map(quoteShellArgument).join(" ")}`;
   // Missing Python must leave a normal usable shell, including on remote devices.
   return mode === "install" ? command : `if command -v python3 >/dev/null 2>&1; then exec ${command}; else echo '[SuperThread] Codex recording requires Python 3.' >&2; ${fallback}; fi`;
@@ -26,8 +29,11 @@ export function codexRecordingCommand(mode: "install" | "bootstrap", token?: str
 
 export interface CodexRecordingInstaller { install(connection: DeviceConnection): Promise<string>; }
 export class DeviceCodexRecordingInstaller implements CodexRecordingInstaller {
+  constructor(private readonly planningSkill?: string) {}
+
   async install(connection: DeviceConnection): Promise<string> {
-    const result = await new DeviceCommandRunner(connection).run("sh", ["-c", codexRecordingCommand("install")], { timeoutMs: 12_000 });
+    const command = codexRecordingCommand("install", undefined, undefined, undefined, true, this.planningSkill);
+    const result = await new DeviceCommandRunner(connection).run("sh", ["-c", command], { timeoutMs: 12_000 });
     return result.stdout;
   }
 }

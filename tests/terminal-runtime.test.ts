@@ -192,7 +192,7 @@ test("foreground process groups distinguish an idle shell from an occupying comm
   assert.equal(foregroundProcessIsBusy(""), false);
 });
 
-test("remote terminals and iTerm retain SSH connection timeout and keepalives", () => {
+test("remote terminals retain SSH connection timeout and keepalives", () => {
   assert.deepEqual(sshTerminalArgs(connection, "run remote shell"), [
     "-t", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3",
     "-p", "2222", "builder@never-connected.invalid", "run remote shell"

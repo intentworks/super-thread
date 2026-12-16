@@ -31,6 +31,7 @@ async function setup(remote = false) {
   }) : undefined);
   await service.initialize();
   await store.update((draft) => {
+    draft.workThreads.push({ id: "thread", name: "Thread", status: "active", pinned: false, createdAt: "now", updatedAt: "now" });
     draft.devices.push({ id: "remote", name: "GPU", type: "remote", status: "online", createdAt: "now" });
     draft.connections.push({ deviceId: "remote", transport: "ssh", config: { host: "gpu", user: "builder" } });
     for (const [id, deviceId] of [["local-a", "dev_local"], ["local-b", "dev_local"], ["remote-a", "remote"]]) {

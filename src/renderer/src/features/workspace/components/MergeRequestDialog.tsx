@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import type { AppSnapshot, Workspace } from "@/shared/domain";
@@ -30,12 +30,13 @@ export function MergeRequestDialog({ snapshot, workspace }: { snapshot: AppSnaps
   const setDraft = useWorkbenchStore((state) => state.setMergeRequestDraft);
   const { data: savedOperation } = useMergeRequestOperation(workspace.id);
   const running = mergeRequestIsRunning(savedOperation);
-  const query = useQuery({ queryKey: mergeRequestKey(workspace.id), queryFn: () => window.desktop.inspectWorkspaceMergeRequest(workspace.id), enabled: !running, staleTime: 0, retry: false });
+  const query = useQuery({ queryKey: mergeRequestKey(workspace.id), queryFn: () => window.desktop.inspectWorkspaceMergeRequest(workspace.id), enabled: !running, staleTime: 0, retry: false, networkMode: "always" });
   const [connecting, setConnecting] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [repairing, setRepairing] = useState(false);
-  const info = query.data;
+  const info = query.isFetchedAfterMount || running ? query.data : undefined;
   const prepared = info?.state === "available" ? info.context : info?.state === "needs-connection" || info?.state === "error" ? info.preparation : undefined;
+  const mergedRequestUrl = info?.state === "available" ? info.mergedRequestUrl : undefined;
   const operation = savedOperation && (running || !prepared || savedOperation.context.headCommit === prepared.headCommit && savedOperation.context.remoteUrl === prepared.remoteUrl && savedOperation.context.branch === prepared.branch) ? savedOperation : null;
   const busy = running || submitting;
   const heading = useRef<HTMLHeadingElement>(null);
@@ -46,12 +47,17 @@ export function MergeRequestDialog({ snapshot, workspace }: { snapshot: AppSnaps
   const refresh = async (): Promise<void> => { await query.refetch(); };
   const connected = (): void => { setConnecting(false); void refresh(); };
   const openUrl = (url: string): void => { void window.desktop.openDocumentLink(url).catch((error) => toast.error(hostingErrorMessage(error))); };
-  const submit = async (event: FormEvent): Promise<void> => {
-    event.preventDefault();
-    if (busy || query.isFetching || info?.state !== "available" || !draft) return;
+  const submit = async (): Promise<void> => {
+    if (busy || query.isFetching || query.isError || info?.state !== "available" || !draft) return;
     setSubmitting(true);
     try {
-      const result = await window.desktop.createWorkspaceMergeRequest({ workspaceId: workspace.id, context: info.context, title: draft.title, description: draft.description });
+      const result = await window.desktop.createWorkspaceMergeRequest({
+        workspaceId: workspace.id,
+        context: info.context,
+        confirmedMergedRequestUrl: mergedRequestUrl,
+        title: draft.title,
+        description: draft.description
+      });
       client.setQueryData(mergeRequestKey(workspace.id), { state: "existing", url: result.url });
       toast.success(result.created ? "Merge request created" : "Merge request already exists", { action: { label: "Open", onClick: () => openUrl(result.url) } });
     } catch (error) { toast.error(hostingErrorMessage(error)); }
@@ -75,19 +81,33 @@ export function MergeRequestDialog({ snapshot, workspace }: { snapshot: AppSnaps
   if (!busy && info && (info.state === "needs-connection" || connecting && (info.state === "available" || info.state === "error"))) {
     return <ConnectStep key={`${info.state}-${"connection" in info ? info.connection?.id ?? "new" : "new"}`} workspace={workspace} inspection={info as ConnectableInspection} pushed={Boolean(operation?.pushed)} onConnected={connected} onClose={close} />;
   }
-  const url = info?.state === "existing" ? info.url : operation?.stage === "succeeded" ? operation.result?.url : undefined;
+  const url = info?.state === "existing" ? info.url : !query.isFetching && info?.state !== "available" && operation?.stage === "succeeded" ? operation.result?.url : undefined;
+  const openRequestUrl = url ?? mergedRequestUrl;
   const failure = url ? undefined : info?.state === "error" ? info.failure : operation?.stage === "failed" ? operation.failure : undefined;
   const ready = !url && info?.state === "available";
-  return <Modal open title={url ? "Merge request ready" : "Push & create merge request"} description={`${workspace.name} · ${snapshot.devices.find((item) => item.id === workspace.deviceId)?.name ?? "Workspace device"}`} onClose={close} onSubmit={(event) => void submit(event)} footer={<>
-    <button type="button" className="button" onClick={close}>{busy ? "Hide" : "Close"}</button>
+  const requestLabel = ready && info.context.provider === "github" ? "PR" : "MR";
+  return <Modal open title={url ? "Merge request ready" : "Push & create merge request"} description={`${workspace.name} · ${snapshot.devices.find((item) => item.id === workspace.deviceId)?.name ?? "Workspace device"}`} onClose={close} onSubmit={(event) => {
+    event.preventDefault();
+    if (!mergedRequestUrl) void submit();
+  }} footer={<>
+    <button type="button" className="button" onClick={close}>{busy ? "Hide" : mergedRequestUrl ? "Cancel" : "Close"}</button>
     {!busy && !url && <button type="button" className="button" disabled={query.isFetching} onClick={() => void refresh()}>Refresh checks</button>}
-    {url && <button type="button" className="button primary" onClick={() => openUrl(url)}>Open request</button>}
-    {ready && <button type="submit" className="button primary" disabled={busy || query.isFetching}>{busy ? "Working…" : `Push & create ${info.context.provider === "github" ? "PR" : "MR"}`}</button>}
+    {openRequestUrl && <button type="button" className={url ? "button primary" : "button"} onClick={() => openUrl(openRequestUrl)}>Open Request</button>}
+    {ready && <button
+      type={mergedRequestUrl ? "button" : "submit"}
+      className="button primary"
+      disabled={busy || query.isFetching || query.isError}
+      onClick={mergedRequestUrl ? (event) => { if (event.currentTarget.form?.reportValidity()) void submit(); } : undefined}
+    >{busy ? "Working…" : mergedRequestUrl ? `Push & Create a New ${requestLabel}` : `Push & create ${requestLabel}`}</button>}
   </>}>
-    <h3 ref={heading} tabIndex={-1}>{url ? "Request available" : "Review before creating"}</h3>
+    <h3 ref={heading} tabIndex={-1}>{url ? operation?.stage === "succeeded" ? "Request available" : "This branch already has a request" : "Review before creating"}</h3>
     {query.isFetching && !busy && <p role="status">Checking workspace and platform…</p>}
     {query.isError && <p className="field-error" role="alert">{hostingErrorMessage(query.error)}</p>}
     {info?.state === "unavailable" && <p role="status">{info.reason}</p>}
+    {info?.state === "available" && mergedRequestUrl && <div className="callout merge-request-history">
+      <strong>This branch already has a merged {info.context.provider === "github" ? "pull request" : "merge request"}.</strong>
+      <a href={mergedRequestUrl} onClick={(event) => { event.preventDefault(); openUrl(mergedRequestUrl); }}>{mergedRequestUrl}</a>
+    </div>}
     {prepared && <dl className="merge-request-context"><div><dt>Repository</dt><dd>{info?.state === "available" ? info.context.repository : prepared.remote.path}</dd></div><div><dt>Source → target</dt><dd>{prepared.branch} → {prepared.targetBranch}</dd></div><div><dt>Commit to push</dt><dd><code title={prepared.headCommit}>{prepared.headCommit.slice(0, 12)}</code></dd></div><div><dt>Git push</dt><dd>Workspace device · origin</dd></div>{info && "connection" in info && info.connection && <div><dt>Platform API</dt><dd>This Mac · {info.connection.username} · {info.connection.baseUrl}</dd></div>}</dl>}
     {ready && <>
       {info.context.hasUncommittedChanges && <p className="callout">Uncommitted files detected. Only committed content will be pushed.</p>}

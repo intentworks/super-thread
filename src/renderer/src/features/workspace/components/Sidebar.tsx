@@ -1,16 +1,20 @@
-import { ArrowRightLeft, ListFilter, ListTodo, Archive, CircleCheck, ChevronDown, ChevronLeft, ChevronRight, FolderGit2, Laptop, Layers3, MessagesSquare, MonitorCog, Pencil, Pin, Plus, Server, Settings } from "lucide-react";
+import { planNextThread } from "./NewWorkThreadDialog";
+import { planDescription } from "./WorkThreadPlanFields";
+import { WorkThreadContinueButton } from "./WorkThreadState";
+import { useOnboardingStore } from "../../../state/onboarding-store";
+import { ArrowUpRight, ListFilter, ListTodo, Pause, CalendarClock, CalendarPlus, CirclePause, CircleCheck, ChevronDown, ChevronRight, FolderGit2, Laptop, Layers, MessagesSquare, MonitorCog, PanelLeftClose, PanelLeftOpen, Pencil, Plus, Server, Settings } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { AppSnapshot, ReorderWorkThreadsInput, WorkThread, Workspace } from "@/shared/domain";
 import { useWorkbenchStore } from "../../../state/workbench-store";
-import { sortedWorkThreads, visibleWorkspaces, workspaceProjectName } from "../selection";
+import { compareWorkThreads, workspaceProjectName } from "../selection";
 import { EditWorkspaceDialog } from "./EditWorkspaceDialog";
 import { WorkThreadAge } from "./WorkThreadAge";
 import { RenameWorkThreadDialog } from "./RenameWorkThreadDialog";
-import { threadsOfType, workThreadType } from "@/shared/work-thread-type";
-import { WorkThreadTypeSelect } from "./WorkThreadTypeSelect";
 import { ActivityList } from "./ActivityList";
-import { standaloneTodosOfType } from "@/shared/todos";
+import { PinIcon } from "./PinIcon";
+
+const sidebarTabs = [{ id: "workThreads", label: "Work Threads" }, { id: "workspaces", label: "Workspaces" }] as const;
 
 interface WorkThreadMenuState {
   thread: WorkThread;
@@ -31,15 +35,14 @@ const cleanError = (error: unknown): string => error instanceof Error
 export function Sidebar({ snapshot }: { snapshot: AppSnapshot }): React.ReactNode {
   const {
     scope,
-    workThreadType: selectedType,
-    switchWorkThreadType,
     activeWorkspaceId,
     sidebarCollapsed,
     sidebarWidth,
     sidebarView,
     setSidebarView,
+    sidebarTab,
+    setSidebarTab,
     expandedThreadIds,
-    collapsedSidebarSections,
     showAllWorkspaces,
     showAllProjects,
     showAllWorkThreads,
@@ -50,13 +53,16 @@ export function Sidebar({ snapshot }: { snapshot: AppSnapshot }): React.ReactNod
     setSidebarCollapsed,
     setSidebarWidth,
     toggleThreadExpanded,
-    toggleSidebarSection,
     openWorkspaceDialog,
-    openDialog
+    openDialog,
+    showSettings
   } = useWorkbenchStore();
+  const onboarding = useOnboardingStore((state) => state.progress);
+  const showOnboarding = useWorkbenchStore((state) => state.showOnboarding);
   const resizing = useRef(false);
   const draggedThreadId = useRef<string | null>(null);
   const reorderBusy = useRef(false);
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [draggingThreadId, setDraggingThreadId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<ReorderWorkThreadsInput | null>(null);
   const threadMenuRef = useRef<HTMLDivElement>(null);
@@ -66,13 +72,15 @@ export function Sidebar({ snapshot }: { snapshot: AppSnapshot }): React.ReactNod
   const [editingWorkspaceId, setEditingWorkspaceId] = useState<string | null>(null);
   const [renamingThreadId, setRenamingThreadId] = useState<string | null>(null);
   const [threadMenuBusy, setThreadMenuBusy] = useState(false);
-  const typedThreads = useMemo(() => threadsOfType(snapshot.workThreads, selectedType), [snapshot.workThreads, selectedType]);
-  const activeThreads = useMemo(() => sortedWorkThreads(typedThreads.filter((thread) => thread.status === "active")), [typedThreads]);
-  const allActiveWorkspaces = useMemo(() => visibleWorkspaces(snapshot, { type: "all-workspaces" }), [snapshot]);
-  const standaloneWorkspaces = snapshot.workspaces.filter((workspace) => workspace.workThreadId === undefined);
-  const pinnedThreads = activeThreads.filter((thread) => thread.pinned);
-  const pinnedWorkspaces = standaloneWorkspaces.filter((workspace) => workspace.pinned);
-  const unpinnedWorkspaces = standaloneWorkspaces.filter((workspace) => !workspace.pinned);
+  const sidebarThreads = useMemo(() => snapshot.workThreads
+    .filter((thread) => thread.status !== "finished")
+    .sort((left, right) => Number(left.status === "pending") - Number(right.status === "pending")
+      || compareWorkThreads(left, right)), [snapshot.workThreads]);
+  const activeThreads = sidebarThreads.filter((thread) => thread.status === "active");
+  const standaloneWorkspaces = snapshot.workspaces.filter((workspace) => workspace.workThreadId === undefined)
+    .sort((left, right) => Number(Boolean(right.pinned)) - Number(Boolean(left.pinned)));
+  const incompleteTodoCount = snapshot.workThreads.reduce((count, thread) => count + (thread.todos ?? []).filter((todo) => !todo.completedAt).length, 0)
+    + snapshot.standaloneTodos.filter((todo) => !todo.completedAt).length;
   const [workspacePinBusy, setWorkspacePinBusy] = useState(false);
   const editingWorkspace = snapshot.workspaces.find((workspace) => workspace.id === editingWorkspaceId);
   const renamingThread = snapshot.workThreads.find((thread) => thread.id === renamingThreadId);
@@ -112,7 +120,7 @@ export function Sidebar({ snapshot }: { snapshot: AppSnapshot }): React.ReactNod
   const openThreadMenu = (event: React.MouseEvent, thread: WorkThread): void => {
     event.preventDefault();
     const width = 220;
-    const height = 220;
+    const height = 300;
     setWorkspaceMenu(null);
     setThreadMenu({
       thread,
@@ -148,9 +156,8 @@ export function Sidebar({ snapshot }: { snapshot: AppSnapshot }): React.ReactNod
     setRenamingThreadId(thread.id);
   };
 
-  const setPinned = async (pinned: boolean): Promise<void> => {
-    const thread = threadMenu?.thread;
-    if (!thread) return;
+  const setPinned = async (thread: WorkThread, pinned: boolean): Promise<void> => {
+    if (threadMenuBusy) return;
     setThreadMenu(null);
     if (thread.pinned === pinned) return;
     setThreadMenuBusy(true);
@@ -163,19 +170,16 @@ export function Sidebar({ snapshot }: { snapshot: AppSnapshot }): React.ReactNod
     }
   };
 
-  const archiveThread = async (): Promise<void> => {
-    const thread = threadMenu?.thread;
-    if (!thread) return;
-    setThreadMenu(null);
-    if (!confirm(`Archive “${thread.name}”?\n\nIts workspaces will be hidden from active views. Running terminal sessions will continue.`)) return;
-    setThreadMenuBusy(true);
+  const setWorkspacePinned = async (workspace: Workspace, pinned: boolean): Promise<void> => {
+    if (workspacePinBusy || workspace.status === "creating") return;
+    setWorkspaceMenu(null);
+    setWorkspacePinBusy(true);
     try {
-      await window.desktop.archiveWorkThread(thread.id);
-      toast.success(`${thread.name} archived`);
+      await window.desktop.setWorkspacePinned({ id: workspace.id, pinned });
     } catch (error) {
       toast.error(cleanError(error));
     } finally {
-      setThreadMenuBusy(false);
+      setWorkspacePinBusy(false);
     }
   };
 
@@ -199,7 +203,7 @@ export function Sidebar({ snapshot }: { snapshot: AppSnapshot }): React.ReactNod
 
   const threadDropTarget = (event: React.DragEvent<HTMLDivElement>, thread: WorkThread): ReorderWorkThreadsInput | null => {
     const source = activeThreads.find((item) => item.id === draggedThreadId.current);
-    if (!source || source.id === thread.id || source.pinned !== thread.pinned || reorderBusy.current) return null;
+    if (!source || thread.status !== "active" || source.id === thread.id || source.pinned !== thread.pinned || reorderBusy.current) return null;
     const row = event.currentTarget.querySelector(".thread-row")!.getBoundingClientRect();
     return { id: source.id, targetId: thread.id, placement: event.clientY < row.top + row.height / 2 ? "before" : "after" };
   };
@@ -207,11 +211,12 @@ export function Sidebar({ snapshot }: { snapshot: AppSnapshot }): React.ReactNod
   const workspaceRow = (workspace: Workspace, inScope: boolean): React.ReactNode => {
     const isCurrent = activeWorkspaceId === workspace.id && inScope;
     const device = snapshot.devices.find((item) => item.id === workspace.deviceId);
-    const Icon = workspace.pinned ? Layers3 : device?.type === "remote" ? Server : Laptop;
+    const standalone = workspace.workThreadId === undefined;
+    const Icon = standalone && workspace.pinned ? Layers : device?.type === "remote" ? Server : Laptop;
     const projectName = workspaceProjectName(snapshot, workspace);
     const deviceName = device?.name ?? "Unknown device";
     const context = `${deviceName} · ${projectName}`;
-    return (
+    const row = (
       <button key={workspace.id} className={`workspace-tree-row ${isCurrent ? "selected" : ""}`} aria-current={isCurrent ? "page" : undefined} title={`${workspace.name}\n${context}`} aria-label={`Workspace: ${workspace.name}, Device: ${deviceName}, Project: ${projectName}`} onContextMenu={(event) => openWorkspaceMenu(event, workspace)} onClick={() => openWorkspace(workspace)}>
         <Icon size={13} aria-hidden="true" />
         <span className="workspace-tree-label">
@@ -224,6 +229,10 @@ export function Sidebar({ snapshot }: { snapshot: AppSnapshot }): React.ReactNod
         </span>
       </button>
     );
+    return standalone ? <div key={workspace.id} className="standalone-workspace-row" onContextMenu={(event) => openWorkspaceMenu(event, workspace)}>
+      {row}
+      <SidebarPinButton name={`Workspace: ${workspace.name}`} pinned={Boolean(workspace.pinned)} disabled={workspacePinBusy || workspace.status === "creating"} onToggle={() => void setWorkspacePinned(workspace, !workspace.pinned)} />
+    </div> : row;
   };
 
   const threadRow = (thread: WorkThread): React.ReactNode => {
@@ -231,6 +240,13 @@ export function Sidebar({ snapshot }: { snapshot: AppSnapshot }): React.ReactNod
     const isExpanded = expandedThreadIds.includes(thread.id);
     const isSelected = scope.type === "work-thread" && scope.id === thread.id;
     const isCurrent = isSelected && !activeWorkspaceId;
+    const pending = thread.status === "pending";
+    const planned = thread.status === "planned";
+    const active = thread.status === "active";
+    const canExpand = active && workspaces.length > 0;
+    const StatusIcon = planned ? CalendarClock : pending ? CirclePause : MessagesSquare;
+    const status = planned ? "Planned" : pending ? "Pending" : "Active";
+    const tooltip = `${thread.name} · ${status}${planned || thread.plan ? " · " + planDescription(thread, snapshot.workThreads) : ""}${pending && thread.lastPending?.note ? `\n${thread.lastPending.note}` : ""}`;
     return (
       <div
         className={`thread-tree ${draggingThreadId === thread.id ? "dragging" : ""} ${dropTarget?.targetId === thread.id ? `drop-${dropTarget.placement}` : ""}`}
@@ -250,10 +266,10 @@ export function Sidebar({ snapshot }: { snapshot: AppSnapshot }): React.ReactNod
           if (target) void reorderThread(target);
         }}
       >
-        <div className={`thread-row ${isCurrent ? "selected" : isSelected ? "contains-current" : ""}`} onContextMenu={(event) => openThreadMenu(event, thread)}
-          draggable
+        <div className={`thread-row ${pending ? "is-pending" : planned ? "is-planned" : ""} ${isCurrent ? "selected" : isSelected ? "contains-current" : ""}`} onContextMenu={(event) => openThreadMenu(event, thread)}
+          draggable={active}
           onDragStart={(event) => {
-            if (reorderBusy.current) { event.preventDefault(); return; }
+            if (!active || reorderBusy.current) { event.preventDefault(); return; }
             setThreadMenu(null);
             setWorkspaceMenu(null);
             draggedThreadId.current = thread.id;
@@ -263,19 +279,20 @@ export function Sidebar({ snapshot }: { snapshot: AppSnapshot }): React.ReactNod
           }}
           onDragEnd={clearDrag}
         >
-          <button className="thread-disclosure" onClick={() => toggleThreadExpanded(thread.id)} aria-label={`${isExpanded ? "Collapse" : "Expand"} ${thread.name}`}>
+          {canExpand ? <button className="thread-disclosure" onClick={() => toggleThreadExpanded(thread.id)} aria-label={`${isExpanded ? "Collapse" : "Expand"} ${thread.name}`} aria-expanded={isExpanded} aria-controls={`sidebar-thread-${thread.id}`}>
             {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-          </button>
-          <button className="thread-scope" aria-label={`Work thread: ${thread.name}`} aria-current={isCurrent ? "page" : undefined} onKeyDown={(event) => {
-            if (!event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+          </button> : <span className="thread-disclosure" aria-hidden="true" />}
+          <button className="thread-scope" title={tooltip} aria-label={`Work thread: ${thread.name}, ${status}`} aria-current={isCurrent ? "page" : undefined} onKeyDown={(event) => {
+            if (!active || !event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
             event.preventDefault();
             const group = activeThreads.filter((item) => item.pinned === thread.pinned);
             const index = group.findIndex((item) => item.id === thread.id);
             const target = group[index + (event.key === "ArrowUp" ? -1 : 1)];
             if (target) void reorderThread({ id: thread.id, targetId: target.id, placement: event.key === "ArrowUp" ? "before" : "after" });
-          }} onClick={() => setWorkThreadFilter(thread.id)}><MessagesSquare size={14} aria-hidden="true" /><em title={thread.name}>{thread.name}</em><WorkThreadAge thread={thread} compact /></button>
+          }} onClick={() => setWorkThreadFilter(thread.id)}><StatusIcon size={15} aria-hidden="true" /><em>{thread.name}</em>{active && <WorkThreadAge thread={thread} compact />}</button>
+          <SidebarPinButton name={`Work thread: ${thread.name}`} pinned={thread.pinned} disabled={threadMenuBusy} onToggle={() => void setPinned(thread, !thread.pinned)} />
         </div>
-        {isExpanded && <div className="thread-children">
+        {active && <div id={`sidebar-thread-${thread.id}`} className="thread-children" hidden={!isExpanded}>
           {workspaces.length === 0 && <p className="thread-empty">No workspaces</p>}
           {workspaces.map((workspace) => workspaceRow(workspace, isSelected))}
         </div>}
@@ -286,54 +303,61 @@ export function Sidebar({ snapshot }: { snapshot: AppSnapshot }): React.ReactNod
   if (sidebarCollapsed) return null;
 
   return (
-    <aside className="sidebar" style={{ width: sidebarWidth, minWidth: sidebarWidth }}>
+    <aside className={`sidebar ${sidebarWidth < 216 ? "is-compact" : ""}`} style={{ width: sidebarWidth, minWidth: sidebarWidth }}>
       <div className={`sidebar-title drag ${sidebarWidth < 216 ? "is-compact" : ""}`}>
-        <WorkThreadTypeSelect value={selectedType} onChange={(value) => { clearDrag(); setThreadMenu(null); setWorkspaceMenu(null); switchWorkThreadType(value); }} />
         <div className="sidebar-title-actions no-drag">
           <button type="button" className="sidebar-activity-toggle" aria-label="Activity view" title="Activity view" aria-pressed={sidebarView === "activity"} onClick={() => {
             clearDrag(); setThreadMenu(null); setWorkspaceMenu(null);
             setSidebarView(sidebarView === "activity" ? "workspace" : "activity");
-          }}><ListFilter size={16} aria-hidden="true" /></button>
-          <button type="button" className="sidebar-collapse" onClick={() => setSidebarCollapsed(true)} aria-label="Hide sidebar" title="Hide sidebar"><ChevronLeft size={15} aria-hidden="true" /></button>
+          }}><ListFilter size={15} aria-hidden="true" /></button>
+          <button type="button" className="sidebar-collapse" onClick={() => setSidebarCollapsed(true)} aria-label="Hide sidebar" title="Hide sidebar"><PanelLeftClose size={15} aria-hidden="true" /></button>
         </div>
       </div>
       {sidebarView === "activity" ? <ActivityList snapshot={snapshot} /> : <>
-      <nav className="primary-scopes no-drag" aria-label="All items">
-        <button className={`scope-row all ${scope.type === "all-workspaces" && !activeWorkspaceId ? "selected" : ""}`} onClick={showAllWorkspaces}><span><Layers3 size={15} /> <em title="All workspaces">All workspaces</em></span><b>{allActiveWorkspaces.length}</b></button>
-        <button className={`scope-row all ${scope.type === "all-projects" ? "selected" : ""}`} onClick={showAllProjects}><span><FolderGit2 size={15} /> <em title="All projects">All projects</em></span><b>{snapshot.projects.length}</b></button>
-        <button className={`scope-row all ${scope.type === "all-work-threads" ? "selected" : ""}`} onClick={showAllWorkThreads}><span><MessagesSquare size={15} /> <em title="All work threads">All work threads</em></span><b>{typedThreads.length}</b></button>
-        <button className={`scope-row all ${scope.type === "all-todos" ? "selected" : ""}`} onClick={showAllTodos}><span><ListTodo size={15} /> <em title="All todos">All todos</em></span><b>{typedThreads.reduce((count, thread) => count + (thread.todos ?? []).filter((todo) => !todo.completedAt).length, 0) + standaloneTodosOfType(snapshot.standaloneTodos, selectedType).filter((todo) => !todo.completedAt).length}</b></button>
-        <button className={`scope-row all ${scope.type === "all-devices" ? "selected" : ""}`} onClick={showAllDevices}><span><MonitorCog size={15} /> <em title="All devices">All devices</em></span><b>{snapshot.devices.length}</b></button>
-      </nav>
-      <nav className="sidebar-scroll no-drag" aria-label="Work threads and workspaces" onDragOver={(event) => {
+      <div className="sidebar-tabs no-drag" role="tablist" aria-label="Sidebar content">
+        {sidebarTabs.map((tab, index) => <button key={tab.id} ref={(node) => { tabRefs.current[index] = node; }} type="button" role="tab" id={`sidebar-tab-${tab.id}`} aria-selected={sidebarTab === tab.id} aria-controls={`sidebar-panel-${tab.id}`} tabIndex={sidebarTab === tab.id ? 0 : -1} onClick={() => {
+          clearDrag(); setThreadMenu(null); setWorkspaceMenu(null); setSidebarTab(tab.id);
+        }} onKeyDown={(event) => {
+          if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+          event.preventDefault();
+          const next = event.key === "Home" ? 0 : event.key === "End" ? sidebarTabs.length - 1 : (index + (event.key === "ArrowRight" ? 1 : -1) + sidebarTabs.length) % sidebarTabs.length;
+          tabRefs.current[next]?.click(); tabRefs.current[next]?.focus();
+        }}>{tab.label}</button>)}
+      </div>
+      <nav className="sidebar-lists no-drag" aria-label="Work threads and workspaces" onDragOver={(event) => {
         if (!draggedThreadId.current) return;
-        const bounds = event.currentTarget.getBoundingClientRect();
-        if (event.clientY < bounds.top + 28) event.currentTarget.scrollTop -= 10;
-        else if (event.clientY > bounds.bottom - 28) event.currentTarget.scrollTop += 10;
+        const panel = event.currentTarget.querySelector<HTMLElement>(".sidebar-panel:not([hidden])")!;
+        const bounds = panel.getBoundingClientRect();
+        if (event.clientY < bounds.top + 28) panel.scrollTop -= 10;
+        else if (event.clientY > bounds.bottom - 28) panel.scrollTop += 10;
       }} onDragLeave={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropTarget(null);
       }}>
-        <SidebarSectionHeading title="Pinned" listId="sidebar-pinned" collapsed={Boolean(collapsedSidebarSections.pinned)} onToggle={() => toggleSidebarSection("pinned")} />
-        <div id="sidebar-pinned" className="scope-list thread-list" hidden={collapsedSidebarSections.pinned}>
-          {pinnedThreads.length === 0 && pinnedWorkspaces.length === 0 && <p className="sidebar-empty">Right-click a work thread or workspace to pin it here.</p>}
-          {pinnedThreads.map(threadRow)}
-          {pinnedWorkspaces.map((workspace) => workspaceRow(workspace, scope.type === "all-workspaces" || scope.type === "project"))}
+        <div className="sidebar-panel sidebar-scroll" role="tabpanel" id="sidebar-panel-workThreads" aria-labelledby="sidebar-tab-workThreads" hidden={sidebarTab !== "workThreads"}>
+          <SidebarListToolbar title="All threads" onShowAll={showAllWorkThreads} allSelected={scope.type === "all-work-threads"} createLabel="New work thread" onCreate={() => openDialog("workThread")} />
+          <div className="scope-list thread-list">
+            {sidebarThreads.length === 0 && <p className="sidebar-empty">No work threads</p>}
+            {sidebarThreads.map(threadRow)}
+          </div>
         </div>
-        <div className="sidebar-separator" />
-        <SidebarSectionHeading title="Work Threads" listId="sidebar-work-threads" collapsed={collapsedSidebarSections.workThreads} onToggle={() => toggleSidebarSection("workThreads")} createLabel="New work thread" onCreate={() => openDialog("workThread")} />
-        <div id="sidebar-work-threads" className="scope-list thread-list" hidden={collapsedSidebarSections.workThreads}>
-          {activeThreads.every((thread) => thread.pinned) && <p className="sidebar-empty">{activeThreads.length ? "All threads are pinned" : <>No active {selectedType === "work" ? "Work" : "Life"} threads</>}</p>}
-          {activeThreads.filter((thread) => !thread.pinned).map(threadRow)}
-        </div>
-        <div className="sidebar-separator" />
-        <SidebarSectionHeading title="Workspaces" listId="sidebar-workspaces" collapsed={collapsedSidebarSections.workspaces} onToggle={() => toggleSidebarSection("workspaces")} createLabel="New standalone workspace" onCreate={() => openWorkspaceDialog()} />
-        <div id="sidebar-workspaces" className="scope-list" hidden={collapsedSidebarSections.workspaces}>
-          {unpinnedWorkspaces.length === 0 && <p className="sidebar-empty">{standaloneWorkspaces.length ? "All workspaces are pinned" : "No standalone workspaces"}</p>}
-          {unpinnedWorkspaces.map((workspace) => workspaceRow(workspace, scope.type === "all-workspaces" || scope.type === "project"))}
+        <div className="sidebar-panel sidebar-scroll" role="tabpanel" id="sidebar-panel-workspaces" aria-labelledby="sidebar-tab-workspaces" hidden={sidebarTab !== "workspaces"}>
+          <SidebarListToolbar title="All workspaces" onShowAll={showAllWorkspaces} allSelected={scope.type === "all-workspaces" && !activeWorkspaceId} createLabel="New standalone workspace" onCreate={() => openWorkspaceDialog()} />
+          <div className="scope-list">
+            {standaloneWorkspaces.length === 0 && <p className="sidebar-empty">No standalone workspaces</p>}
+            {standaloneWorkspaces.map((workspace) => workspaceRow(workspace, scope.type === "all-workspaces" || scope.type === "project"))}
+          </div>
         </div>
       </nav>
       </>}
-      <div className="sidebar-footer no-drag"><button className="scope-row" onClick={() => openDialog("settings")}><span><Settings size={15} /><em>Settings</em></span></button></div>
+      <div className="sidebar-footer no-drag">
+        <nav aria-label="Todos, projects and devices">
+          <button type="button" className={`scope-row ${scope.type === "all-todos" ? "selected" : ""}`} aria-current={scope.type === "all-todos" ? "page" : undefined} onClick={showAllTodos}><span><ListTodo size={15} aria-hidden="true" /><em>Todos</em></span><b aria-label={`${incompleteTodoCount} incomplete todos`}>{incompleteTodoCount}</b></button>
+          <button type="button" className={`scope-row ${scope.type === "all-projects" ? "selected" : ""}`} aria-current={scope.type === "all-projects" ? "page" : undefined} onClick={showAllProjects}><span><FolderGit2 size={15} aria-hidden="true" /><em>Projects</em></span></button>
+          <button type="button" className={`scope-row ${scope.type === "all-devices" ? "selected" : ""}`} aria-current={scope.type === "all-devices" ? "page" : undefined} onClick={showAllDevices}><span><MonitorCog size={15} aria-hidden="true" /><em>Devices</em></span></button>
+        </nav>
+        {onboarding?.status === "active" && <button type="button" className={`scope-row ${scope.type === "onboarding" ? "selected" : ""}`} aria-current={scope.type === "onboarding" ? "page" : undefined} onClick={showOnboarding}><span><CircleCheck size={15} aria-hidden="true" /><em>继续入门</em></span></button>}
+        <button type="button" className="scope-row sidebar-settings" data-settings-entry onClick={showSettings}><span><Settings size={15} aria-hidden="true" /><em>Settings</em></span><kbd>⌘ ,</kbd></button>
+      </div>
       {threadMenu && <div
         ref={threadMenuRef}
         className="work-thread-context-menu no-drag"
@@ -342,20 +366,16 @@ export function Sidebar({ snapshot }: { snapshot: AppSnapshot }): React.ReactNod
         style={{ left: threadMenu.x, top: threadMenu.y }}
       >
         <button type="button" disabled={threadMenuBusy} onClick={renameThread}><Pencil size={13} /><span>Rename work thread…</span></button>
-        <button type="button" disabled={threadMenuBusy} onClick={() => {
-          const thread = threadMenu.thread;
-          setThreadMenu(null);
-          setThreadMenuBusy(true);
-          void window.desktop.setWorkThreadType({ id: thread.id, type: workThreadType(thread) === "work" ? "life" : "work" }).catch((error) => toast.error(cleanError(error))).finally(() => setThreadMenuBusy(false));
-        }}><ArrowRightLeft size={13} /><span>Move to {workThreadType(threadMenu.thread) === "work" ? "Life" : "Work"}</span></button>
         <div className="context-menu-separator" />
-        <button type="button" disabled={threadMenuBusy} onClick={() => void setPinned(!threadMenu.thread.pinned)}>
-          <Pin size={13} />
+        <button type="button" disabled={threadMenuBusy} onClick={() => void setPinned(threadMenu.thread, !threadMenu.thread.pinned)}>
+          <PinIcon pinned={!threadMenu.thread.pinned} />
           <span>{threadMenu.thread.pinned ? "Unpin work thread" : "Pin work thread"}</span>
         </button>
         <div className="context-menu-separator" />
-        <button type="button" disabled={threadMenuBusy} onClick={() => { const id = threadMenu.thread.id; setThreadMenu(null); useWorkbenchStore.getState().openFinishWorkThread(id); }}><CircleCheck size={13} /><span>Finish work thread…</span></button>
-        <button type="button" disabled={threadMenuBusy} onClick={() => void archiveThread()}><Archive size={13} /><span>Archive work thread</span></button>
+        <button type="button" disabled={threadMenuBusy} onClick={() => { planNextThread(snapshot, threadMenu.thread, true); setThreadMenu(null); }}><CalendarPlus size={13} /><span>Plan previous thread…</span></button>
+        <button type="button" disabled={threadMenuBusy} onClick={() => { planNextThread(snapshot, threadMenu.thread); setThreadMenu(null); }}><CalendarPlus size={13} /><span>Plan next work thread…</span></button>
+        {threadMenu.thread.status !== "planned" && <button type="button" disabled={threadMenuBusy} onClick={() => { const id = threadMenu.thread.id; setThreadMenu(null); useWorkbenchStore.getState().openFinishWorkThread(id); }}><CircleCheck size={13} /><span>Finish work thread…</span></button>}
+        {threadMenu.thread.status === "active" ? <button type="button" disabled={threadMenuBusy} onClick={() => { const id = threadMenu.thread.id; setThreadMenu(null); useWorkbenchStore.getState().openPendingWorkThread(id); }}><Pause size={13} /><span>Pending work thread…</span></button> : <WorkThreadContinueButton thread={threadMenu.thread} threads={snapshot.workThreads} onSuccess={() => setThreadMenu(null)} />}
       </div>}
       {workspaceMenu && <div
         ref={workspaceMenuRef}
@@ -364,14 +384,7 @@ export function Sidebar({ snapshot }: { snapshot: AppSnapshot }): React.ReactNod
         aria-label={`${workspaceMenu.workspace.name} actions`}
         style={{ left: workspaceMenu.x, top: workspaceMenu.y }}
       >
-        {workspaceMenu.workspace.workThreadId === undefined && <button type="button" disabled={workspacePinBusy} onClick={() => {
-          const workspace = workspaceMenu.workspace;
-          setWorkspaceMenu(null);
-          setWorkspacePinBusy(true);
-          void window.desktop.setWorkspacePinned({ id: workspace.id, pinned: !workspace.pinned })
-            .catch((error) => toast.error(cleanError(error)))
-            .finally(() => setWorkspacePinBusy(false));
-        }}><Pin size={13} /><span>{workspaceMenu.workspace.pinned ? "Unpin workspace" : "Pin workspace"}</span></button>}
+        {workspaceMenu.workspace.workThreadId === undefined && <button type="button" disabled={workspacePinBusy || workspaceMenu.workspace.status === "creating"} onClick={() => void setWorkspacePinned(workspaceMenu.workspace, !workspaceMenu.workspace.pinned)}><PinIcon pinned={!workspaceMenu.workspace.pinned} /><span>{workspaceMenu.workspace.pinned ? "Unpin workspace" : "Pin workspace"}</span></button>}
         <button type="button" onClick={editWorkspace}><Pencil size={13} /><span>Edit workspace…</span></button>
       </div>}
       <div className="sidebar-resize no-drag" onPointerDown={(event) => { resizing.current = true; event.currentTarget.setPointerCapture(event.pointerId); }} />
@@ -381,26 +394,33 @@ export function Sidebar({ snapshot }: { snapshot: AppSnapshot }): React.ReactNod
   );
 }
 
-function SidebarSectionHeading({ title, listId, collapsed, onToggle, createLabel, onCreate }: {
+function SidebarListToolbar({ title, createLabel, onCreate, onShowAll, allSelected }: {
   title: string;
-  listId: string;
-  collapsed: boolean;
-  onToggle(): void;
-  createLabel?: string;
-  onCreate?(): void;
+  createLabel: string;
+  onCreate(): void;
+  onShowAll(): void;
+  allSelected?: boolean;
 }): React.ReactNode {
-  const Chevron = collapsed ? ChevronRight : ChevronDown;
   return (
-    <div className="section-heading">
-      <button type="button" className="sidebar-section-toggle" onClick={onToggle} aria-expanded={!collapsed} aria-controls={listId}><Chevron size={13} />{title}</button>
-      {onCreate && <button type="button" className="mini-action" onClick={onCreate} title={createLabel} aria-label={createLabel}><Plus size={14} /></button>}
+    <div className="sidebar-list-toolbar">
+      <button type="button" className="sidebar-view-all" onClick={onShowAll} aria-current={allSelected ? "page" : undefined} title={title === "All threads" ? "All work threads, including Finished" : title}>{title}<ArrowUpRight size={12} aria-hidden="true" /></button>
+      <button type="button" className="mini-action" onClick={onCreate} title={createLabel} aria-label={createLabel}><Plus size={14} aria-hidden="true" /></button>
     </div>
   );
+}
+
+function SidebarPinButton({ name, pinned, disabled, onToggle }: {
+  name: string;
+  pinned: boolean;
+  disabled: boolean;
+  onToggle(): void;
+}): React.ReactNode {
+  return <button type="button" className="sidebar-pin no-drag" aria-label={`Pin ${name}`} aria-pressed={pinned} aria-disabled={disabled} title={pinned ? "Pinned · Click to unpin" : "Not pinned · Click to pin"} onClick={() => { if (!disabled) onToggle(); }}><PinIcon pinned={pinned} /></button>;
 }
 
 export function SidebarReopenButton(): React.ReactNode {
   const { sidebarCollapsed, setSidebarCollapsed } = useWorkbenchStore();
   if (!sidebarCollapsed) return null;
 
-  return <button className="sidebar-reopen no-drag" onClick={() => setSidebarCollapsed(false)} aria-label="Show sidebar" title="Show sidebar"><ChevronRight size={16} /></button>;
+  return <button className="sidebar-reopen no-drag" onClick={() => setSidebarCollapsed(false)} aria-label="Show sidebar" title="Show sidebar"><PanelLeftOpen size={16} aria-hidden="true" /></button>;
 }

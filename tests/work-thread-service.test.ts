@@ -4,11 +4,10 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { nextTmuxSessionName, tmuxSessionBaseName, WorkspaceService, type WorkspaceGitRuntime } from "../src/main/application/workspace-service";
+import { WorkspaceService, type WorkspaceGitRuntime } from "../src/main/application/workspace-service";
 import { sortedWorkThreads } from "../src/shared/work-thread-order";
 import { JsonStore } from "../src/main/persistence/json-store";
 import { ProcessCommandRunner, type CommandRunner } from "../src/main/runtime/command-runner";
-import type { ExternalTerminalRuntime } from "../src/main/runtime/iterm-runtime";
 import { TerminalRuntime } from "../src/main/runtime/terminal-runtime";
 import { CURRENT_SCHEMA_VERSION, emptySnapshot, type Session } from "../src/shared/domain";
 import { defaultAppSettings } from "../src/shared/app-settings";
@@ -39,7 +38,7 @@ test("settings updates and document saves preserve both writes and survive reloa
   const settings = { ...defaultAppSettings(), workThreadTemplate: "", workThreadReminderDays: 1, workThreadStrongReminderDays: 4 };
   await Promise.all([
     service.saveSettings(settings),
-    service.saveWorkThreadDocument({ id: thread.id, content: "After" })
+    service.saveWorkThreadDocument({ id: thread.id, baseRevision: 0, content: "After" })
   ]);
   const loaded = await new JsonStore(path).load();
   assert.deepEqual(loaded.settings, settings);
@@ -67,10 +66,10 @@ test("failed writes leave settings and creation unchanged and permit a complete 
   assert.equal(loaded.workThreads[0]!.document, "Complete document");
 });
 
-async function setup(gitRuntime?: WorkspaceGitRuntime, terminals?: TerminalRuntime, commandRunner?: CommandRunner, externalTerminal?: ExternalTerminalRuntime): Promise<{ service: WorkspaceService; store: JsonStore }> {
+async function setup(gitRuntime?: WorkspaceGitRuntime, terminals?: TerminalRuntime, commandRunner?: CommandRunner): Promise<{ service: WorkspaceService; store: JsonStore }> {
   const directory = await mkdtemp(join(tmpdir(), "superthread-work-thread-"));
   const store = new JsonStore(join(directory, "state.json"));
-  const service = new WorkspaceService(store, terminals, gitRuntime ? () => gitRuntime : undefined, undefined, undefined, commandRunner ? () => commandRunner : undefined, externalTerminal);
+  const service = new WorkspaceService(store, terminals, gitRuntime ? () => gitRuntime : undefined, undefined, undefined, commandRunner ? () => commandRunner : undefined);
   await service.initialize();
   return { service, store };
 }
@@ -136,7 +135,7 @@ test("work thread creation protects its thread while running and resumes after a
   const input = { operationId: "integration", name: "Integrated", content: "Doc", workspaces: [{ entryId: "one", configuration: { projectId: "project", deviceId: "dev_local", name: "one", kind: "worktree" as const, baseBranch: "main" } }] };
   service.workThreadCreation.submit(input);
   const threadId = service.workThreadCreation.current()!.threadId!;
-  await assert.rejects(() => service.archiveWorkThread(threadId), /Wait for workspace creation/);
+  await assert.rejects(() => service.pendingWorkThread({ id: threadId }), /Wait for workspace creation/);
   await assert.rejects(() => service.inspectWorkThreadFinish(threadId), /Wait for workspace creation/);
   await assert.rejects(() => service.finishWorkThread({ id: threadId, workspaceIds: [], forceWorkspaceIds: [] }), /Wait for workspace creation/);
   await assert.rejects(() => service.deleteWorkThread(threadId), /Wait for workspace creation/);
@@ -290,7 +289,7 @@ test("WorkThread can be pinned and unpinned", async () => {
   assert.equal(service.snapshot().workThreads[0]?.pinned, false);
 });
 
-test("archiving and restoring a WorkThread preserves its workspaces and sessions", async () => {
+test("Pending and Continue for a WorkThread preserves its workspaces and sessions", async () => {
   const { service, store } = await setup();
   await service.createWorkThread({ name: "Runtime work" });
   const threadId = service.snapshot().workThreads[0]?.id;
@@ -304,17 +303,17 @@ test("archiving and restoring a WorkThread preserves its workspaces and sessions
     draft.sessions.push({ id: "session-1", workspaceId: "workspace-1", name: "Terminal 1", status: "running", shell: "/bin/zsh", pid: 123, createdAt: "now" });
   });
 
-  await service.archiveWorkThread(threadId);
-  const archived = service.snapshot();
-  assert.equal(archived.workThreads[0]?.status, "archived");
-  assert.equal(archived.workspaces[0]?.id, "workspace-1");
-  assert.equal(archived.sessions[0]?.id, "session-1");
-  assert.equal(archived.sessions[0]?.status, "running");
-  await assert.rejects(() => service.createWorkspace({ workThreadId: threadId, projectId: "project-1", deviceId: "dev_local", name: "new", kind: "worktree", baseBranch: "main" }), /archived/);
+  await service.pendingWorkThread({ id: threadId });
+  const pending = service.snapshot();
+  assert.equal(pending.workThreads[0]?.status, "pending");
+  assert.equal(pending.workspaces[0]?.id, "workspace-1");
+  assert.equal(pending.sessions[0]?.id, "session-1");
+  assert.equal(pending.sessions[0]?.status, "running");
+  await assert.rejects(() => service.createWorkspace({ workThreadId: threadId, projectId: "project-1", deviceId: "dev_local", name: "new", kind: "worktree", baseBranch: "main" }), /pending/);
 
-  await service.restoreWorkThread(threadId);
+  await service.continueWorkThread(threadId);
   assert.equal(service.snapshot().workThreads[0]?.status, "active");
-  assert.equal(service.snapshot().workThreads[0]?.archivedAt, undefined);
+  assert.equal(service.snapshot().workThreads[0]?.finishedAt, undefined);
 });
 
 test("a WorkThread must be empty before it can be deleted", async () => {
@@ -472,7 +471,7 @@ test("different threads share a main checkout with independent sessions and clea
   assert.equal(deleteCalled, false);
   assert.deepEqual(service.snapshot().workspaces.map((item) => item.id), [sharedId]);
   assert.deepEqual(service.snapshot().sessions.map((item) => item.id), [sharedSession.id]);
-  assert.equal(service.snapshot().workThreads.find((item) => item.id === owner!.id)!.status, "archived");
+  assert.equal(service.snapshot().workThreads.find((item) => item.id === owner!.id)!.status, "finished");
   assert.equal(service.snapshot().checkouts[0]?.path, "/tmp/demo");
 });
 
@@ -789,62 +788,6 @@ test("shell command completion also waits until the result is viewed", async () 
   assert.equal(service.snapshot().sessions[0]?.resultUnread, false);
 });
 
-test("opening tmux in iTerm reuses one workspace-level tmux session", async () => {
-  assert.equal(tmuxSessionBaseName(" release.1:fix "), "release-1-fix");
-  assert.equal(nextTmuxSessionName("demo", ["demo", "demo-2", "other"]), "demo-3");
-  let listCount = 0;
-  const opened: string[] = [];
-  const commandRunner: CommandRunner = {
-    run: async (_program, args) => {
-      if (args.join(" ").includes("list-sessions")) {
-        listCount += 1;
-        return { stdout: "demo\ndemo-2", stderr: "", exitCode: 0 };
-      }
-      return { stdout: "/usr/bin/tmux", stderr: "", exitCode: 0 };
-    }
-  };
-  const externalTerminal: ExternalTerminalRuntime = { open: async (command) => { opened.push(command); } };
-  const { service, store } = await setup(undefined, fakeTerminals(), commandRunner, externalTerminal);
-  await store.update((draft) => addReadyWorkspace(draft));
-
-  await service.openWorkspaceTmuxInIterm("workspace-dev_local");
-  await service.openWorkspaceTmuxInIterm("workspace-dev_local");
-
-  assert.equal(service.snapshot().workspaces[0]?.tmuxSessionName, "demo-3");
-  assert.equal(service.snapshot().sessions.length, 0);
-  assert.equal(listCount, 1);
-  assert.equal(opened.length, 2);
-  assert.equal(opened.every((command) => command.includes("attach-session") && command.includes("demo-3")), true);
-  assert.equal(opened.every((command) => command.includes("/usr/bin/tmux")), true);
-});
-
-test("concurrent iTerm opens share one tmux setup", async () => {
-  let releaseProbe!: () => void;
-  let probeCount = 0;
-  const opened: string[] = [];
-  const commandRunner: CommandRunner = {
-    run: async (_program, args) => {
-      probeCount += 1;
-      if (probeCount === 1) await new Promise<void>((resolve) => { releaseProbe = resolve; });
-      return { stdout: args.join(" ").includes("list-sessions") ? "" : "/usr/bin/tmux", stderr: "", exitCode: 0 };
-    }
-  };
-  const externalTerminal: ExternalTerminalRuntime = { open: async (command) => { opened.push(command); } };
-  const { service, store } = await setup(undefined, fakeTerminals(), commandRunner, externalTerminal);
-  await store.update((draft) => addReadyWorkspace(draft));
-
-  const first = service.openWorkspaceTmuxInIterm("workspace-dev_local");
-  const duplicate = service.openWorkspaceTmuxInIterm("workspace-dev_local");
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(probeCount, 1);
-  releaseProbe();
-
-  await Promise.all([first, duplicate]);
-  assert.equal(probeCount, 3);
-  assert.equal(opened.length, 1);
-  assert.equal(service.snapshot().workspaces[0]?.tmuxSessionName, "demo");
-});
-
 test("a remote session that exits during startup remains retryable in place", async () => {
   const created: Session[] = [];
   let failImmediately = true;
@@ -862,7 +805,7 @@ test("a remote session that exits during startup remains retryable in place", as
     kill: () => {}
   });
   const commandRunner: CommandRunner = {
-    run: async (_program, args) => ({ stdout: args.join(" ").includes("list-sessions") ? "" : "/usr/bin/tmux", stderr: "", exitCode: 0 })
+    run: async () => ({ stdout: "", stderr: "", exitCode: 0 })
   };
   const { service, store } = await setup(undefined, terminals, commandRunner);
   await store.update((draft) => {
@@ -890,27 +833,6 @@ test("a remote session that exits during startup remains retryable in place", as
   const resumed = service.snapshot().sessions.find((session) => session.id === result.session.id);
   assert.equal(resumed?.status, "running");
   assert.deepEqual(created.map((session) => session.id), [result.session.id, result.session.id]);
-});
-
-test("opening workspace tmux reports when tmux is missing", async () => {
-  const commandRunner: CommandRunner = { run: async () => { throw new Error("missing tmux"); } };
-  const { service, store } = await setup(undefined, fakeTerminals(), commandRunner);
-  await store.update((draft) => {
-    draft.devices.push({ id: "dev_remote", name: "GPU host", type: "remote", status: "online", createdAt: "now" });
-    draft.connections.push({ deviceId: "dev_remote", transport: "ssh", config: { host: "gpu.example", user: "builder" } });
-    draft.workThreads.push({ id: "thread-1", name: "Runtime", status: "active", pinned: false, createdAt: "now", updatedAt: "now" });
-    draft.projects.push({ id: "project-1", name: "demo", code: "demo", repositoryUrl: "git@example.com:demo.git", defaultBranch: "main", createdAt: "now", updatedAt: "now" });
-    draft.checkouts.push({ id: "checkout-1", projectId: "project-1", deviceId: "dev_remote", path: "/srv/demo", createdAt: "now" });
-    draft.workspaces.push({
-      id: "workspace-1", name: "demo", workThreadId: "thread-1", projectId: "project-1", deviceId: "dev_remote",
-      checkoutId: "checkout-1", path: "/srv/demo-worktree", branch: "work/demo", baseBranch: "main",
-      status: "ready", createdAt: "now", updatedAt: "now"
-    });
-  });
-
-  await assert.rejects(() => service.openWorkspaceTmuxInIterm("workspace-1"), /tmux is not available on GPU host/);
-  assert.equal(service.snapshot().sessions.length, 0);
-  assert.equal(service.snapshot().workspaces[0]?.tmuxSessionName, undefined);
 });
 
 test("terminal order persists when sessions are reordered", async () => {
@@ -989,25 +911,28 @@ test("resuming an exited session restarts it in place", async () => {
   await assert.rejects(() => service.resumeSession("session-1"), /Only an exited or failed terminal session/);
 });
 
-test("work thread Markdown is isolated, persists across restart and survives archive/restore", async () => {
+test("work thread Markdown is isolated, persists across restart and survives Pending/Continue", async () => {
   const { service, store } = await setup();
   await service.createWorkThread({ name: "Document A" });
   await service.createWorkThread({ name: "Document B" });
   const [a, b] = service.snapshot().workThreads;
   assert.equal(a?.document, "");
   const content = "# 中文标题\n\n- [ ] TODO\n\n```ts\nconst x = 1;\n```\n  ";
-  await service.saveWorkThreadDocument({ id: a!.id, content });
-  await service.archiveWorkThread(a!.id);
-  await service.restoreWorkThread(a!.id);
+  await service.saveWorkThreadDocument({ id: a!.id, baseRevision: 0, content });
+  await service.pendingWorkThread({ id: a!.id });
+  await service.continueWorkThread(a!.id);
   const restarted = new WorkspaceService(store);
   await restarted.initialize();
   assert.equal(restarted.snapshot().workThreads.find((thread) => thread.id === a!.id)?.document, content);
   assert.equal(restarted.snapshot().workThreads.find((thread) => thread.id === b!.id)?.document, "");
   assert.ok(service.snapshot().workThreads[0]?.documentUpdatedAt);
-  await service.saveWorkThreadDocument({ id: a!.id, content: "" });
+  const conflict = await service.saveWorkThreadDocument({ id: a!.id, baseRevision: 0, content: "stale" });
+  assert.deepEqual(conflict, { status: "conflict", content, revision: 1 });
+  assert.equal(service.snapshot().workThreads.find((thread) => thread.id === a!.id)?.document, content);
+  await service.saveWorkThreadDocument({ id: a!.id, baseRevision: 1, content: "" });
   assert.equal(service.snapshot().workThreads[0]?.document, "");
   await service.deleteWorkThread(a!.id);
-  await assert.rejects(service.saveWorkThreadDocument({ id: a!.id, content: "stale" }), /Work thread not found/);
+  await assert.rejects(service.saveWorkThreadDocument({ id: a!.id, baseRevision: 0, content: "stale" }), /Work thread not found/);
 });
 
 
@@ -1032,8 +957,8 @@ test("sidebar reordering persists without changing document order or workspace o
     assert.deepEqual(rest, original.workThreads.find((item) => item.id === thread.id));
   }
   assert.deepEqual(service.snapshot().workspaces, original.workspaces);
-  await service.archiveWorkThread("thread-2");
-  await service.restoreWorkThread("thread-2");
+  await service.pendingWorkThread({ id: "thread-2" });
+  await service.continueWorkThread("thread-2");
   assert.deepEqual(order(), ["pinned", "thread-1", "thread-2", "thread-3"]);
   // Reload the same store from disk as an application restart would.
   await store.load();
@@ -1042,13 +967,13 @@ test("sidebar reordering persists without changing document order or workspace o
   assert.equal(sortedWorkThreads(service.snapshot().workThreads).at(-1)?.name, "New");
 });
 
-test("sidebar reordering rejects missing, archived, and cross-pin targets without changing data", async () => {
+test("sidebar reordering rejects missing, finished, and cross-pin targets without changing data", async () => {
   const { service, store } = await setup();
   await store.update((draft) => {
     draft.workThreads = [
       { id: "a", name: "A", status: "active", pinned: false, createdAt: "1", updatedAt: "1" },
       { id: "b", name: "B", status: "active", pinned: true, createdAt: "2", updatedAt: "2" },
-      { id: "c", name: "C", status: "archived", pinned: false, createdAt: "3", updatedAt: "3" }
+      { id: "c", name: "C", status: "finished", pinned: false, createdAt: "3", updatedAt: "3" }
     ];
   });
   const before = service.snapshot();

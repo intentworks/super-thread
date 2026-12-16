@@ -1,14 +1,15 @@
 import { spawn } from "node:child_process";
+import { sshAuthenticationArgs, sshEnvironment } from "./ssh-auth";
 import type { CommandResult, DeviceConnection } from "../../shared/domain";
 
 export interface CommandRunner {
-  run(program: string, args: string[], options?: { cwd?: string; timeoutMs?: number; preserveOutput?: boolean }): Promise<CommandResult>;
+  run(program: string, args: string[], options?: { cwd?: string; timeoutMs?: number; preserveOutput?: boolean; env?: NodeJS.ProcessEnv }): Promise<CommandResult>;
 }
 
 export class ProcessCommandRunner implements CommandRunner {
-  run(program: string, args: string[], options: { cwd?: string; timeoutMs?: number; preserveOutput?: boolean } = {}): Promise<CommandResult> {
+  run(program: string, args: string[], options: { cwd?: string; timeoutMs?: number; preserveOutput?: boolean; env?: NodeJS.ProcessEnv } = {}): Promise<CommandResult> {
     return new Promise((resolve, reject) => {
-      const child = spawn(program, args, { cwd: options.cwd, env: process.env, stdio: ["ignore", "pipe", "pipe"] });
+      const child = spawn(program, args, { cwd: options.cwd, env: { ...process.env, ...options.env }, stdio: ["ignore", "pipe", "pipe"] });
       let stdout = "";
       let stderr = "";
       const timer = setTimeout(() => child.kill("SIGTERM"), options.timeoutMs ?? 120_000);
@@ -38,9 +39,9 @@ export class DeviceCommandRunner implements CommandRunner {
     const config = this.connection.config;
     const target = config.user ? `${config.user}@${config.host}` : String(config.host);
     const remote = `${options.cwd ? `cd ${quote(options.cwd)} && ` : ""}${[program, ...args].map(quote).join(" ")}`;
-    const sshArgs = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5"];
+    const sshArgs = [...sshAuthenticationArgs(this.connection), "-o", "ConnectTimeout=5"];
     if (config.port) sshArgs.push("-p", String(config.port));
     sshArgs.push(target, remote);
-    return this.processRunner.run("ssh", sshArgs, { timeoutMs: options.timeoutMs, preserveOutput: options.preserveOutput });
+    return this.processRunner.run("ssh", sshArgs, { timeoutMs: options.timeoutMs, preserveOutput: options.preserveOutput, env: sshEnvironment(this.connection) });
   }
 }

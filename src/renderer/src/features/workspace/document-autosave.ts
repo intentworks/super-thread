@@ -1,11 +1,12 @@
 import { useEffect } from "react";
 import { toast } from "sonner";
-import type { WorkThread } from "@/shared/domain";
+import type { SaveWorkThreadDocumentResult, WorkThread, WorkThreadDocumentVersion } from "@/shared/domain";
 
 export interface DocumentState {
   content: string;
-  status: "saved" | "pending" | "saving" | "error";
+  status: "saved" | "pending" | "saving" | "error" | "conflict";
   error?: string;
+  savedVersion?: WorkThreadDocumentVersion;
 }
 
 interface DraftStorage {
@@ -16,7 +17,9 @@ interface DraftStorage {
 
 export class DocumentAutosave {
   private state: DocumentState;
-  private savedContent: string;
+  private committed: WorkThreadDocumentVersion;
+  private draftRevision: number;
+  private external?: WorkThreadDocumentVersion;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private pending: Promise<void> | undefined;
   private readonly listeners = new Set<() => void>();
@@ -24,16 +27,20 @@ export class DocumentAutosave {
 
   constructor(
     id: string,
-    content: string,
-    private readonly save: (content: string) => Promise<void>,
+    version: WorkThreadDocumentVersion,
+    private readonly save: (content: string, baseRevision: number) => Promise<SaveWorkThreadDocumentResult>,
     private readonly storage?: DraftStorage,
     private readonly delay = 500
   ) {
     this.key = `superthread-document-draft:${id}`;
-    this.savedContent = content;
-    let draft: string | null = null;
-    try { draft = storage?.getItem(this.key) ?? null; } catch { /* Persistence still works when recovery storage is unavailable. */ }
-    this.state = { content: draft ?? content, status: draft !== null && draft !== content ? "pending" : "saved" };
+    this.committed = version;
+    const draft = this.readDraft();
+    this.draftRevision = draft?.revision ?? version.revision;
+    this.state = draft && draft.content !== version.content
+      ? this.draftRevision === version.revision
+        ? { content: draft.content, status: "pending" }
+        : { content: draft.content, status: "conflict", savedVersion: version }
+      : { content: version.content, status: "saved" };
   }
 
   getSnapshot = (): DocumentState => this.state;
@@ -43,45 +50,101 @@ export class DocumentAutosave {
   };
 
   edit(content: string): void {
-    // Keep a recovery copy before scheduling IPC, including during window shutdown.
-    try { this.storage?.setItem(this.key, content); } catch { /* The main-process save remains authoritative. */ }
+    this.storeDraft(content);
+    if (this.state.status === "conflict") {
+      this.publish({ ...this.state, content });
+      return;
+    }
     this.publish({ content, status: "pending" });
     clearTimeout(this.timer);
     this.timer = setTimeout(() => { void this.flush(); }, this.delay);
   }
 
+  reconcile(version: WorkThreadDocumentVersion): void {
+    if (version.revision <= this.committed.revision) return;
+    if (this.pending) {
+      if (!this.external || version.revision > this.external.revision) this.external = version;
+      return;
+    }
+    const clean = this.state.content === this.committed.content || this.state.content === version.content;
+    this.committed = version;
+    if (clean) this.useSavedVersion();
+    else this.publish({ content: this.state.content, status: "conflict", savedVersion: version });
+  }
+
+  useSavedVersion = (): void => {
+    clearTimeout(this.timer);
+    this.draftRevision = this.committed.revision;
+    this.clearDraft();
+    this.publish({ content: this.committed.content, status: "saved" });
+  };
+
+  keepDraft = (): void => {
+    if (this.state.status !== "conflict") return;
+    this.draftRevision = this.committed.revision;
+    const { content } = this.state;
+    this.storeDraft(content);
+    this.publish({ content, status: "pending" });
+    void this.flush();
+  };
+
   flush = async (): Promise<void> => {
     clearTimeout(this.timer);
     if (this.pending) return this.pending;
-    if (this.state.content === this.savedContent) {
-      this.publish({ content: this.state.content, status: "saved" });
-      this.clearDraft();
+    if (this.state.status === "conflict") return;
+    if (this.state.content === this.committed.content) {
+      this.useSavedVersion();
       return;
     }
-    // Serialize saves; edits made while a write is in flight are saved next.
-    this.pending = this.saveLatest();
-    try { await this.pending; } finally { this.pending = undefined; }
+    const save = this.saveLatest().finally(() => {
+      this.pending = undefined;
+      const external = this.external;
+      this.external = undefined;
+      if (external) this.reconcile(external);
+    });
+    this.pending = save;
+    return save;
   };
 
   private async saveLatest(): Promise<void> {
-    while (this.state.content !== this.savedContent) {
-      const content = this.state.content;
+    while (this.state.content !== this.committed.content) {
+      const { content } = this.state;
       this.publish({ content, status: "saving" });
       try {
-        await this.save(content);
-        this.savedContent = content;
+        const result = await this.save(content, this.draftRevision);
+        this.committed = { content: result.content, revision: result.revision };
+        if (result.status === "conflict" && this.state.content !== result.content) {
+          this.publish({ content: this.state.content, status: "conflict", savedVersion: this.committed });
+          return;
+        }
+        this.draftRevision = result.revision;
+        if (this.state.content !== result.content) this.storeDraft(this.state.content);
       } catch (error) {
         this.publish({ content: this.state.content, status: "error", error: error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': /, "") : String(error) });
         return;
       }
     }
-    this.clearDraft();
-    this.publish({ content: this.state.content, status: "saved" });
+    this.useSavedVersion();
   }
 
   discard(): void {
     clearTimeout(this.timer);
     this.clearDraft();
+  }
+
+  private readDraft(): WorkThreadDocumentVersion | undefined {
+    try {
+      const saved = this.storage?.getItem(this.key);
+      if (saved === null || saved === undefined) return undefined;
+      if (saved.startsWith("superthread-draft-v1\n")) return JSON.parse(saved.slice("superthread-draft-v1\n".length));
+      return { content: saved, revision: 0 };
+    } catch { return undefined; }
+  }
+
+  private storeDraft(content: string): void {
+    // Keep the base revision alongside the recovery draft across window restarts.
+    try { this.storage?.setItem(this.key, "superthread-draft-v1\n" + JSON.stringify({ content, revision: this.draftRevision })); }
+    catch { /* The main-process save remains authoritative. */ }
   }
 
   private clearDraft(): void {
@@ -95,12 +158,14 @@ export class DocumentAutosave {
 }
 
 const documents = new Map<string, DocumentAutosave>();
+const versionOf = (thread: WorkThread): WorkThreadDocumentVersion => ({ content: thread.document ?? "", revision: thread.documentRevision ?? 0 });
 
-export function threadDocumentAutosave(id: string, content: string): DocumentAutosave {
-  let document = documents.get(id);
+export function threadDocumentAutosave(thread: WorkThread): DocumentAutosave {
+  let document = documents.get(thread.id);
   if (!document) {
-    document = new DocumentAutosave(id, content, (value) => window.desktop.saveWorkThreadDocument({ id, content: value }), window.localStorage);
-    documents.set(id, document);
+    document = new DocumentAutosave(thread.id, versionOf(thread), (content, baseRevision) =>
+      window.desktop.saveWorkThreadDocument({ id: thread.id, content, baseRevision }), window.localStorage);
+    documents.set(thread.id, document);
   }
   return document;
 }
@@ -108,11 +173,14 @@ export function threadDocumentAutosave(id: string, content: string): DocumentAut
 export function useDocumentAutosaveLifecycle(threads?: readonly WorkThread[]): void {
   useEffect(() => {
     if (!threads) return;
-    const existingIds = new Set(threads.map((thread) => thread.id));
-    for (const id of documents.keys()) {
-      if (existingIds.has(id)) continue;
-      documents.get(id)?.discard();
-      documents.delete(id);
+    const existing = new Map(threads.map((thread) => [thread.id, thread]));
+    for (const [id, document] of documents) {
+      const thread = existing.get(id);
+      if (thread) document.reconcile(versionOf(thread));
+      else {
+        document.discard();
+        documents.delete(id);
+      }
     }
   }, [threads]);
   useEffect(() => {
@@ -124,7 +192,7 @@ export function useDocumentAutosaveLifecycle(threads?: readonly WorkThread[]): v
       event.returnValue = false;
       void Promise.all(unsaved.map((document) => document.flush())).then(() => {
         if (unsaved.every((document) => document.getSnapshot().status === "saved")) window.desktop.finishDocumentClose();
-        else toast.error("Document could not be saved. Retry saving before closing.");
+        else toast.error("Resolve document conflicts or retry failed saves before closing.");
       });
     };
     window.addEventListener("blur", flush);

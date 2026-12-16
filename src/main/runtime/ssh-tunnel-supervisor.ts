@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { sshAuthenticationArgs, sshEnvironment } from "./ssh-auth";
 import type { DeviceConnection, SshTunnelConfig, SshTunnelRuntime } from "../../shared/domain";
 import { tunnelBinding } from "../../shared/ssh-tunnels";
 
@@ -7,7 +8,7 @@ const MAX_RETRY_MS = 30_000;
 const STABLE_CONNECTION_MS = 30_000;
 const READY_MARKER = "SUPERTHREAD_TUNNEL_READY";
 
-type SpawnSsh = (args: string[]) => ChildProcess;
+type SpawnSsh = (args: string[], env: NodeJS.ProcessEnv) => ChildProcess;
 type Schedule = (callback: () => void, delayMs: number) => NodeJS.Timeout;
 
 interface TunnelState {
@@ -32,7 +33,7 @@ export function sshTunnelArgs(connection: DeviceConnection): string[] {
   const config = connection.config;
   const args = [
     "-N", "-T",
-    "-o", "BatchMode=yes",
+    ...sshAuthenticationArgs(connection),
     "-o", "ExitOnForwardFailure=yes",
     "-o", "ConnectTimeout=10",
     "-o", "ServerAliveInterval=15",
@@ -61,7 +62,7 @@ export class SshTunnelSupervisor {
   private changed: () => void = () => {};
 
   constructor(
-    private readonly spawnSsh: SpawnSsh = (args) => spawn("ssh", args, { stdio: ["ignore", "pipe", "pipe"] }),
+    private readonly spawnSsh: SpawnSsh = (args, env) => spawn("ssh", args, { env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] }),
     private readonly schedule: Schedule = (callback, delayMs) => setTimeout(callback, delayMs),
     private readonly cancelSchedule: (timer: NodeJS.Timeout) => void = clearTimeout,
     private readonly clock: () => number = Date.now
@@ -70,28 +71,33 @@ export class SshTunnelSupervisor {
   onChanged(listener: () => void): void { this.changed = listener; }
   statuses(): SshTunnelRuntime[] { return structuredClone([...this.states.values()].map((state) => state.runtime)); }
 
-  sync(connections: DeviceConnection[]): void {
+  sync(connections: DeviceConnection[], managed?: ReadonlyMap<string, SshTunnelConfig>): void {
     if (this.stopped) return;
-    const desired = new Map<string, DeviceConnection>();
+    const desired = new Map<string, { connection: DeviceConnection; managed?: SshTunnelRuntime["managed"] }>();
     for (const connection of connections) {
       if (connection.transport !== "ssh") continue;
       for (const tunnel of connection.config.tunnels ?? []) {
         desired.set(`${connection.deviceId}:${tunnelBinding(tunnel)}`, {
-          ...connection, config: { ...connection.config, tunnels: [tunnel] }
+          connection: { ...connection, config: { ...connection.config, tunnels: [tunnel] } }
         });
       }
+      const tunnel = managed?.get(connection.deviceId);
+      if (tunnel) desired.set(`${connection.deviceId}:codex-document`, {
+        connection: { ...connection, config: { ...connection.config, tunnels: [tunnel] } },
+        managed: "codex-document"
+      });
     }
     for (const key of this.states.keys()) {
       if (!desired.has(key)) this.remove(key);
     }
-    for (const [key, connection] of desired) {
+    for (const [key, { connection, managed }] of desired) {
       const signature = JSON.stringify(connection.config);
       const current = this.states.get(key);
       if (current?.signature === signature) continue;
       if (current) this.remove(key);
       this.states.set(key, {
         connection: structuredClone(connection),
-        runtime: { deviceId: connection.deviceId, tunnel: structuredClone(connection.config.tunnels![0]!), status: "paused" },
+        runtime: { deviceId: connection.deviceId, tunnel: structuredClone(connection.config.tunnels![0]!), status: "paused", ...(managed ? { managed } : {}) },
         signature, generation: 0, attempt: 0, startedAt: 0
       });
       this.start(key);
@@ -142,7 +148,7 @@ export class SshTunnelSupervisor {
     const generation = ++state.generation;
     this.setStatus(state, "connecting");
     try {
-      const child = this.spawnSsh(sshTunnelArgs(state.connection));
+      const child = this.spawnSsh(sshTunnelArgs(state.connection), sshEnvironment(state.connection));
       state.process = child;
       state.startedAt = this.clock();
       let output = "";

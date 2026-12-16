@@ -37,10 +37,10 @@ export class GitHostingService {
       if (!connection) return { state: "needs-connection", preparation };
       const client = await this.client(connection.id);
       const repository = await client.repository(hostingRepositoryPath(preparation.remote, connection.baseUrl));
-      const existing = await client.existing(repository, preparation.branch);
-      if (existing) return { state: "existing", url: existing };
+      const { existingUrl, mergedRequestUrl } = await client.findBranchRequests(repository, preparation.branch);
+      if (existingUrl) return { state: "existing", url: existingUrl };
       await client.checkTarget(repository, preparation.targetBranch);
-      return { state: "available", context: { ...preparation, connectionId: connection.id, connectionVersion: `${connection.username}:${connection.verifiedAt}`, provider: connection.provider, repository: repository.path }, connection };
+      return { state: "available", context: { ...preparation, connectionId: connection.id, connectionVersion: `${connection.username}:${connection.verifiedAt}`, provider: connection.provider, repository: repository.path }, connection, mergedRequestUrl };
     } catch (error) {
       const failure = gitHostingFailure(error);
       return failure.code === "authentication" || failure.code === "storage"

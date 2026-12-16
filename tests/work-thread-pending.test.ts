@@ -1,0 +1,648 @@
+import { threadCheckouts } from "../src/shared/thread-environment";
+import { filterWorkThreads } from "../src/renderer/src/features/workspace/work-thread-filters";
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test, { type TestContext } from "node:test";
+import { JsonStore } from "../src/main/persistence/json-store";
+import { WorkspaceService, type WorkspaceGitRuntime } from "../src/main/application/workspace-service";
+import type { TerminalRuntime } from "../src/main/runtime/terminal-runtime";
+import { CURRENT_SCHEMA_VERSION, emptySnapshot, type Session, type WorkThread } from "../src/shared/domain";
+import { MAX_WORK_THREAD_PENDING_NOTE_LENGTH, pendingWorkThreadSchema } from "../src/shared/contract";
+import { DAY_MS, settleWorkThreadTime, workThreadElapsedMs, workThreadAge } from "../src/shared/work-thread-age";
+import { defaultAppSettings } from "../src/shared/app-settings";
+import { todoThreadOptions } from "../src/shared/todos";
+import { visibleWorkspaces } from "../src/renderer/src/features/workspace/selection";
+import { WorkThreadSearch } from "../src/renderer/src/features/workspace/work-thread-search";
+import { activityEntries } from "../src/renderer/src/features/workspace/activity-entries";
+import { sortedWorkThreads } from "../src/shared/work-thread-order";
+
+const iso = (time: number): string => new Date(time).toISOString();
+const origin = Date.parse("2026-11-01T00:00:00Z");
+const thread = (): WorkThread => ({ id: "thread", name: "Waiting for API", status: "active", pinned: true, sidebarOrder: 4, document: "Keep Doc", documentUpdatedAt: iso(origin), todos: [], createdAt: iso(origin), updatedAt: iso(origin), elapsedMs: 0, activeSince: iso(origin) });
+
+async function fixture(t: TestContext, git?: WorkspaceGitRuntime) {
+  const root = await mkdtemp(join(tmpdir(), "superthread-pending-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const path = join(root, "state.json");
+  const created: Session[] = [];
+  const killed: string[] = [];
+  const terminals = Object.assign(new EventEmitter(), {
+    has: () => false, create: (session: Session) => { created.push(session); return 100 + created.length; },
+    kill: (id: string) => killed.push(id), shutdown: () => {}, write: () => {}, resize: () => {}, attach: () => ({ data: "", sequence: 0 })
+  }) as unknown as TerminalRuntime;
+  const store = new JsonStore(path);
+  const service = new WorkspaceService(store, terminals, git ? () => git : undefined);
+  await service.initialize();
+  t.after(() => service.shutdown());
+  await store.update((draft) => {
+    draft.workThreads.push(thread());
+    draft.projects.push({ id: "project", name: "Project", code: "project", createdAt: "now", updatedAt: "now" });
+    draft.checkouts.push({ id: "checkout", projectId: "project", deviceId: "dev_local", path: root, isGit: false, createdAt: "now" });
+    draft.workspaces.push({ id: "workspace", workThreadId: "thread", name: "Workspace", kind: "main", projectId: "project", deviceId: "dev_local", checkoutId: "checkout", path: root, branch: "", baseBranch: "", status: "ready", createdAt: "now", updatedAt: "now" });
+    draft.sessions.push({ id: "session", workspaceId: "workspace", name: "Terminal", status: "running", shell: "/bin/zsh", createdAt: "now" });
+  });
+  return { root, path, store, service, created, killed, terminals };
+}
+
+test("clock accumulates repeated Active intervals and excludes Pending and Finished, across restart and reopen", () => {
+  const item = thread();
+  settleWorkThreadTime(item, iso(origin + 2 * DAY_MS));
+  item.status = "pending";
+  assert.equal(workThreadElapsedMs(item, origin + 7 * DAY_MS), 2 * DAY_MS);
+  assert.equal(workThreadAge(item, defaultAppSettings(), origin + 7 * DAY_MS), null);
+  const restored: WorkThread = JSON.parse(JSON.stringify(item));
+  restored.status = "active"; restored.activeSince = iso(origin + 7 * DAY_MS);
+  assert.deepEqual(workThreadAge(restored, defaultAppSettings(), origin + 8 * DAY_MS), { days: 3, level: "reminder" });
+  settleWorkThreadTime(restored, iso(origin + 8 * DAY_MS));
+  restored.status = "pending";
+  assert.equal(workThreadElapsedMs(restored, origin + 100 * DAY_MS), 3 * DAY_MS);
+  restored.status = "active"; restored.activeSince = iso(origin + 100 * DAY_MS);
+  settleWorkThreadTime(restored, iso(origin + 104 * DAY_MS));
+  restored.status = "finished";
+  assert.equal(workThreadElapsedMs(restored, origin + 200 * DAY_MS), 7 * DAY_MS);
+  restored.status = "active"; restored.activeSince = iso(origin + 200 * DAY_MS);
+  assert.equal(workThreadElapsedMs(restored, origin + 201 * DAY_MS), 8 * DAY_MS);
+});
+
+test("pending input validates optional notes, exact fields and bounded lengths", () => {
+  assert.deepEqual(pendingWorkThreadSchema.parse({ id: "thread" }), { id: "thread", note: "" });
+  assert.equal(pendingWorkThreadSchema.parse({ id: "thread", note: "  等待\n账号  " }).note, "  等待\n账号  ");
+  for (const patch of [{ id: "" }, { note: null }, { note: 2 }, { note: "x".repeat(MAX_WORK_THREAD_PENDING_NOTE_LENGTH + 1) }, { status: "active" }]) {
+    assert.equal(pendingWorkThreadSchema.safeParse({ id: "thread", ...patch }).success, false);
+  }
+});
+
+test("pending keeps live resources, pin/order and Doc; duplicate actions do not reset clocks", async (t) => {
+  const f = await fixture(t);
+  const before = f.service.snapshot();
+  await f.service.pendingWorkThread({ id: "thread", note: "Waiting for API" });
+  const pending = f.service.snapshot();
+  const item = pending.workThreads[0]!;
+  assert.equal(item.status, "pending"); assert.equal(item.activeSince, undefined);
+  assert.ok(item.elapsedMs! > DAY_MS);
+  assert.equal(item.documentUpdatedAt, before.workThreads[0]!.documentUpdatedAt);
+  assert.equal(item.pinned, true); assert.equal(item.sidebarOrder, 4);
+  assert.deepEqual(pending.workspaces, before.workspaces); assert.deepEqual(pending.sessions, before.sessions);
+  assert.equal(f.created.length + f.killed.length, 0);
+  await f.service.pendingWorkThread({ id: "thread", note: "Must not overwrite" });
+  assert.deepEqual(f.service.snapshot().workThreads[0], item);
+  assert.deepEqual((await new JsonStore(f.path).load()).workThreads[0], item);
+  await f.service.updateWorkThreadPendingNote({ id: "thread", note: "API ready soon" });
+  assert.equal(f.service.snapshot().workThreads[0]!.elapsedMs, item.elapsedMs);
+  await f.service.createTodo({ workThreadId: "thread", title: "Check response", date: "2026-12-11" });
+  assert.equal(f.service.snapshot().workThreads[0]!.status, "pending");
+  assert.equal(todoThreadOptions(f.service.snapshot().workThreads).length, 1);
+  await assert.rejects(() => f.service.createSession({ workspaceId: "workspace" }), /Continue/);
+  await assert.rejects(() => f.service.createBrowser({ workspaceId: "workspace" }), /Continue/);
+  await assert.rejects(() => f.service.createWorkspace({ workThreadId: "thread", deviceId: "dev_local", projectId: "project", name: "New", kind: "main" }), /Continue/);
+  assert.equal(f.created.length, 0);
+  assert.equal(visibleWorkspaces(pending, { type: "all-workspaces" }).length, 0);
+  assert.equal(visibleWorkspaces(pending, { type: "work-thread", id: "thread" }).length, 1);
+  assert.equal(new WorkThreadSearch().search(pending.workThreads, "API").pending.length, 1);
+  assert.match(activityEntries({ ...pending, terminalPrograms: [{ sessionId: "session", programs: ["python"] }] })[0]!.context, /Pending/);
+  await f.service.continueWorkThread("thread");
+  const active = f.service.snapshot().workThreads[0]!;
+  assert.equal(active.status, "active"); assert.ok(active.lastPending?.endedAt);
+  assert.equal(active.elapsedMs, item.elapsedMs);
+  await f.service.continueWorkThread("thread");
+  assert.deepEqual(f.service.snapshot().workThreads[0], active);
+  assert.equal(f.created.length + f.killed.length, 0);
+});
+
+test("failed pending and continue writes keep their committed state and allow retry", async (t) => {
+  const f = await fixture(t);
+  const before = f.service.snapshot().workThreads[0]!;
+  await mkdir(`${f.path}.tmp`);
+  await assert.rejects(() => f.service.pendingWorkThread({ id: "thread" }));
+  assert.deepEqual(f.service.snapshot().workThreads[0], before);
+  await rm(`${f.path}.tmp`, { recursive: true });
+  await f.service.pendingWorkThread({ id: "thread" });
+  const pending = f.service.snapshot().workThreads[0]!;
+  await mkdir(`${f.path}.tmp`);
+  await assert.rejects(() => f.service.continueWorkThread("thread"));
+  assert.deepEqual(f.service.snapshot().workThreads[0], pending);
+  await rm(`${f.path}.tmp`, { recursive: true });
+  await f.service.continueWorkThread("thread");
+});
+
+test("Pending can Finish directly; failure freezes time and success retains history through Reopen", async (t) => {
+  const f = await fixture(t);
+  await f.service.pendingWorkThread({ id: "thread", note: "Waiting" });
+  const pending = f.service.snapshot().workThreads[0]!;
+  await assert.rejects(() => f.service.finishWorkThread({ id: "thread", workspaceIds: [], forceWorkspaceIds: [] }), /Workspaces changed/);
+  assert.deepEqual(f.service.snapshot().workThreads[0], pending);
+  assert.equal((await f.service.inspectWorkThreadFinish("thread")).workspaces.length, 1);
+  await f.service.finishWorkThread({ id: "thread", workspaceIds: ["workspace"], forceWorkspaceIds: [], outcome: "cancelled", note: "No longer needed" });
+  const finished = f.service.snapshot().workThreads[0]!;
+  assert.equal(finished.status, "finished"); assert.equal(finished.elapsedMs, pending.elapsedMs);
+  assert.equal(finished.lastPending?.endedAt, finished.finishedAt);
+  assert.equal(f.service.snapshot().workspaces.length, 0);
+  await assert.rejects(() => f.service.continueWorkThread("thread"), /Reopen/);
+  await f.service.reopenWorkThread("thread");
+  const reopened = f.service.snapshot().workThreads[0]!;
+  assert.equal(reopened.status, "active"); assert.equal(reopened.elapsedMs, finished.elapsedMs);
+  assert.equal(reopened.finishedAt, undefined); assert.deepEqual(reopened.completion, finished.completion);
+  assert.equal(reopened.lastPending?.note, "Waiting"); assert.equal(f.service.snapshot().workspaces.length, 0);
+});
+
+test("pending cannot race independent workspace initialization", async (t) => {
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  let entered!: () => void;
+  const started = new Promise<void>((resolve) => { entered = resolve; });
+  const git = { createWorktree: async () => { entered(); await held; throw new Error("test creation failure"); } } as unknown as WorkspaceGitRuntime;
+  const f = await fixture(t, git);
+  await f.store.update((draft) => { draft.checkouts[0]!.isGit = true; });
+  const creation = f.service.createWorkspace({ workThreadId: "thread", deviceId: "dev_local", projectId: "project", kind: "worktree", name: "Isolated", baseBranch: "main" });
+  await started;
+  await assert.rejects(() => f.service.pendingWorkThread({ id: "thread" }), /initialization/);
+  release(); await assert.rejects(creation, /test creation failure/);
+  await f.service.pendingWorkThread({ id: "thread" });
+});
+
+test("schema 20 retires only old Archived metadata before runtime restoration and preserves all disk contents", async (t) => {
+  const f = await fixture(t);
+  f.service.shutdown();
+  const archivedPath = join(f.root, "old-worktree");
+  await mkdir(archivedPath);
+  await writeFile(join(archivedPath, "uncommitted.txt"), "Keep this file");
+  const base = f.service.snapshot();
+  const history = { workspaceId: "workspace", name: "Workspace", projectName: "Project", deviceName: "Mac", path: archivedPath, branch: "", keepsDirectory: true, runningSessionCount: 1, risks: [], checkedAt: iso(origin), outcome: "failed", updatedAt: iso(origin), error: "Old cleanup failed" };
+  const codex = { codexSessionId: "saved-chat", workspaceId: "workspace", terminalId: "session", projectId: "project", projectName: "Project", projectCode: "project", deviceId: "dev_local", deviceName: "Mac", workspaceName: "Workspace", cwd: archivedPath, firstSeenAt: iso(origin), lastSeenAt: iso(origin) };
+  const oldThread = { ...thread(), todos: [{ id: "kept-todo", title: "Remember", date: "2026-12-11", createdAt: iso(origin), updatedAt: iso(origin) }], codexSessions: [codex], status: "archived", archivedAt: iso(origin + 3 * DAY_MS), elapsedMs: undefined, activeSince: undefined };
+  const saved = { ...base, schemaVersion: 19, workThreads: [oldThread, { ...thread(), id: "active", status: "active" }],
+    workspaces: [{ ...base.workspaces[0]!, path: archivedPath, deletion: history }, { ...base.workspaces[0]!, id: "standalone", workThreadId: undefined }, { ...base.workspaces[0]!, id: "active-workspace", workThreadId: "active" }],
+    sessions: [...base.sessions, { ...base.sessions[0]!, id: "active-session", workspaceId: "active-workspace", status: "exited" }],
+    browserTabs: [{ id: "old-browser", workspaceId: "workspace", title: "Browser", url: "", order: 0, createdAt: "now", updatedAt: "now" }, { id: "active-browser", workspaceId: "active-workspace", title: "Kept browser", url: "", order: 0, createdAt: "now", updatedAt: "now" }],
+    filePreviewTabs: [{ id: "old-preview", workspaceId: "workspace", path: "/preview", fileType: "markdown", order: 1, createdAt: "now", updatedAt: "now" }] };
+  const original = JSON.stringify(saved);
+  await writeFile(f.path, original);
+  const migratedStore = new JsonStore(f.path);
+  const migratedService = new WorkspaceService(migratedStore, f.terminals, () => { throw new Error("Migration must never access Git"); });
+  await migratedService.initialize(); t.after(() => migratedService.shutdown());
+  const migrated = migratedService.snapshot();
+  assert.equal(migrated.schemaVersion, CURRENT_SCHEMA_VERSION);
+  const retired = migrated.workThreads[0]!;
+  assert.equal(retired.status, "finished"); assert.equal(retired.completion, undefined);
+  assert.equal(retired.finishedAt, oldThread.archivedAt); assert.equal(retired.elapsedMs, 3 * DAY_MS);
+  assert.deepEqual(retired.projectIds, ["project"]);
+  assert.deepEqual(migrated.workspaces.map((item) => item.id), ["standalone", "active-workspace"]);
+  assert.deepEqual(migrated.sessions.map((item) => item.id), ["active-session"]);
+  assert.deepEqual(migrated.browserTabs.map((item) => item.id), ["active-browser"]);
+  assert.equal(migrated.filePreviewTabs.length, 0);
+  assert.deepEqual(retired.todos, oldThread.todos);
+  assert.deepEqual(retired.codexSessions, [codex]);
+  assert.deepEqual(retired.workspaceChanges, [history]);
+  assert.equal(retired.document, oldThread.document);
+  assert.deepEqual(migrated.projects, base.projects); assert.deepEqual(migrated.checkouts, base.checkouts);
+  assert.equal(f.created.length + f.killed.length, 0);
+  assert.equal(await readFile(join(archivedPath, "uncommitted.txt"), "utf8"), "Keep this file");
+  assert.equal(await readFile(`${f.path}.before-v20.bak`, "utf8"), original);
+  const persisted = await readFile(f.path, "utf8");
+  await new JsonStore(f.path).load();
+  assert.equal(await readFile(f.path, "utf8"), persisted);
+  assert.equal(await readFile(`${f.path}.before-v20.bak`, "utf8"), original);
+});
+
+test("migration estimates missing archive dates, preserves outcomes and does not invent invalid durations", async (t) => {
+  const f = await fixture(t);
+  const completion = { outcome: "cancelled", note: "Keep outcome", finishedAt: iso(origin + DAY_MS) };
+  await writeFile(f.path, JSON.stringify({ ...emptySnapshot(), schemaVersion: 19, workThreads: [
+    { ...thread(), status: "archived", completion },
+    { ...thread(), id: "unknown", status: "archived", archivedAt: "bad", createdAt: "bad", updatedAt: "bad" }
+  ] }));
+  const loaded = await new JsonStore(f.path).load();
+  assert.deepEqual(loaded.workThreads[0]!.completion, completion);
+  assert.equal(loaded.workThreads[0]!.finishedAtEstimated, true);
+  assert.equal(loaded.workThreads[0]!.elapsedMs, DAY_MS);
+  assert.equal(workThreadElapsedMs(loaded.workThreads[1]!, Date.now()), null);
+});
+
+test("migration save failure preserves the original snapshot and backup and retries without publishing partial data", async (t) => {
+  const f = await fixture(t);
+  const original = JSON.stringify({ ...emptySnapshot(), schemaVersion: 19, workThreads: [{ ...thread(), status: "archived", archivedAt: iso(origin + DAY_MS) }] });
+  await writeFile(f.path, original);
+  await mkdir(`${f.path}.tmp`);
+  const store = new JsonStore(f.path);
+  await assert.rejects(() => store.load());
+  assert.equal(await readFile(f.path, "utf8"), original);
+  assert.equal(await readFile(`${f.path}.before-v20.bak`, "utf8"), original);
+  assert.deepEqual(store.snapshot(), emptySnapshot());
+  await rm(`${f.path}.tmp`, { recursive: true });
+  assert.equal((await store.load()).workThreads[0]!.status, "finished");
+  assert.equal(await readFile(`${f.path}.before-v20.bak`, "utf8"), original);
+});
+
+test("pending cannot interrupt a terminal that has started but has not committed its session record", async (t) => {
+  const f = await fixture(t);
+  const creation = f.service.createSession({ workspaceId: "workspace", name: "Concurrent shell" });
+  await assert.rejects(() => f.service.pendingWorkThread({ id: "thread" }), /initialization/);
+  const created = await creation;
+  assert.equal(f.killed.includes(created.session.id), false);
+  assert.equal(f.service.snapshot().workThreads[0]!.status, "active");
+  await f.service.pendingWorkThread({ id: "thread" });
+});
+
+test("partial cleanup failure from Pending stays frozen and retry only cleans remaining workspaces", async (t) => {
+  const f = await fixture(t);
+  await f.store.update((draft) => {
+    draft.workspaces.push({ ...draft.workspaces[0]!, id: "second", name: "Second" });
+    draft.sessions.push({ ...draft.sessions[0]!, id: "second-session", workspaceId: "second" });
+  });
+  await f.service.pendingWorkThread({ id: "thread", note: "Blocked" });
+  const elapsed = f.service.snapshot().workThreads[0]!.elapsedMs;
+  const kill = f.terminals.kill;
+  f.terminals.kill = (id) => { if (id === "second-session") throw new Error("simulated close failure"); kill(id); };
+  await assert.rejects(() => f.service.finishWorkThread({ id: "thread", workspaceIds: ["workspace", "second"], forceWorkspaceIds: [] }), /1 workspace\(s\) deleted/);
+  const remaining = f.service.snapshot();
+  assert.equal(remaining.workThreads[0]!.status, "pending");
+  assert.equal(remaining.workThreads[0]!.elapsedMs, elapsed);
+  assert.equal(remaining.workThreads[0]!.completion, undefined);
+  assert.deepEqual(remaining.workspaces.map((item) => item.id), ["second"]);
+  f.terminals.kill = kill;
+  await f.service.finishWorkThread({ id: "thread", workspaceIds: ["second"], forceWorkspaceIds: [] });
+  assert.equal(f.service.snapshot().workThreads[0]!.status, "finished");
+  assert.equal(f.service.snapshot().workThreads[0]!.elapsedMs, elapsed);
+  assert.deepEqual(f.killed, ["session", "second-session"]);
+});
+
+const after = (predecessorId: string, mode: "automatic" | "manual" = "manual") => ({ predecessorId, mode });
+const finish = (id: string) => ({ id, workspaceIds: [], forceWorkspaceIds: [] });
+
+test("an MCP reading plan persists in order with native TODOs and enforces the approved dependencies", async (t) => {
+  const { service, store, path, created } = await fixture(t);
+  await store.update((draft) => {
+    draft.workThreads.push({ ...thread(), id: "unordered", name: "Existing plan", status: "planned", pinned: false, sidebarOrder: undefined });
+  });
+  const before = service.snapshot();
+  let notifications = 0;
+  service.on("changed", () => { notifications++; });
+  const names = ["Set reading goals", "Read chapter 1", "Read chapter 2", "Compare notes", "Draft a summary", "Review the summary"];
+  const results = await service.createPlannedWorkThreads({ workThreadId: "thread" }, {
+    threads: names.map((name, index) => ({
+      key: `read-${index}`,
+      name,
+      content: `## Goal\n\n${name}\n\n## Completion\n\nProduce one page of notes`,
+      predecessor: index === 0 ? undefined : `read-${index - 1}`,
+      todos: [{ title: "Capture one insight", date: "2027-01-15" }]
+    }))
+  }, () => true);
+  assert.equal(notifications, 1);
+  assert.equal(results.length, names.length);
+  const saved = await new JsonStore(path).load();
+  const persisted = sortedWorkThreads(saved.workThreads).slice(2);
+  assert.deepEqual(persisted.map((item) => item.name), names);
+  for (const [index, item] of persisted.entries()) {
+    const expectedPlan = index ? after(results[index - 1]!.id) : undefined;
+    assert.equal(item.id, results[index]!.id);
+    assert.equal(item.status, "planned");
+    assert.equal(item.activeSince, undefined);
+    assert.deepEqual(item.plan, expectedPlan);
+    assert.deepEqual(item.environment, { checkoutIds: ["checkout"], workspaces: [] });
+    assert.match(item.document!, /Produce one page of notes/);
+    assert.equal(item.todos?.[0]?.title, "Capture one insight");
+    assert.equal(item.todos?.[0]?.date, "2027-01-15");
+  }
+  assert.deepEqual(saved.workThreads[0], before.workThreads[0]);
+  assert.equal(sortedWorkThreads(saved.workThreads)[1]?.id, "unordered");
+  assert.deepEqual(service.snapshot().workspaces, before.workspaces);
+  assert.equal(created.length, 0);
+  const first = results[0]!.id;
+  const second = results[1]!.id;
+  const third = results[2]!.id;
+  await assert.rejects(service.startWorkThread(second), /previous/);
+  await service.startWorkThread(first);
+  await service.finishWorkThread(finish(first));
+  await assert.rejects(service.startWorkThread(third), /previous/);
+  await service.startWorkThread(second);
+  await service.finishWorkThread({ ...finish(second), outcome: "cancelled" });
+  await assert.rejects(service.startWorkThread(third), /previous/);
+});
+
+test("an invalid, unauthorized, or failed MCP batch leaves no partial plan", async (t) => {
+  const { service, path } = await fixture(t);
+  const before = service.snapshot();
+  const start = { key: "read", name: "Read first", content: "Notes" };
+  const next = { key: "review", name: "Review notes", content: "Summary", predecessor: "read" };
+  const create = (threads: object[], authorized = () => true) => service.createPlannedWorkThreads({ workThreadId: "thread" }, { threads }, authorized);
+  await assert.rejects(create([start, { ...next, key: "read" }]), /unique batch key/);
+  await assert.rejects(create([start, { ...next, name: "READ FIRST" }]), /review.*already exists/);
+  await assert.rejects(create([start, { ...next, name: "Waiting for API" }]), /review.*already exists/);
+  await assert.rejects(create([next, start]), /earlier batch key/);
+  await assert.rejects(create([start, { ...next, predecessor: "other-existing-thread" }]), /earlier batch key/);
+  let authorized = true;
+  const queued = create([start, next], () => authorized);
+  authorized = false;
+  await assert.rejects(queued, /access expired/);
+  await mkdir(`${path}.tmp`);
+  await assert.rejects(create([start, next]));
+  await rm(`${path}.tmp`, { recursive: true });
+  assert.deepEqual(service.snapshot(), before);
+  const anchored = { ...start, predecessor: "current", activation: "automatic" };
+  const batch = create([anchored, { ...next, predecessor: "current" }]);
+  const rename = assert.rejects(service.renameWorkThread({ id: "thread", name: anchored.name }), /already exists/);
+  const [[a, b]] = await Promise.all([batch, rename]);
+  assert.equal(a?.predecessorId, "thread");
+  assert.equal(a?.activation, "automatic");
+  assert.equal(b?.predecessorId, "thread");
+  assert.equal(b?.activation, "manual");
+  await assert.rejects(create([anchored, next]), /already exists/);
+  assert.equal(service.snapshot().workThreads.length, before.workThreads.length + 2);
+});
+
+test("MCP planning lists open work and can create a plan from a standalone Workspace", async (t) => {
+  const { service, store } = await fixture(t);
+  await store.update((draft) => {
+    const workspace = draft.workspaces[0]!;
+    draft.workspaces.push({ ...workspace, id: "standalone", workThreadId: undefined });
+    for (const status of ["planned", "pending", "finished"] as const) {
+      draft.workThreads.push({ ...thread(), id: status, name: status, status });
+    }
+  });
+  assert.deepEqual(service.listOpenWorkThreads().map((item) => item.id), ["pending", "planned", "thread"]);
+  assert.deepEqual(service.listOpenWorkThreads("pending").map((item) => item.id), ["planned", "thread"]);
+  const scope = { workspaceId: "standalone" };
+  const start = { key: "read", name: "Read the book", content: "Prepare notes" };
+  const create = (threads: object[]) => service.createPlannedWorkThreads(scope, { threads }, () => true);
+  await assert.rejects(create([{ ...start, predecessor: "current" }]), /no current Work Thread/);
+  const results = await create([start, { key: "review", name: "Review the book", content: "Share notes", predecessor: "read" }]);
+  assert.equal(results[0]?.predecessorId, null);
+  assert.equal(results[1]?.predecessorId, results[0]?.id);
+  for (const result of results) {
+    const item = service.snapshot().workThreads.find((thread) => thread.id === result.id);
+    assert.deepEqual(item?.environment, { checkoutIds: ["checkout"], workspaces: [] });
+  }
+});
+
+test("planning persists a searchable Doc and TODOs without running a clock or a workspace", async (t) => {
+  const f = await fixture(t);
+  const id = await f.service.createWorkThread({ name: "Later", content: "Release checklist", plan: null });
+  await f.service.createTodo({ workThreadId: id, title: "Plan", date: "2026-12-14" });
+  const saved = await new JsonStore(f.path).load();
+  const planned = saved.workThreads.find((thread) => thread.id === id)!;
+  assert.equal(planned.status, "planned");
+  assert.equal(planned.activeSince, undefined);
+  assert.equal(workThreadElapsedMs(planned, Date.now() + 30 * DAY_MS), 0);
+  assert.equal(workThreadAge(planned, saved.settings, Date.now() + 30 * DAY_MS), null);
+  assert.equal(planned.todos?.length, 1);
+  assert.equal(todoThreadOptions(saved.workThreads, "Later").length, 1);
+  const results = new WorkThreadSearch().search(saved.workThreads, "checklist");
+  assert.equal(results.planned.length, 1);
+  assert.deepEqual(results.all, results.planned);
+  await assert.rejects(f.service.createWorkspace({ workThreadId: id, deviceId: "dev_local", projectId: "project", name: "New", kind: "main" }), /Start/);
+  await assert.rejects(f.service.continueWorkThread(id), /Start/);
+  await assert.rejects(f.service.reopenWorkThread(id), /Start/);
+  await assert.rejects(f.service.finishWorkThread(finish(id)), /Start/);
+  await f.service.startWorkThread(id);
+  const started = f.service.snapshot().workThreads.find((thread) => thread.id === id)!;
+  assert.equal(started.status, "active");
+  assert.ok(started.activeSince);
+  assert.equal(started.documentUpdatedAt, planned.documentUpdatedAt);
+  assert.equal(f.created.length, 0);
+  await f.service.startWorkThread(id);
+  assert.deepEqual(f.service.snapshot().workThreads.find((thread) => thread.id === id), started);
+});
+
+test("Finish starts automatic and explicitly selected successors together, leaving later steps and manual work waiting", async (t) => {
+  const f = await fixture(t);
+  const first = await f.service.createWorkThread({ name: "First" });
+  const next = await f.service.createWorkThread({ name: "Next", plan: after(first, "automatic") });
+  const final = await f.service.createWorkThread({ name: "Last", plan: after(next, "automatic") });
+  const manual = await f.service.createWorkThread({ name: "Manual", plan: after(first) });
+  await f.service.pendingWorkThread({ id: "thread", note: "Waiting", plan: after(first) });
+  const before = f.service.snapshot();
+  const get = (id: string) => f.service.snapshot().workThreads.find((thread) => thread.id === id)!;
+  await assert.rejects(f.service.startWorkThread(next), /previous/);
+  await assert.rejects(f.service.continueWorkThread("thread"), /previous/);
+  await assert.rejects(f.service.finishWorkThread({ ...finish(first), startThreadIds: [final] }), /changed/);
+  assert.deepEqual(f.service.snapshot().workThreads, before.workThreads);
+  await f.service.finishWorkThread({ ...finish(first), startThreadIds: ["thread"] });
+  assert.equal(get(next).status, "active");
+  assert.equal(get(next).activeSince, get(first).finishedAt);
+  assert.equal(get(next).plan, undefined);
+  assert.equal(get("thread").status, "active");
+  assert.equal(get("thread").lastPending?.endedAt, get(first).finishedAt);
+  assert.equal(get("thread").elapsedMs, before.workThreads[0]!.elapsedMs);
+  assert.equal(get(manual).status, "planned");
+  assert.equal(get(final).status, "planned");
+  assert.deepEqual(f.service.snapshot().sessions, before.sessions);
+  assert.equal(f.created.length + f.killed.length, 0);
+  await f.service.startWorkThread(manual);
+  assert.equal(get(manual).plan, undefined);
+  await f.service.finishWorkThread(finish(next));
+  assert.equal(get(final).activeSince, get(next).finishedAt);
+  const active = get(final);
+  await f.service.reopenWorkThread(next);
+  await f.service.finishWorkThread(finish(next));
+  assert.deepEqual(get(final), active);
+});
+
+test("plans can be edited and cleared, and reject cycles, missing predecessors and dangling deletes", async (t) => {
+  const f = await fixture(t);
+  const a = await f.service.createWorkThread({ name: "A", plan: null });
+  const b = await f.service.createWorkThread({ name: "B", plan: after(a) });
+  const c = await f.service.createWorkThread({ name: "C", plan: after(b) });
+  await assert.rejects(f.service.setWorkThreadPlan({ id: a, plan: after(c) }), /itself/);
+  await assert.rejects(f.service.setWorkThreadPlan({ id: a, plan: after(a) }), /itself/);
+  await assert.rejects(f.service.deleteWorkThread(a), /start plan/);
+  await assert.rejects(f.service.createWorkThread({ name: "Invalid", plan: after("missing") }), /no longer exists/);
+  await f.service.setWorkThreadPlan({ id: b, plan: null });
+  await f.service.deleteWorkThread(a);
+  await f.service.startWorkThread(b);
+  await f.service.pendingWorkThread({ id: "thread" });
+  await f.service.setWorkThreadPlan({ id: "thread", plan: after(b, "automatic"), note: "Blocked" });
+  const saved = await new JsonStore(f.path).load();
+  assert.deepEqual(saved.workThreads[0]!.plan, after(b, "automatic"));
+  assert.equal(saved.workThreads[0]!.lastPending?.note, "Blocked");
+  await f.service.finishWorkThread(finish(b));
+  assert.equal(f.service.snapshot().workThreads[0]!.status, "active");
+  await f.service.startWorkThread(c);
+});
+
+test("failed cleanup, cancellation and failed final writes cannot activate successors", async (t) => {
+  const f = await fixture(t);
+  const id = await f.service.createWorkThread({ name: "Next", plan: after("thread", "automatic") });
+  const input = { ...finish("thread"), workspaceIds: ["workspace"] };
+  const kill = f.terminals.kill;
+  f.terminals.kill = () => { throw new Error("cleanup failed"); };
+  await assert.rejects(f.service.finishWorkThread(input), /cleanup failed/);
+  assert.equal(f.service.snapshot().workThreads[1]!.status, "planned");
+  f.terminals.kill = kill;
+  await f.service.finishWorkThread({ ...input, outcome: "cancelled" });
+  await assert.rejects(f.service.startWorkThread(id), /previous/);
+  await f.service.reopenWorkThread("thread");
+  const before = f.service.snapshot();
+  await mkdir(f.path + ".tmp");
+  await assert.rejects(f.service.finishWorkThread(finish("thread")));
+  assert.deepEqual(f.service.snapshot().workThreads, before.workThreads);
+  await rm(f.path + ".tmp", { recursive: true });
+  await f.service.finishWorkThread(finish("thread"));
+  const saved = await new JsonStore(f.path).load();
+  assert.equal(saved.workThreads[1]!.status, "active");
+  assert.equal(saved.workThreads[1]!.activeSince, saved.workThreads[0]!.finishedAt);
+});
+
+const environment = (name: string) => ({
+  checkoutIds: [] as string[],
+  workspaces: [{ entryId: name, configuration: { projectId: "project", deviceId: "dev_local", name, kind: "main" as const } }]
+});
+
+async function waitSetup(service: WorkspaceService, id: string) {
+  for (let i = 0; i < 200; i++) {
+    const item = service.snapshot().workThreads.find(t => t.id === id)!;
+    if (!item.provisioning || item.provisioning.error) return item;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  throw new Error("Setup did not settle");
+}
+
+test("planned environments persist without resources, filter by project and start once", async t => {
+  const f = await fixture(t);
+  const id = await f.service.createWorkThread({ name: "Future", plan: null, environment: environment("later") });
+  const before = await new JsonStore(f.path).load();
+  const item = before.workThreads[1]!;
+  assert.deepEqual(item.environment?.checkoutIds, ["checkout"]);
+  assert.deepEqual(threadCheckouts(before, before.workThreads[0]!), ["checkout"]);
+  assert.deepEqual(filterWorkThreads([item], [], "project", null, before.checkouts), [item]);
+  assert.equal(before.workspaces.length, 1);
+  assert.equal(f.created.length, 0);
+  await f.service.configureThread({ id, action: "save", environment: environment("edited") });
+  await f.service.startWorkThread(id);
+  assert.equal((await waitSetup(f.service, id)).provisioning, undefined);
+  assert.equal(f.service.snapshot().workspaces[1]!.name, "edited");
+  await f.service.pendingWorkThread({ id });
+  await f.service.continueWorkThread(id);
+  await f.service.startWorkThread(id);
+  assert.equal(f.created.length, 1);
+  await f.service.finishWorkThread({ ...finish(id), workspaceIds: [f.created[0]!.workspaceId] });
+  await f.service.reopenWorkThread(id);
+  assert.equal(f.created.length, 1);
+});
+
+test("insert previous transfers dependency atomically and preserves the live workspace", async t => {
+  const f = await fixture(t);
+  const before = f.service.snapshot();
+  const insertBefore = { id: "thread", expectedStatus: "active" as const, mode: "automatic" as const };
+  await assert.rejects(f.service.createWorkThread({ name: "Bad", plan: null, insertBefore, environment: environment("Workspace") }));
+  assert.deepEqual(f.service.snapshot().workThreads, before.workThreads);
+  const a = await f.service.createWorkThread({ name: "First", plan: null, insertBefore });
+  assert.equal(f.service.snapshot().workThreads[0]!.status, "pending");
+  const x = await f.service.createWorkThread({ name: "Inserted", plan: null, insertBefore: { ...insertBefore, expectedStatus: "pending", mode: "manual" } });
+  const saved = f.service.snapshot();
+  assert.deepEqual(saved.workThreads[0]!.plan, after(x));
+  assert.deepEqual(saved.workThreads[2]!.plan, after(a, "automatic"));
+  assert.deepEqual(saved.sessions, before.sessions);
+  assert.deepEqual(saved.workspaces, before.workspaces);
+  assert.equal(f.created.length + f.killed.length, 0);
+  await assert.rejects(f.service.createWorkThread({ name: "Stale", plan: null, insertBefore }), /changed/);
+});
+
+test("automatic and manually selected setups run independently after successful Finish", async t => {
+  const f = await fixture(t);
+  const first = await f.service.createWorkThread({ name: "First" });
+  const a = await f.service.createWorkThread({ name: "Automatic", plan: after(first, "automatic"), environment: environment("auto") });
+  const b = await f.service.createWorkThread({ name: "Selected", plan: after(first), environment: environment("selected") });
+  await f.service.finishWorkThread({ ...finish(first), outcome: "cancelled" });
+  assert.equal(f.created.length, 0);
+  await f.service.reopenWorkThread(first);
+  await f.service.finishWorkThread({ ...finish(first), startThreadIds: [b] });
+  for (const id of [a, b]) assert.equal((await waitSetup(f.service, id)).provisioning, undefined);
+  assert.equal(f.created.length, 2);
+  assert.equal(f.service.snapshot().workThreads[1]!.status, "finished");
+});
+
+test("partial setup failure retains successful items and retries only remaining work", async t => {
+  const f = await fixture(t);
+  await f.store.update(draft => {
+    draft.projects.push({ ...draft.projects[0]!, id: "other", code: "other" });
+    draft.checkouts.push({ ...draft.checkouts[0]!, projectId: "other", id: "second" });
+  });
+  const config = environment("first");
+  const second = environment("second").workspaces[0]!;
+  second.configuration.projectId = "other";
+  config.workspaces.push(second);
+  const id = await f.service.createWorkThread({ name: "Partial", plan: null, environment: config });
+  await assert.rejects(f.service.deleteProject("other"), /Partial/);
+  const original = f.terminals.create;
+  f.terminals.create = (...args) => {
+    if (f.created.length) throw new Error("offline");
+    return original(...args);
+  };
+  await f.service.startWorkThread(id);
+  const failed = await waitSetup(f.service, id);
+  assert.equal(failed.provisioning?.completed, 1);
+  assert.match(failed.provisioning!.error!, /offline/);
+  assert.equal(failed.environment?.workspaces.length, 1);
+  await assert.rejects(f.service.pendingWorkThread({ id }), /discard/);
+  f.terminals.create = original;
+  await f.service.configureThread({ id, action: "retry" });
+  assert.equal((await waitSetup(f.service, id)).provisioning, undefined);
+  assert.equal(f.created.length, 2);
+  assert.deepEqual(f.service.snapshot().workspaces.slice(1).map(w => w.name), ["first", "second"]);
+});
+
+test("interrupted setup waits for review after restart and can be discarded", async t => {
+  const f = await fixture(t);
+  const id = await f.service.createWorkThread({ name: "Interrupted", plan: null, environment: environment("remaining") });
+  await f.store.update(draft => {
+    Object.assign(draft.workThreads[1]!, { status: "active", provisioning: { completed: 0, currentId: "reserved" } });
+    draft.sessions = [];
+  });
+  await f.service.initialize();
+  assert.match(f.service.snapshot().workThreads[1]!.provisioning!.error!, /interrupted/);
+  await f.service.configureThread({ id, action: "discard" });
+  assert.equal(f.created.length, 0);
+  assert.equal(f.service.snapshot().workThreads[1]!.environment?.workspaces.length, 0);
+});
+
+test("deferred remote worktree uses the configured branch and links only on activation", async t => {
+  const operations: string[] = [];
+  const f = await fixture(t, {
+    createWorktree: async (path: string, code: string, name: string, branch: string) => {
+      operations.push([path, code, name, branch].join(" "));
+      return { path: "/device/work", branch: "work/api" };
+    },
+    linkWorktreePaths: async (_source: string, _target: string, paths: string[]) => { operations.push(...paths); }
+  } as WorkspaceGitRuntime);
+  await f.store.update(draft => {
+    draft.devices.push({ id: "remote", name: "Remote", type: "remote", status: "unknown", createdAt: "now" });
+    draft.connections.push({ deviceId: "remote", transport: "ssh", config: { host: "example.invalid" } });
+    draft.checkouts.push({ ...draft.checkouts[0]!, id: "remote-checkout", deviceId: "remote", isGit: true, path: "/device/base" });
+  });
+  const id = await f.service.createWorkThread({ name: "API", plan: null, environment: {
+    checkoutIds: ["checkout"], workspaces: [{ entryId: "api", configuration: {
+      kind: "worktree", name: "api", baseBranch: "develop", linkPaths: ["cache"], deviceId: "remote", projectId: "project"
+    } }]
+  } });
+  const saved = await new JsonStore(f.path).load();
+  assert.deepEqual(threadCheckouts(saved, saved.workThreads[1]!), ["checkout", "remote-checkout"]);
+  assert.deepEqual(operations, []);
+  await f.service.startWorkThread(id);
+  assert.equal((await waitSetup(f.service, id)).provisioning, undefined);
+  assert.deepEqual(operations, ["/device/base project api develop", "cache"]);
+  assert.equal(f.created.length, 1);
+});
+
+test("offline SSH checkout pauses before launching a local SSH client terminal", async t => {
+  const f = await fixture(t);
+  const service = new WorkspaceService(f.store, f.terminals, undefined, undefined, undefined,
+    () => ({ run: async () => { throw new Error("device unreachable"); } }));
+  t.after(() => service.shutdown());
+  await f.store.update(draft => {
+    draft.devices.push({ id: "remote", name: "Remote", type: "remote", status: "unknown", createdAt: "now" });
+    draft.connections.push({ deviceId: "remote", transport: "ssh", config: { host: "example.invalid" } });
+    draft.checkouts.push({ ...draft.checkouts[0]!, id: "remote-checkout", deviceId: "remote", path: "/device/base" });
+  });
+  const config = environment("offline");
+  config.workspaces[0]!.configuration.deviceId = "remote";
+  const id = await service.createWorkThread({ name: "Offline", plan: null, environment: config });
+  await service.startWorkThread(id);
+  const paused = await waitSetup(service, id);
+  assert.match(paused.provisioning!.error!, /unreachable/);
+  assert.equal(paused.status, "active");
+  assert.equal(f.created.length, 0);
+  assert.equal(service.snapshot().workspaces.length, 1);
+});

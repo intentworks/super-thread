@@ -1,3 +1,4 @@
+import { openConfiguration } from "./ThreadEnvironment";
 import { useQueryClient } from "@tanstack/react-query";
 import { FolderGit2, GitBranch, HardDrive, Pencil, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
@@ -49,12 +50,14 @@ export function ProjectList({ snapshot }: { snapshot: AppSnapshot }): React.Reac
             const checkoutDevices = checkouts.map((checkout) => snapshot.devices.find((device) => device.id === checkout.deviceId)?.name).filter(Boolean);
             const locations = checkouts.map((checkout) => `${snapshot.devices.find((device) => device.id === checkout.deviceId)?.name ?? "Device"}: ${checkout.path}`).join(" · ");
             const busy = busyId === project.id;
+            const planned = snapshot.workThreads.filter(t => t.environment?.workspaces.some(e => e.configuration.projectId === project.id));
             const missingDevice = snapshot.devices.find((device) => !checkouts.some((checkout) => checkout.deviceId === device.id));
             return (
               <article className="project-card" key={project.id}>
                 <div className="project-card-icon"><FolderGit2 size={19} /></div>
                 <div className="project-card-content">
                   <div className="project-card-title"><strong>{project.name}</strong><span title={`Project code: ${project.code}`}>{project.code}</span>{project.defaultBranch && <span>{project.defaultBranch}</span>}</div>
+                  {planned.map(t => <button key={t.id} className="button" disabled={!!t.provisioning && !t.provisioning.error} onClick={() => openConfiguration(t.id)}>Planned · {t.name}</button>)}
                   <code title={locations || project.repositoryUrl}>{locations || project.repositoryUrl}</code>
                   <div className="project-usage"><span><HardDrive size={12} /> {checkouts.length} {checkouts.length === 1 ? "checkout" : "checkouts"}{checkoutDevices.length > 0 ? ` · ${checkoutDevices.join(", ")}` : ""}</span><span><GitBranch size={12} /> {workspaces.length} {workspaces.length === 1 ? "workspace" : "workspaces"}</span></div>
                 </div>
@@ -62,7 +65,7 @@ export function ProjectList({ snapshot }: { snapshot: AppSnapshot }): React.Reac
                   {missingDevice && <button className="button" disabled={busy} onClick={() => openSetupProject(project.id, missingDevice.id)}><Plus size={14} /> Set up device</button>}
                   {workspaces.length > 0 && <button className="button" disabled={busy} onClick={() => setProjectFilter(project.id)}>View workspaces</button>}
                   <button className="icon-button" disabled={busy} title="Edit project" onClick={() => setEditingId(project.id)}><Pencil size={14} /></button>
-                  <button className="icon-button danger-button" disabled={busy || workspaces.length > 0} title={workspaces.length > 0 ? "Remove every workspace before deleting this project" : "Delete project"} onClick={() => void remove(project)}><Trash2 size={14} /></button>
+                  <button className="icon-button danger-button" disabled={busy || workspaces.length > 0 || !!planned.length} title={planned.length ? "Remove planned workspaces first" : workspaces.length > 0 ? "Remove every workspace before deleting this project" : "Delete project"} onClick={() => void remove(project)}><Trash2 size={14} /></button>
                 </div>
               </article>
             );

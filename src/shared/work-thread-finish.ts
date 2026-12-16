@@ -13,6 +13,7 @@ export interface FinishWorkThreadInput {
   id: string;
   workspaceIds: string[];
   forceWorkspaceIds: string[];
+  startThreadIds?: string[];
   outcome?: WorkThreadFinishOutcome;
   note?: string;
 }

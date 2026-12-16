@@ -2,7 +2,7 @@ import type { AppSnapshot, CodexSessionRecord } from "./domain";
 
 export function codexResumeUnavailable(snapshot: AppSnapshot, workThreadId: string, record: CodexSessionRecord): string | undefined {
   const thread = snapshot.workThreads.find((item) => item.id === workThreadId);
-  if (!thread || thread.status !== "active") return "Restore this Work Thread before resuming a Codex session.";
+  if (!thread || thread.status !== "active") return "Continue or reopen this Work Thread before resuming a Codex session.";
   const workspace = snapshot.workspaces.find((item) => item.id === record.workspaceId);
   if (!workspace || workspace.workThreadId !== workThreadId || workspace.projectId !== record.projectId || workspace.deviceId !== record.deviceId) {
     return "The original workspace is no longer available.";

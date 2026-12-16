@@ -1,10 +1,11 @@
+import type { ThreadEnvironment, InsertBefore, Provisioning } from "./thread-environment";
+import type { WorkThreadPlan } from "./work-thread-plan";
 import { defaultAppSettings } from "./app-settings";
 import type { WorkspaceGitBaseline, WorkspaceChangeRecord } from "./workspace-changes";
 import type { WorkThreadCompletion } from "./work-thread-finish";
 
 export type DeviceStatus = "online" | "offline" | "unknown";
-export type WorkThreadStatus = "active" | "archived";
-export type WorkThreadType = "work" | "life";
+export type WorkThreadStatus = "planned" | "active" | "pending" | "finished";
 export type WorkspaceStatus = "creating" | "ready" | "error";
 export type WorkspaceKind = "main" | "worktree";
 export type SessionStatus = "running" | "exited" | "restore-failed";
@@ -13,7 +14,7 @@ export type SessionKind = ManagedSessionKind;
 export type SessionActivityStatus = "idle" | "busy" | "waiting-input" | "unknown";
 export type SessionExitReason = "process-exit" | "user-closed" | "runtime-stopped" | "restore-failed";
 
-export const CURRENT_SCHEMA_VERSION = 19;
+export const CURRENT_SCHEMA_VERSION = 21;
 
 export interface AppSettings {
   workThreadTemplate: string;
@@ -24,38 +25,48 @@ export interface AppSettings {
 export interface Todo {
   id: string;
   title: string;
-  date: string;
+  /** Optional planned completion date in the user's calendar (YYYY-MM-DD). */
+  date?: string;
   createdAt: string;
   updatedAt: string;
   completedAt?: string;
 }
 
-export interface StandaloneTodo extends Todo { type: WorkThreadType; }
-export interface CreateTodoInput { workThreadId?: string; type?: WorkThreadType; title: string; date: string; }
+export interface CreateTodoInput { workThreadId?: string; title: string; date?: string; }
 export interface TodoTarget { workThreadId?: string; id: string; }
-export interface UpdateTodoInput extends TodoTarget { title?: string; date?: string; completed?: boolean; }
+export interface UpdateTodoInput extends TodoTarget { title?: string; date?: string | null; completed?: boolean; }
 
 export interface WorkThread {
   id: string;
   name: string;
-  /** Missing or empty legacy values are Work; no snapshot backfill is needed. */
-  type?: WorkThreadType | "" | null;
   status: WorkThreadStatus;
+  plan?: WorkThreadPlan;
+  environment?: ThreadEnvironment;
+  provisioning?: Provisioning;
   pinned: boolean;
   sidebarOrder?: number;
   document?: string;
+  documentRevision?: number;
   documentUpdatedAt?: string;
   todos?: Todo[];
   /** Projects retained after successful workspace deletion, including Finish. */
   projectIds?: string[];
   workspaceChanges?: WorkspaceChangeRecord[];
   codexSessions?: CodexSessionRecord[];
-  /** Last successful Finish; absent for threads that were only archived. */
+  /** Last successful Finish; legacy archived threads may have no outcome. */
   completion?: WorkThreadCompletion;
+  /** Settled active time; optional only for legacy inputs. */
+  elapsedMs?: number;
+  activeSince?: string;
+  lastPending?: { startedAt: string; endedAt?: string; note: string };
+  finishedAt?: string;
+  finishedAtEstimated?: boolean;
+  timingUnknown?: boolean;
   createdAt: string;
   updatedAt: string;
-  archivedAt?: string;
 }
+
+export interface PendingWorkThreadInput { id: string; note?: string; plan?: WorkThreadPlan; }
 
 export interface Project {
   id: string;
@@ -154,6 +165,7 @@ export interface SshTunnelConfig {
 export interface SshTunnelRuntime {
   deviceId: string;
   tunnel: SshTunnelConfig;
+  managed?: "codex-document";
   status: "connecting" | "active" | "retrying" | "paused";
   error?: string;
   retryAt?: number;
@@ -162,7 +174,7 @@ export interface SshTunnelRuntime {
 export interface DeviceConnection {
   deviceId: string;
   transport: "local" | "ssh";
-  config: { host?: string; user?: string; port?: number; tunnels?: SshTunnelConfig[] };
+  config: { host?: string; user?: string; port?: number; tunnels?: SshTunnelConfig[]; auth?: "ssh-config" | "password" | "private-key"; identityFile?: string; credentialId?: string };
 }
 
 export interface ProjectCheckout {
@@ -205,6 +217,7 @@ export interface Workspace {
   gitBaseline?: WorkspaceGitBaseline;
   /** Durable deletion evidence, retained until forward cleanup completes (including standalone workspaces). */
   deletion?: WorkspaceChangeRecord;
+  /** Legacy snapshot metadata; no runtime integration. */
   tmuxSessionName?: string;
   status: WorkspaceStatus;
   error?: string;
@@ -290,7 +303,7 @@ export interface AppSnapshot {
   schemaVersion: number;
   settings: AppSettings;
   workThreads: WorkThread[];
-  standaloneTodos: StandaloneTodo[];
+  standaloneTodos: Todo[];
   projects: Project[];
   devices: Device[];
   connections: DeviceConnection[];
@@ -317,14 +330,12 @@ export const emptySnapshot = (): AppSnapshot => ({
 });
 
 export interface CreateWorkThreadInput {
+  environment?: ThreadEnvironment;
+  insertBefore?: InsertBefore;
+  /** Omitted starts immediately. Null saves a standalone plan. */
+  plan?: WorkThreadPlan | null;
   name: string;
-  type?: WorkThreadType;
   content?: string;
-}
-
-export interface SetWorkThreadTypeInput {
-  id: string;
-  type: WorkThreadType;
 }
 
 export interface RenameWorkThreadInput {
@@ -335,7 +346,15 @@ export interface RenameWorkThreadInput {
 export interface SaveWorkThreadDocumentInput {
   id: string;
   content: string;
+  baseRevision: number;
 }
+
+export interface WorkThreadDocumentVersion {
+  content: string;
+  revision: number;
+}
+
+export type SaveWorkThreadDocumentResult = WorkThreadDocumentVersion & { status: "saved" | "conflict" };
 
 export interface ReorderWorkThreadsInput {
   id: string;
@@ -356,7 +375,11 @@ export interface SetWorkThreadPinnedInput {
 export interface AddRemoteDeviceInput {
   name: string;
   host: string;
-  user: string;
+  user?: string;
+  auth?: "ssh-config" | "password" | "private-key";
+  identityFile?: string;
+  password?: string;
+  keyPassphrase?: string;
   port?: number;
   tunnels?: SshTunnelConfig[];
   codexRecordingEnabled?: boolean;
@@ -399,7 +422,7 @@ export type CreateWorkspaceInput =
 export interface WorkspaceLinkInput { projectId: string; deviceId: string; }
 export interface WorkspaceLinkCandidate { path: string; kind: "file" | "directory"; }
 
-/** Renames a workspace for display only; path, branch, and tmux session identity stay unchanged. */
+/** Renames a workspace for display only; path and branch stay unchanged. */
 export interface RenameWorkspaceInput {
   id: string;
   name: string;

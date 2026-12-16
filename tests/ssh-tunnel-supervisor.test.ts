@@ -242,3 +242,30 @@ test("cancelled retries cannot restart a replacement mapping or create duplicate
   assert.equal(children.length, 3);
   supervisor.stop();
 });
+
+test("Codex Document tunnels start by default alongside custom mappings and retain their managed status", () => {
+  const children: FakeChild[] = [];
+  const args: string[][] = [];
+  const supervisor = new SshTunnelSupervisor((sshArgs) => {
+    args.push(sshArgs);
+    const child = new FakeChild();
+    children.push(child);
+    return child as unknown as ChildProcess;
+  });
+  try {
+    const managed = new Map([[connection.deviceId, {
+      direction: "remote-to-local" as const, sourcePort: 47000, destinationHost: "127.0.0.1", destinationPort: 50001
+    }]]);
+    supervisor.sync([singleConnection], managed);
+    assert.equal(args.length, 2);
+    assert.ok(args[1]?.includes("127.0.0.1:47000:127.0.0.1:50001"));
+    children[1]?.stderr.emit("data", Buffer.from("debug1: remote forward success for: listen 127.0.0.1:47000, connect 127.0.0.1:50001\n"));
+    assert.equal(supervisor.statuses().find((item) => item.managed === "codex-document")?.status, "active");
+    supervisor.sync([{ ...connection, config: { ...connection.config, tunnels: [] } }], managed);
+    assert.equal(children[0]?.killedWith, "SIGTERM");
+    assert.equal(children[1]?.killedWith, undefined);
+    assert.equal(supervisor.statuses()[0]?.managed, "codex-document");
+  } finally {
+    supervisor.stop();
+  }
+});

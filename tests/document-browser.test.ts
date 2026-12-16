@@ -37,7 +37,7 @@ test("Doc browser candidates exclude other threads, standalone and unready works
 test("archived or deleted threads have no Doc browser candidates until restored", () => {
   const { snapshot, workspace } = fixture();
   snapshot.workspaces.push(workspace);
-  snapshot.workThreads[0]!.status = "archived";
+  snapshot.workThreads[0]!.status = "finished";
   assert.deepEqual(documentBrowserWorkspaces(snapshot, "thread"), []);
   snapshot.workThreads[0]!.status = "active";
   assert.deepEqual(documentBrowserWorkspaces(snapshot, "thread").map((item) => item.id), ["one"]);

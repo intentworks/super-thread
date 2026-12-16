@@ -105,7 +105,7 @@ for (const remote of [false, true]) {
     assert.equal((await f.service.inspectWorkspaceDeletion("workspace")).recovery, "missing");
     await f.finish();
     const saved = await new JsonStore(f.statePath).load();
-    assert.equal(saved.workThreads[0]!.status, "archived");
+    assert.equal(saved.workThreads[0]!.status, "finished");
     assert.equal(saved.workThreads[0]!.document, "Keep my document");
     assert.equal(saved.workspaces.length + saved.browserTabs.length, 0);
     assert.equal(saved.workThreads[0]!.workspaceChanges!.length, 1);
@@ -144,7 +144,7 @@ test("old failed and interrupted thread summaries recover without a workspace ch
   });
   await f.restart();
   await f.finish();
-  assert.equal(f.service.snapshot().workThreads[0]!.status, "archived");
+  assert.equal(f.service.snapshot().workThreads[0]!.status, "finished");
   await assert.rejects(() => access(f.work));
 });
 
@@ -207,5 +207,5 @@ test("an intact worktree still checks new changes after a previous failed attemp
   await access(join(f.work, "new-work.txt"));
   f.fail(undefined);
   await f.finish();
-  assert.equal(f.service.snapshot().workThreads[0]!.status, "archived");
+  assert.equal(f.service.snapshot().workThreads[0]!.status, "finished");
 });

@@ -1,3 +1,7 @@
+import { configureThreadSchema } from "../../shared/contract";
+import { batchWorkspaceError, workspaceConfigurationError } from "../../shared/work-thread-creation";
+import { threadCheckouts, type ConfigureThread, type ThreadEnvironment } from "../../shared/thread-environment";
+import { predecessorCompleted, validatePredecessor, waitingThreads, type SetWorkThreadPlanInput, type WorkThreadPlan } from "../../shared/work-thread-plan";
 import type { FinishWorkThreadInput, WorkThreadFinishInspection, WorkspaceDeleteInspection } from "../../shared/work-thread-finish";
 import type { WorkspaceGitBaseline, WorkspaceChangeRecord, WorkspaceChangeInspection } from "../../shared/workspace-changes";
 import { finishWorkThreadSchema, resumeCodexSessionSchema, setWorkspacePinnedSchema } from "../../shared/contract";
@@ -32,6 +36,7 @@ import type {
   CreateSessionInput,
   ResumeCodexSessionInput,
   CreateWorkThreadInput,
+  PendingWorkThreadInput,
   CreateWorkspaceInput,
   WorkspaceLinkInput,
   WorkspaceLinkCandidate,
@@ -49,36 +54,43 @@ import type {
   SessionActivityStatus,
   SetWorkThreadPinnedInput,
   SetWorkspacePinnedInput,
-  SetWorkThreadTypeInput,
   ReorderWorkThreadsInput,
   SaveWorkThreadDocumentInput,
+  SaveWorkThreadDocumentResult,
   SetupProjectInput,
   TerminalReplay,
+  Todo,
   UpdateProjectInput,
   UpdateRemoteDeviceInput,
   WorkThread,
   Workspace
 } from "../../shared/domain";
-import { addProjectSchema, updateProjectSchema, appSettingsSchema, createWorkThreadSchema, createTodoSchema, updateTodoSchema, todoTargetSchema, setWorkThreadTypeSchema } from "../../shared/contract";
-import { workThreadType } from "../../shared/work-thread-type";
+import { addProjectSchema, updateProjectSchema, appSettingsSchema, createWorkThreadSchema, createTodoSchema, updateTodoSchema, todoTargetSchema, setWorkThreadPlanSchema, pendingNoteSchema, pendingWorkThreadSchema } from "../../shared/contract";
+import { createPlannedWorkThreadsSchema, type CreatedPlannedWorkThread } from "../../shared/contract";
+import { settleWorkThreadTime } from "../../shared/work-thread-age";
 import { projectCodeError } from "../../shared/project-code";
 import { sortedWorkThreads } from "../../shared/work-thread-order";
 import { JsonStore } from "../persistence/json-store";
+import type { SshCredentialStore } from "../persistence/ssh-credential-store";
 import { DeviceCommandRunner, type CommandRunner } from "../runtime/command-runner";
 import { DirectoryRuntime } from "../runtime/directory-runtime";
 import { GitRuntime, type RepositoryInfo, type WorkspaceDeleteRisk } from "../runtime/git-runtime";
 export type { WorkspaceDeleteRisk } from "../runtime/git-runtime";
 import { SshTunnelSupervisor } from "../runtime/ssh-tunnel-supervisor";
-import type { SshTunnelRuntime } from "../../shared/domain";
+import type { SshTunnelConfig, SshTunnelRuntime } from "../../shared/domain";
 import { tunnelConflicts } from "../../shared/ssh-tunnels";
-import { ItermRuntime, itermTmuxCommand, type ExternalTerminalRuntime } from "../runtime/iterm-runtime";
 import { TerminalRuntime, type TerminalActivityEvent, type TerminalExitEvent } from "../runtime/terminal-runtime";
-import { interactiveLoginShellCommand, quoteShellArgument } from "../runtime/login-shell";
 import type { CodexRecordingEvent, CodexRecordingInstaller } from "../runtime/codex-recording";
+import { CodexDocumentMcp, type CodexWorkThreadScope, type DocumentEdit } from "../runtime/codex-document-mcp";
+import { MAX_WORK_THREAD_DOCUMENT_LENGTH } from "../../shared/app-settings";
 
 const id = (prefix: string): string => `${prefix}_${randomUUID().slice(0, 8)}`;
 const now = (): string => new Date().toISOString();
 const canonicalName = (name: string): string => name.trim().toLowerCase();
+function newTodo({ title, date }: Pick<Todo, "title" | "date">, timestamp: string): Todo {
+  return { id: id("todo"), title, createdAt: timestamp, updatedAt: timestamp, ...(date === undefined ? {} : { date }) };
+}
+
 const unsafeProjectName = (name: string): string | null => {
   const trimmed = name.trim();
   if (!trimmed) return "Project name is required";
@@ -87,19 +99,6 @@ const unsafeProjectName = (name: string): string | null => {
   return null;
 };
 const repositoryNameFromUrl = (repositoryUrl: string): string => repositoryUrl.trim().split(/[/:]/).at(-1)?.replace(/\.git$/, "") || "repository";
-
-export function tmuxSessionBaseName(workspaceName: string): string {
-  return workspaceName.trim().replace(/[.:]/g, "-") || "workspace";
-}
-
-export function nextTmuxSessionName(baseName: string, occupied: Iterable<string>): string {
-  const names = new Set(occupied);
-  if (!names.has(baseName)) return baseName;
-  for (let suffix = 2; ; suffix += 1) {
-    const candidate = `${baseName}-${suffix}`;
-    if (!names.has(candidate)) return candidate;
-  }
-}
 
 export interface WorkspaceGitRuntime {
   inspect(repositoryPath: string): Promise<RepositoryInfo>;
@@ -122,7 +121,7 @@ export interface WorkspaceDirectoryRuntime {
 export interface DeviceTunnelRuntime {
   statuses?(): SshTunnelRuntime[];
   onChanged?(listener: () => void): void;
-  sync(connections: DeviceConnection[]): void;
+  sync(connections: DeviceConnection[], managed?: ReadonlyMap<string, SshTunnelConfig>): void;
   reconnectAll(): void;
   setReconnectEnabled(enabled: boolean): void;
   stop(): void;
@@ -136,10 +135,12 @@ export class WorkspaceService extends EventEmitter {
   readonly workThreadCreation = new WorkThreadCreationCoordinator(this, (state) => this.emit("work-thread-creation-changed", state));
   private readonly finishingThreadIds = new Set<string>();
   private readonly deletingWorkspaceIds = new Set<string>();
+  private readonly changingThreadIds = new Set<string>();
+  private readonly threadStarts = new Map<string, number>();
   private readonly pendingFileNavigations = new Map<string, symbol>();
   private readonly pendingSessionCreations = new Map<string, Promise<CreateSessionResult>>();
   private readonly pendingCodexResumes = new Map<string, Promise<CreateSessionResult>>();
-  private readonly pendingTmuxOpens = new Map<string, Promise<void>>();
+  private deviceWrites: Promise<unknown> = Promise.resolve();
   private readonly pendingMergeRequests = new Map<string, Promise<WorkspaceMergeRequestResult>>();
   private readonly mergeRequestOperations = new Map<string, WorkspaceMergeRequestOperation>();
   private readonly startingSessionIds = new Set<string>();
@@ -149,6 +150,8 @@ export class WorkspaceService extends EventEmitter {
   private readonly recordingSetups = new Map<string, symbol>();
   private readonly runningCodex = new Map<string, RunningCodexSession>();
   private readonly terminalPrograms = new Map<string, TerminalProcessInspection>();
+  private readonly codexDocuments?: CodexDocumentMcp;
+  private readonly documentTunnels = new Map<string, SshTunnelConfig>();
   private readonly pendingActivityInspections = new Map<InspectTerminalActivityInput["scope"], { key: string; result: Promise<TerminalProcessInspection[]> }>();
 
   constructor(
@@ -158,11 +161,21 @@ export class WorkspaceService extends EventEmitter {
     private readonly directoryRuntimeFactory: DirectoryRuntimeFactory = (device, connection) => new DirectoryRuntime(device, connection),
     private readonly tunnels: DeviceTunnelRuntime = new SshTunnelSupervisor(),
     private readonly commandRunnerFactory: CommandRunnerFactory = (connection) => new DeviceCommandRunner(connection),
-    private readonly externalTerminal: ExternalTerminalRuntime = new ItermRuntime(),
     private readonly recordingInstaller?: CodexRecordingInstaller,
-    private readonly gitHosting?: GitHostingService
+    private readonly gitHosting?: GitHostingService,
+    private readonly sshCredentials?: SshCredentialStore,
+    enableCodexDocuments = false
   ) {
     super();
+    if (enableCodexDocuments) this.codexDocuments = new CodexDocumentMcp({
+      read: (threadId) => {
+        const thread = this.workThread(this.store.snapshot(), threadId);
+        return { name: thread.name, content: thread.document ?? "", revision: thread.documentRevision ?? 0 };
+      },
+      edit: (threadId, baseRevision, edit, authorized) => this.editDocument(threadId, baseRevision, edit, authorized),
+      listWorkThreads: (afterId) => this.listOpenWorkThreads(afterId),
+      createPlannedThreads: (scope, input, authorized) => this.createPlannedWorkThreads(scope, input, authorized)
+    });
     tunnels.onChanged?.(() => this.emit("tunnels-changed"));
     terminals.on("output", (event) => this.emit("terminal-output", event));
     terminals.on("activity", (event: TerminalActivityEvent) => void this.markSessionActivity(event));
@@ -175,6 +188,21 @@ export class WorkspaceService extends EventEmitter {
   async initialize(): Promise<void> {
     await this.store.load();
     await this.store.update((draft) => {
+      for (const thread of draft.workThreads) {
+        const progress = thread.provisioning;
+        if (!progress || progress.error) continue;
+        const workspace = draft.workspaces.find(w => w.id === progress.currentId);
+        if (workspace?.status === "ready" && draft.sessions.some(s => s.workspaceId === workspace.id)) {
+          thread.environment!.workspaces.shift();
+          progress.completed++;
+          delete progress.currentId;
+        } else if (workspace?.status === "creating") {
+          workspace.status = "error";
+          workspace.error = "Creation interrupted. Check the worktree directory and branch before retrying.";
+        }
+        if (!thread.environment?.workspaces.length) delete thread.provisioning;
+        else progress.error = "Setup interrupted. Review remaining workspaces before retrying.";
+      }
       const local = draft.devices.find((device) => device.type === "local");
       if (!local) {
         const deviceId = "dev_local";
@@ -193,7 +221,8 @@ export class WorkspaceService extends EventEmitter {
         }
       }
     });
-    this.tunnels.sync(this.snapshot().connections);
+    await this.codexDocuments?.start().catch((error) => console.error("Could not start the WorkThread document service", error));
+    this.syncTunnels();
     const local = this.snapshot().devices.find((device) => device.type === "local");
     if (local?.codexRecordingEnabled && !local.codexRecordingSetup && this.recordingInstaller) await this.setupCodexRecording(local.id);
     await this.restoreInterruptedSessions();
@@ -212,59 +241,107 @@ export class WorkspaceService extends EventEmitter {
 
   tunnelStatuses(): SshTunnelRuntime[] { return this.tunnels.statuses?.() ?? []; }
 
+  private syncTunnels(): void {
+    const { connections } = this.store.snapshot();
+    const port = this.codexDocuments?.port;
+    if (port) {
+      const remoteIds = new Set(connections.filter((connection) => connection.transport === "ssh").map((connection) => connection.deviceId));
+      for (const deviceId of this.documentTunnels.keys()) {
+        if (!remoteIds.has(deviceId)) this.documentTunnels.delete(deviceId);
+      }
+      const occupied = new Set(connections.flatMap(({ config }) => (config.tunnels ?? [])
+        .filter((tunnel) => tunnel.direction === "remote-to-local").map((tunnel) => tunnel.sourcePort)));
+      for (const tunnel of this.documentTunnels.values()) occupied.add(tunnel.sourcePort);
+      let nextPort = 47_000;
+      for (const deviceId of remoteIds) {
+        if (this.documentTunnels.has(deviceId)) continue;
+        while (occupied.has(nextPort) && nextPort <= 65_535) nextPort++;
+        if (nextPort > 65_535) break;
+        this.documentTunnels.set(deviceId, { direction: "remote-to-local", sourcePort: nextPort, destinationHost: "127.0.0.1", destinationPort: port });
+        occupied.add(nextPort);
+      }
+    }
+    this.tunnels.sync(connections, this.documentTunnels);
+  }
+
   private assertTunnelBindings(snapshot: AppSnapshot, connection: DeviceConnection): void {
-    const conflict = tunnelConflicts(connection, snapshot.connections)[0];
+    const connections = snapshot.connections.map((other) => {
+      const managed = this.documentTunnels.get(other.deviceId);
+      return managed ? { ...other, config: { ...other.config, tunnels: [...(other.config.tunnels ?? []), managed] } } : other;
+    });
+    const own = this.documentTunnels.get(connection.deviceId);
+    if (own && connection.config.tunnels?.some((tunnel) => tunnel.direction === "remote-to-local" && tunnel.sourcePort === own.sourcePort)) {
+      throw new Error(`Remote port ${own.sourcePort} is reserved for the Codex Document tunnel`);
+    }
+    const conflict = tunnelConflicts(connection, connections)[0];
     if (!conflict) return;
     const tunnel = connection.config.tunnels![conflict.index]!;
     const owner = snapshot.devices.find((device) => device.id === conflict.deviceId)?.name ?? conflict.deviceId;
     throw new Error(`${tunnel.direction === "local-to-remote" ? "Local" : "Remote"} port ${tunnel.sourcePort} already has a tunnel on ${owner}`);
   }
 
-  async addDevice(input: AddRemoteDeviceInput): Promise<void> {
-    const deviceId = id("dev");
-    await this.store.update((draft) => {
-      draft.devices.push({ id: deviceId, name: input.name, type: "remote", status: "unknown", createdAt: now(), codexRecordingEnabled: input.codexRecordingEnabled ?? true });
-      draft.connections.push({
-        deviceId,
-        transport: "ssh",
-        config: {
-          host: input.host,
-          user: input.user,
-          port: input.port,
-          ...(input.tunnels?.length ? { tunnels: input.tunnels } : {})
-        }
-      });
-      this.assertTunnelBindings(draft, draft.connections[draft.connections.length - 1]!);
-    });
-    this.tunnels.sync(this.snapshot().connections);
-    if (input.codexRecordingEnabled !== false) await this.setupCodexRecording(deviceId);
-    await this.pingDevices();
+  private writeDevice<T>(operation: () => Promise<T>): Promise<T> {
+    const write = this.deviceWrites.then(operation);
+    this.deviceWrites = write.then(() => {}, () => {});
+    return write;
   }
 
-  async updateDevice(input: UpdateRemoteDeviceInput): Promise<void> {
+  addDevice(input: AddRemoteDeviceInput): Promise<string> { return this.writeDevice(() => this.addRemoteDevice(input)); }
+
+  private async addRemoteDevice(input: AddRemoteDeviceInput): Promise<string> {
+    const deviceId = id("dev");
+    const config = await this.deviceAuthentication(input);
+    try {
+      await this.store.update((draft) => {
+        draft.devices.push({ id: deviceId, name: input.name, type: "remote", status: "unknown", createdAt: now(), codexRecordingEnabled: input.codexRecordingEnabled ?? true });
+        draft.connections.push({
+          deviceId,
+          transport: "ssh",
+          config: {
+            ...config,
+            ...(input.tunnels?.length ? { tunnels: input.tunnels } : {})
+          }
+        });
+        this.assertTunnelBindings(draft, draft.connections[draft.connections.length - 1]!);
+      });
+    } catch (error) { await this.sshCredentials?.remove(config.credentialId); throw error; }
+    this.syncTunnels();
+    if (input.codexRecordingEnabled !== false) await this.setupCodexRecording(deviceId);
+    await this.pingDevices();
+    return deviceId;
+  }
+
+  updateDevice(input: UpdateRemoteDeviceInput): Promise<void> { return this.writeDevice(() => this.updateRemoteDevice(input)); }
+
+  private async updateRemoteDevice(input: UpdateRemoteDeviceInput): Promise<void> {
     const snapshot = this.snapshot();
     const device = this.device(snapshot, input.id);
     if (device.type === "local") throw new Error("The local device is managed by SuperThread");
     const currentConnection = this.connection(snapshot, input.id);
+    const config = await this.deviceAuthentication(input, currentConnection.config);
     const tunnelConfig = input.tunnels ?? currentConnection.config.tunnels;
-    await this.store.update((draft) => {
-      const item = draft.devices.find((candidate) => candidate.id === input.id);
-      const connection = draft.connections.find((candidate) => candidate.deviceId === input.id);
-      const destinationChanged = connection && (connection.config.host !== input.host || connection.config.user !== input.user || (connection.config.port ?? 22) !== (input.port ?? 22));
-      if (item) Object.assign(item, { name: input.name, ...(input.codexRecordingEnabled !== undefined ? { codexRecordingEnabled: input.codexRecordingEnabled } : {}), ...(destinationChanged ? { status: "unknown" } : {}) });
-      if (item && destinationChanged) delete item.codexRecordingSetup;
-      if (connection) Object.assign(connection, {
-        transport: "ssh",
-        config: {
-          host: input.host,
-          user: input.user,
-          port: input.port,
-          ...(tunnelConfig !== undefined ? { tunnels: tunnelConfig } : {})
-        }
+    try {
+      await this.store.update((draft) => {
+        const item = draft.devices.find((candidate) => candidate.id === input.id);
+        const connection = draft.connections.find((candidate) => candidate.deviceId === input.id);
+        const destinationChanged = connection && (connection.config.host !== input.host || connection.config.user !== input.user || connection.config.port !== input.port || connection.config.auth !== config.auth || connection.config.identityFile !== config.identityFile || connection.config.credentialId !== config.credentialId);
+        if (item) Object.assign(item, { name: input.name, ...(input.codexRecordingEnabled !== undefined ? { codexRecordingEnabled: input.codexRecordingEnabled } : {}), ...(destinationChanged ? { status: "unknown" } : {}) });
+        if (item && destinationChanged) delete item.codexRecordingSetup;
+        if (connection) Object.assign(connection, {
+          transport: "ssh",
+          config: {
+            ...config,
+            ...(tunnelConfig !== undefined ? { tunnels: tunnelConfig } : {})
+          }
+        });
+        if (connection) this.assertTunnelBindings(draft, connection);
       });
-      if (connection) this.assertTunnelBindings(draft, connection);
-    });
-    this.tunnels.sync(this.snapshot().connections);
+    } catch (error) {
+      if (config.credentialId !== currentConnection.config.credentialId) await this.sshCredentials?.remove(config.credentialId);
+      throw error;
+    }
+    if (config.credentialId !== currentConnection.config.credentialId) await this.sshCredentials?.remove(currentConnection.config.credentialId);
+    this.syncTunnels();
     if (this.device(this.snapshot(), input.id).codexRecordingEnabled) await this.setupCodexRecording(input.id);
     this.changed();
   }
@@ -276,6 +353,12 @@ export class WorkspaceService extends EventEmitter {
     });
     this.changed();
     if (input.enabled) await this.setupCodexRecording(input.deviceId);
+  }
+
+  private async deviceAuthentication(input: AddRemoteDeviceInput, current?: DeviceConnection["config"]): Promise<DeviceConnection["config"]> {
+    if (this.sshCredentials) return this.sshCredentials.prepare(input, current);
+    if (input.auth && input.auth !== "ssh-config") throw new Error("SSH credential storage is unavailable.");
+    return { host: input.host, user: input.user, port: input.port, ...(input.auth ? { auth: input.auth } : {}) };
   }
 
   private async setupCodexRecording(deviceId: string): Promise<void> {
@@ -360,7 +443,9 @@ export class WorkspaceService extends EventEmitter {
     if (recorded) this.changed();
   }
 
-  async deleteDevice(deviceId: string): Promise<void> {
+  deleteDevice(deviceId: string): Promise<void> { return this.writeDevice(() => this.deleteRemoteDevice(deviceId)); }
+
+  private async deleteRemoteDevice(deviceId: string): Promise<void> {
     const snapshot = this.snapshot();
     const device = this.device(snapshot, deviceId);
     if (device.type === "local") throw new Error("The local device cannot be deleted");
@@ -371,7 +456,8 @@ export class WorkspaceService extends EventEmitter {
       draft.connections = draft.connections.filter((connection) => connection.deviceId !== deviceId);
       draft.devices = draft.devices.filter((item) => item.id !== deviceId);
     });
-    this.tunnels.sync(this.snapshot().connections);
+    this.syncTunnels();
+    await this.sshCredentials?.remove(snapshot.connections.find((connection) => connection.deviceId === deviceId)?.config.credentialId);
     this.changed();
   }
 
@@ -429,7 +515,7 @@ export class WorkspaceService extends EventEmitter {
     this.changed();
   }
 
-  async addProject(input: AddProjectInput): Promise<void> {
+  async addProject(input: AddProjectInput): Promise<{ projectId: string; checkoutId: string }> {
     input = addProjectSchema.parse(input);
     const snapshot = this.snapshot();
     this.assertProjectCodeAvailable(snapshot, input.projectCode);
@@ -437,14 +523,13 @@ export class WorkspaceService extends EventEmitter {
     if (input.mode === "import") {
       const device = this.device(snapshot, input.deviceId);
       const info = await this.git(snapshot, device).inspect(input.path);
-      await this.recordProjectAndCheckout(info, device.id, input.projectCode, requestedName);
-      return;
+      return this.recordProjectAndCheckout(info, device.id, input.projectCode, requestedName);
     }
     const device = this.device(snapshot, input.deviceId);
     const unsafe = unsafeProjectName(requestedName || repositoryNameFromUrl(input.repositoryUrl));
     if (unsafe) throw new Error(unsafe);
     const info = await this.git(snapshot, device).clone(input.repositoryUrl, input.parentDirectory);
-    await this.recordProjectAndCheckout(info, device.id, input.projectCode, requestedName);
+    return this.recordProjectAndCheckout(info, device.id, input.projectCode, requestedName);
   }
 
   async updateProject(input: UpdateProjectInput): Promise<void> {
@@ -463,6 +548,13 @@ export class WorkspaceService extends EventEmitter {
       this.project(draft, projectId);
       if (draft.workspaces.some((workspace) => workspace.projectId === projectId)) {
         throw new Error("Remove this project’s workspaces before deleting it");
+      }
+      const checkoutIds = new Set(draft.checkouts.filter(c => c.projectId === projectId).map(c => c.id));
+      for (const thread of draft.workThreads) {
+        if (thread.environment?.workspaces.some(entry => entry.configuration.projectId === projectId)) {
+          throw new Error(`Remove the planned workspace in “${thread.name}” before deleting this project.`);
+        }
+        if (thread.environment) thread.environment.checkoutIds = thread.environment.checkoutIds.filter(id => !checkoutIds.has(id));
       }
       draft.checkouts = draft.checkouts.filter((checkout) => checkout.projectId !== projectId);
       draft.projects = draft.projects.filter((project) => project.id !== projectId);
@@ -503,45 +595,227 @@ export class WorkspaceService extends EventEmitter {
     this.changed();
   }
 
+  private validateEnvironment(draft: AppSnapshot, threadId: string, environment: ThreadEnvironment): ThreadEnvironment {
+    const ids = new Set(environment.checkoutIds);
+    for (const checkoutId of ids) {
+      if (!draft.checkouts.some(c => c.id === checkoutId)) throw new Error("A selected checkout no longer exists.");
+    }
+    const duplicate = batchWorkspaceError(environment);
+    if (duplicate) throw new Error(duplicate);
+    for (const { configuration } of environment.workspaces) {
+      const issue = workspaceConfigurationError(draft, configuration, { workThreadId: threadId });
+      if (issue) throw new Error(issue);
+      ids.add(draft.checkouts.find(c => c.projectId === configuration.projectId && c.deviceId === configuration.deviceId)!.id);
+    }
+    return { checkoutIds: [...ids], workspaces: environment.workspaces };
+  }
+
+  async configureThread(raw: ConfigureThread): Promise<void> {
+    const input = configureThreadSchema.parse(raw);
+    await this.store.update(draft => {
+      this.assertThreadNotFinishing(input.id);
+      const thread = this.workThread(draft, input.id);
+      const progress = thread.provisioning;
+      if (thread.status === "finished" || (progress && !progress.error)) throw new Error("Configuration is locked.");
+      if (input.general) {
+        this.assertThreadNotCreating(thread.id);
+        const { name, plan } = input.general;
+        if (draft.workThreads.some(t => t.id !== thread.id && canonicalName(t.name) === canonicalName(name))) {
+          throw new Error("A work thread with this name already exists.");
+        }
+        if (plan !== undefined) this.applyStartPlan(draft, thread, plan);
+        thread.name = name;
+      }
+      if (input.action === "discard") {
+        if (!progress?.error) throw new Error("No paused setup to discard.");
+        thread.environment!.workspaces = [];
+        delete thread.provisioning;
+      } else {
+        if (progress?.currentId && draft.workspaces.some(w => w.id === progress.currentId)) {
+          throw new Error("Remove the incomplete workspace before retrying.");
+        }
+        const environment = input.environment ?? thread.environment;
+        if (!environment) throw new Error("Missing configuration.");
+        if (input.action === "retry") {
+          if (thread.status !== "active" || !progress?.error || !environment.workspaces.length) throw new Error("No remaining setup to retry.");
+          thread.provisioning = { completed: progress.completed };
+        } else if (progress || (thread.status !== "planned" && environment.workspaces.length)) {
+          throw new Error("Only Planned work threads can schedule workspaces.");
+        }
+        thread.environment = this.validateEnvironment(draft, input.id, environment);
+      }
+      thread.updatedAt = now();
+    });
+    this.changed();
+    if (input.action === "retry") this.launchProvisioning(input.id);
+  }
+
+  private readonly provisioningRuns = new Set<string>();
+
+  private launchProvisioning(threadId: string): void {
+    if (this.provisioningRuns.has(threadId)) return;
+    this.provisioningRuns.add(threadId);
+    void this.provision(threadId).catch(error => {
+      console.error("Failed to persist workspace setup progress", error);
+    }).finally(() => this.provisioningRuns.delete(threadId));
+  }
+
+  private async provision(threadId: string): Promise<void> {
+    try {
+      while (true) {
+        // Reserve the identity before touching Git so recovery can match partial work.
+        const workspaceId = id("ws");
+        const snapshot = await this.store.update(draft => {
+          const thread = this.workThread(draft, threadId);
+          this.validateEnvironment(draft, threadId, thread.environment!);
+          thread.provisioning!.currentId = workspaceId;
+        });
+        const entry = this.workThread(snapshot, threadId).environment!.workspaces[0]!;
+        const { configuration } = entry;
+        const connection = this.connection(snapshot, configuration.deviceId);
+        if (configuration.kind === "main" && connection.transport !== "local") {
+          // Spawning the SSH client alone cannot establish that the directory is reachable.
+          const checkout = snapshot.checkouts.find(c => c.projectId === configuration.projectId && c.deviceId === configuration.deviceId)!;
+          await this.commandRunnerFactory(connection).run("pwd", [], { cwd: checkout.path, timeoutMs: 15_000 });
+        }
+        await this.createWorkspace({ ...configuration, workThreadId: threadId }, workspaceId);
+        const saved = await this.store.update(draft => {
+          const thread = this.workThread(draft, threadId);
+          thread.environment!.workspaces.shift();
+          thread.provisioning!.completed++;
+          delete thread.provisioning!.currentId;
+          if (!thread.environment!.workspaces.length) delete thread.provisioning;
+        });
+        this.changed();
+        if (!this.workThread(saved, threadId).provisioning) return;
+      }
+    } catch (error) {
+      await this.store.update(draft => {
+        const thread = this.workThread(draft, threadId);
+        if (thread.provisioning) thread.provisioning.error = this.message(error) || "Workspace setup failed.";
+      });
+      this.changed();
+    }
+  }
+
   async createWorkThread(input: CreateWorkThreadInput, threadId = id("thread")): Promise<string> {
     input = createWorkThreadSchema.parse(input);
-    const name = input.name.trim();
-    const timestamp = now();
-    await this.store.update((draft) => {
-      if (draft.workThreads.some((item) => canonicalName(item.name) === canonicalName(name))) {
-        throw new Error(`A work thread named ${name} already exists`);
-      }
-      draft.workThreads.push({
-        id: threadId,
-        name,
-        status: "active",
-        ...(input.type ? { type: input.type } : {}),
-        pinned: false,
-        sidebarOrder: draft.workThreads.some((thread) => thread.sidebarOrder !== undefined)
-          ? Math.max(...draft.workThreads.map((thread) => thread.sidebarOrder ?? -1)) + 1
-          : undefined,
-        document: input.content ?? "",
-        documentUpdatedAt: input.content ? timestamp : undefined,
-        todos: [],
-        createdAt: timestamp,
-        updatedAt: timestamp
-      });
-    });
+    const targetId = input.insertBefore?.id;
+    if (targetId) {
+      if (this.changingThreadIds.has(targetId)) throw new Error("Wait for the work thread state change to finish.");
+      this.changingThreadIds.add(targetId);
+    }
+    try {
+      const timestamp = now();
+      await this.store.update((draft) => { this.appendWorkThread(draft, input, threadId, timestamp); });
+    } finally {
+      if (targetId) this.changingThreadIds.delete(targetId);
+    }
     this.changed();
     return threadId;
   }
 
-  async setWorkThreadType(raw: SetWorkThreadTypeInput): Promise<void> {
-    const input = setWorkThreadTypeSchema.parse(raw);
+  listOpenWorkThreads(afterId = ""): WorkThread[] {
+    return this.store.snapshot().workThreads
+      .filter((thread) => thread.status !== "finished" && thread.id > afterId)
+      .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  }
+
+  async createPlannedWorkThreads(scope: CodexWorkThreadScope, raw: unknown, authorized: () => boolean): Promise<CreatedPlannedWorkThread[]> {
+    const { threads } = createPlannedWorkThreadsSchema.parse(raw);
+    const created: CreatedPlannedWorkThread[] = [];
     await this.store.update((draft) => {
-      this.assertThreadNotCreating(input.id);
-      this.assertThreadNotFinishing(input.id);
-      const thread = this.workThread(draft, input.id);
-      if (workThreadType(thread) === input.type) return;
-      thread.type = input.type;
-      thread.updatedAt = now();
+      if (!authorized()) throw new Error("WorkThread access expired.");
+      const ids = new Map<string, string>();
+      let checkoutIds: string[];
+      if ("workThreadId" in scope) {
+        const source = this.workThread(draft, scope.workThreadId);
+        ids.set("current", source.id);
+        checkoutIds = threadCheckouts(draft, source);
+      } else {
+        const workspace = this.workspace(draft, scope.workspaceId);
+        if (workspace.workThreadId) throw new Error("This Workspace context changed. Open a new Terminal.");
+        checkoutIds = [workspace.checkoutId];
+      }
+      const environment = checkoutIds.length ? { checkoutIds, workspaces: [] } : undefined;
+      const timestamp = now();
+
+      // Unordered threads currently follow all explicit positions. Keep that order
+      // when appending a batch with a shared creation timestamp.
+      let lastOrder = draft.workThreads.reduce((last, thread) => Math.max(last, thread.sidebarOrder ?? -1), -1);
+      const unorderedThreads = draft.workThreads.filter((thread) => thread.sidebarOrder === undefined)
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+      for (const thread of unorderedThreads) thread.sidebarOrder = ++lastOrder;
+
+      for (const entry of threads) {
+        const threadId = `thread_${randomUUID()}`;
+        try {
+          const predecessorId = entry.predecessor ? ids.get(entry.predecessor) : null;
+          if (predecessorId === undefined) throw new Error("This Workspace has no current Work Thread. Omit the predecessor or reference an earlier batch key.");
+          const plan = predecessorId ? { predecessorId, mode: entry.activation ?? "manual" } : null;
+          const input = { name: entry.name, content: entry.content, plan, environment };
+          const thread = this.appendWorkThread(draft, input, threadId, timestamp, ++lastOrder);
+          thread.todos = entry.todos.map((todo) => newTodo(todo, timestamp));
+          created.push({ key: entry.key, id: threadId, name: thread.name, status: "planned",
+            predecessorId, activation: plan?.mode ?? null, todoCount: thread.todos.length });
+          ids.set(entry.key, threadId);
+        } catch (error) {
+          throw new Error(`Work thread "${entry.key}": ${this.message(error)}`);
+        }
+      }
     });
     this.changed();
+    return created;
+  }
+
+  private appendWorkThread(draft: AppSnapshot, input: CreateWorkThreadInput, threadId: string, timestamp: string, sidebarOrder?: number): WorkThread {
+    const name = input.name.trim();
+    if (draft.workThreads.some((item) => canonicalName(item.name) === canonicalName(name))) {
+      throw new Error(`A work thread named ${name} already exists`);
+    }
+    if (input.plan) this.checkPlan(draft, threadId, input.plan);
+    let plan = input.plan;
+    if (input.insertBefore) {
+      const target = this.workThread(draft, input.insertBefore.id);
+      this.assertThreadNotFinishing(target.id);
+      this.assertThreadNotCreating(target.id);
+      this.assertThreadNotStarting(target.id);
+      if (target.status !== input.insertBefore.expectedStatus) {
+        throw new Error("The target thread changed. Reopen the plan.");
+      }
+      if (target.plan) this.assertThreadNotFinishing(target.plan.predecessorId);
+      plan = target.plan ?? null;
+      if (target.status === "active") {
+        for (const w of draft.workspaces.filter(w => w.workThreadId === target.id)) {
+          if (w.status === "creating" || this.deletingWorkspaceIds.has(w.id)) throw new Error("Wait for workspace changes.");
+          this.assertWorkspaceNotPublishing(w);
+        }
+        settleWorkThreadTime(target, timestamp);
+        target.status = "pending";
+        target.lastPending = { startedAt: timestamp, note: "" };
+      }
+      target.plan = { predecessorId: threadId, mode: input.insertBefore.mode };
+      target.updatedAt = timestamp;
+    }
+    const thread: WorkThread = {
+      id: threadId,
+      name,
+      status: input.plan === undefined ? "active" : "planned",
+      elapsedMs: 0,
+      ...(plan === undefined ? { activeSince: timestamp } : plan ? { plan } : {}),
+      ...(input.environment ? { environment: this.validateEnvironment(draft, threadId, input.environment) } : {}),
+      pinned: false,
+      sidebarOrder: sidebarOrder ?? (draft.workThreads.some((thread) => thread.sidebarOrder !== undefined)
+        ? Math.max(...draft.workThreads.map((thread) => thread.sidebarOrder ?? -1)) + 1
+        : undefined),
+      document: input.content ?? "",
+      documentUpdatedAt: input.content ? timestamp : undefined,
+      todos: [],
+      createdAt: timestamp,
+      updatedAt: timestamp
+    };
+    draft.workThreads.push(thread);
+    return thread;
   }
 
   async renameWorkThread(input: RenameWorkThreadInput): Promise<void> {
@@ -551,26 +825,51 @@ export class WorkspaceService extends EventEmitter {
     const snapshot = this.snapshot();
     const thread = this.workThread(snapshot, input.id);
     if (thread.name === name) return;
-    if (snapshot.workThreads.some((item) => item.id !== input.id && canonicalName(item.name) === canonicalName(name))) {
-      throw new Error(`A work thread named ${name} already exists`);
-    }
     await this.store.update((draft) => {
       const item = this.workThread(draft, input.id);
+      if (draft.workThreads.some((other) => other.id !== item.id && canonicalName(other.name) === canonicalName(name))) {
+        throw new Error(`A work thread named ${name} already exists`);
+      }
       item.name = name;
       item.updatedAt = now();
     });
     this.changed();
   }
 
-  async saveWorkThreadDocument(input: SaveWorkThreadDocumentInput): Promise<void> {
-    await this.store.update((draft) => {
-      const thread = this.workThread(draft, input.id);
-      if (thread.document === input.content) return;
-      thread.document = input.content;
+  saveWorkThreadDocument(input: SaveWorkThreadDocumentInput): Promise<SaveWorkThreadDocumentResult> {
+    return this.editDocument(input.id, input.baseRevision, { kind: "overwrite", content: input.content });
+  }
+
+  private async editDocument(id: string, baseRevision: number, edit: DocumentEdit, authorized?: () => boolean): Promise<SaveWorkThreadDocumentResult> {
+    let status: SaveWorkThreadDocumentResult["status"] = "saved";
+    let changed = false;
+    const snapshot = await this.store.update((draft) => {
+      if (authorized && !authorized()) throw new Error("Document access expired.");
+      const thread = this.workThread(draft, id);
+      const current = thread.document ?? "";
+      const revision = thread.documentRevision ?? 0;
+      if (baseRevision !== revision) { status = "conflict"; return; }
+      let content: string;
+      if (edit.kind === "overwrite") content = edit.content;
+      else if (edit.kind === "append") {
+        const separator = !current || current.endsWith("\n\n") ? "" : current.endsWith("\n") ? "\n" : "\n\n";
+        content = current + separator + edit.markdown;
+      } else {
+        const start = current.indexOf(edit.original);
+        if (start === -1 || current.indexOf(edit.original, start + 1) !== -1) throw new Error("The original text must match exactly once.");
+        content = current.slice(0, start) + edit.markdown + current.slice(start + edit.original.length);
+      }
+      if (content.length > MAX_WORK_THREAD_DOCUMENT_LENGTH) throw new Error("Document is too large.");
+      if (current === content) return;
+      thread.document = content;
+      thread.documentRevision = revision + 1;
       thread.documentUpdatedAt = now();
       thread.updatedAt = thread.documentUpdatedAt;
+      changed = true;
     });
-    this.changed();
+    if (changed) this.changed();
+    const thread = this.workThread(snapshot, id);
+    return { status, content: thread.document ?? "", revision: thread.documentRevision ?? 0 };
   }
 
   async createTodo(input: CreateTodoInput): Promise<void> {
@@ -578,12 +877,12 @@ export class WorkspaceService extends EventEmitter {
     await this.store.update((draft) => {
       const thread = parsed.workThreadId === undefined ? undefined : this.workThread(draft, parsed.workThreadId);
       const timestamp = now();
-      const todo = { id: id("todo"), title: parsed.title, date: parsed.date, createdAt: timestamp, updatedAt: timestamp };
+      const todo = newTodo(parsed, timestamp);
       if (thread) {
-        if (thread.status !== "active") throw new Error("Work thread is archived. Restore it before adding a TODO.");
+        if (thread.status === "finished") throw new Error("Reopen this finished work thread before adding a TODO.");
         (thread.todos ??= []).push(todo);
         thread.updatedAt = timestamp;
-      } else draft.standaloneTodos.push({ ...todo, type: parsed.type ?? "work" });
+      } else draft.standaloneTodos.push(todo);
     });
     this.changed();
   }
@@ -595,7 +894,8 @@ export class WorkspaceService extends EventEmitter {
       const todo = (thread ? thread.todos : draft.standaloneTodos)?.find((item) => item.id === parsed.id);
       if (!todo) throw new Error("TODO not found");
       if (parsed.title !== undefined) todo.title = parsed.title;
-      if (parsed.date !== undefined) todo.date = parsed.date;
+      if (parsed.date === null) delete todo.date;
+      else if (parsed.date !== undefined) todo.date = parsed.date;
       const timestamp = now();
       if (parsed.completed === true) todo.completedAt ??= timestamp;
       if (parsed.completed === false) delete todo.completedAt;
@@ -626,7 +926,6 @@ export class WorkspaceService extends EventEmitter {
       const target = this.workThread(draft, input.targetId);
       if (thread.status !== "active" || target.status !== "active") throw new Error("Only active work threads can be reordered");
       if (thread.pinned !== target.pinned) throw new Error("Reorder work threads within the same pinned group");
-      if (workThreadType(thread) !== workThreadType(target)) throw new Error("Reorder work threads within the same type");
       if (thread.id === target.id) return;
       const ordered = sortedWorkThreads(draft.workThreads).filter((item) => item.id !== thread.id);
       const targetIndex = ordered.findIndex((item) => item.id === target.id);
@@ -649,11 +948,17 @@ export class WorkspaceService extends EventEmitter {
     this.changed();
   }
 
+  private assertFinishable(thread: WorkThread): void {
+    if (thread.status === "finished") throw new Error("This work thread is already finished.");
+    if (thread.status === "planned") throw new Error("Start this planned work thread before finishing it.");
+    if (thread.plan) this.assertThreadNotFinishing(thread.plan.predecessorId);
+  }
+
   async inspectWorkThreadFinish(workThreadId: string): Promise<WorkThreadFinishInspection> {
     this.assertThreadNotFinishing(workThreadId);
     this.assertThreadNotCreating(workThreadId);
     const snapshot = this.snapshot();
-    if (this.workThread(snapshot, workThreadId).status !== "active") throw new Error("Restore the work thread before finishing it.");
+    this.assertFinishable(this.workThread(snapshot, workThreadId));
     const workspaces: WorkspaceDeleteInspection[] = [];
     for (const workspace of snapshot.workspaces.filter((item) => item.workThreadId === workThreadId)) {
       workspaces.push(await this.inspectWorkspaceDelete(snapshot, workspace));
@@ -665,12 +970,21 @@ export class WorkspaceService extends EventEmitter {
     const input = finishWorkThreadSchema.parse(raw);
     this.assertThreadNotFinishing(input.id);
     this.assertThreadNotCreating(input.id);
+    this.assertThreadNotStarting(input.id);
+    if (this.changingThreadIds.has(input.id)) throw new Error("Wait for the work thread state change to finish.");
+    const starts: string[] = [];
     this.finishingThreadIds.add(input.id);
     let deleted = 0;
     let deletingName: string | undefined;
     try {
       const snapshot = this.snapshot();
-      if (this.workThread(snapshot, input.id).status !== "active") throw new Error("Restore the work thread before finishing it.");
+      this.assertFinishable(this.workThread(snapshot, input.id));
+      const successors = waitingThreads(snapshot.workThreads, input.id);
+      for (const next of successors) this.assertThreadNotFinishing(next.id);
+      const selected = new Set(input.startThreadIds);
+      if ([...selected].some((id) => !successors.some((next) => next.id === id && next.plan?.mode === "manual"))) {
+        throw new Error("The next work threads changed. Review them before finishing.");
+      }
       const workspaces = snapshot.workspaces.filter((item) => item.workThreadId === input.id);
       const confirmedIds = new Set(input.workspaceIds);
       if (workspaces.length !== confirmedIds.size || workspaces.some((item) => !confirmedIds.has(item.id))) throw new Error("Workspaces changed. Refresh the checks and confirm the current list before finishing.");
@@ -692,12 +1006,25 @@ export class WorkspaceService extends EventEmitter {
         if (draft.workspaces.some((item) => item.workThreadId === input.id)) throw new Error("Workspaces remain. Finish again after reviewing the current list.");
         const thread = this.workThread(draft, input.id);
         const timestamp = now();
-        Object.assign(thread, { status: "archived", archivedAt: timestamp, updatedAt: timestamp,
+        settleWorkThreadTime(thread, timestamp);
+        if (thread.lastPending && !thread.lastPending.endedAt) thread.lastPending.endedAt = timestamp;
+        delete thread.plan;
+        Object.assign(thread, { status: "finished", finishedAt: timestamp, finishedAtEstimated: undefined, updatedAt: timestamp,
           completion: { outcome: input.outcome, note: input.note, finishedAt: timestamp } });
+        // Commit completion and direct starts together, only after all cleanup succeeded.
+        if (input.outcome === "completed") {
+          for (const next of waitingThreads(draft.workThreads, thread.id)) {
+            if (next.plan?.mode === "automatic" || selected.has(next.id)) {
+              this.beginActiveInterval(next, timestamp);
+              if (next.provisioning) starts.push(next.id);
+            }
+          }
+        }
       });
       this.changed();
+      for (const id of starts) this.launchProvisioning(id);
     } catch (error) {
-      throw new Error(`${deletingName ? `${deletingName}: ` : ""}${this.message(error)}\n${deleted} workspace(s) deleted. The work thread was not archived; review the remaining workspaces and retry.`);
+      throw new Error(`${deletingName ? `${deletingName}: ` : ""}${this.message(error)}\n${deleted} workspace(s) deleted. The work thread was not finished; review the remaining workspaces and retry.`);
     } finally {
       this.finishingThreadIds.delete(input.id);
     }
@@ -743,41 +1070,138 @@ export class WorkspaceService extends EventEmitter {
     return inspection;
   }
 
-  async archiveWorkThread(workThreadId: string): Promise<void> {
-    this.assertThreadNotFinishing(workThreadId);
-    this.assertThreadNotCreating(workThreadId);
-    const workThread = this.workThread(this.snapshot(), workThreadId);
-    if (workThread.status === "archived") return;
-    const timestamp = now();
+  async pendingWorkThread(raw: PendingWorkThreadInput): Promise<void> {
+    const input = pendingWorkThreadSchema.parse(raw);
+    this.assertThreadNotCreating(input.id);
+    this.assertThreadNotFinishing(input.id);
+    this.assertThreadNotStarting(input.id);
+    if (this.changingThreadIds.has(input.id)) throw new Error("Wait for the work thread state change to finish.");
+    this.changingThreadIds.add(input.id);
+    try {
+      await this.store.update((draft) => {
+        this.assertThreadNotCreating(input.id);
+        this.assertThreadNotFinishing(input.id);
+        this.assertThreadNotStarting(input.id);
+        const thread = this.workThread(draft, input.id);
+        if (thread.status === "pending") return;
+        if (thread.status === "planned") throw new Error("Start this planned work thread before marking it Pending.");
+        if (thread.status !== "active") throw new Error("Reopen this finished work thread before marking it Pending.");
+        if (input.plan) {
+          this.checkPlan(draft, thread.id, input.plan);
+          thread.plan = input.plan;
+        }
+        for (const workspace of draft.workspaces.filter((item) => item.workThreadId === input.id)) {
+          if (workspace.status === "creating" || this.deletingWorkspaceIds.has(workspace.id)) throw new Error("Wait for workspace creation or deletion to finish.");
+          this.assertWorkspaceNotPublishing(workspace);
+        }
+        const timestamp = now();
+        settleWorkThreadTime(thread, timestamp);
+        thread.status = "pending";
+        thread.lastPending = { startedAt: timestamp, note: input.note };
+        thread.updatedAt = timestamp;
+      });
+      this.changed();
+    } finally { this.changingThreadIds.delete(input.id); }
+  }
+
+  async updateWorkThreadPendingNote(raw: Omit<PendingWorkThreadInput, "plan">): Promise<void> {
+    const input = pendingNoteSchema.parse(raw);
     await this.store.update((draft) => {
-      this.assertThreadNotFinishing(workThreadId);
-      this.assertThreadNotCreating(workThreadId);
-      const item = draft.workThreads.find((candidate) => candidate.id === workThreadId);
-      if (item) Object.assign(item, { status: "archived", archivedAt: timestamp, updatedAt: timestamp });
+      this.assertThreadNotFinishing(input.id);
+      const thread = this.workThread(draft, input.id);
+      if (thread.status !== "pending" || !thread.lastPending) throw new Error("This work thread is no longer pending.");
+      thread.lastPending.note = input.note;
+      thread.updatedAt = now();
     });
     this.changed();
   }
 
-  async restoreWorkThread(workThreadId: string): Promise<void> {
-    this.assertThreadNotFinishing(workThreadId);
-    const workThread = this.workThread(this.snapshot(), workThreadId);
-    if (workThread.status === "active") return;
-    await this.store.update((draft) => {
-      const item = draft.workThreads.find((candidate) => candidate.id === workThreadId);
-      if (item) {
-        item.status = "active";
-        item.updatedAt = now();
-        item.archivedAt = undefined;
+  private checkPlan(snapshot: AppSnapshot, id: string, plan: WorkThreadPlan): void {
+    this.assertThreadNotFinishing(plan.predecessorId);
+    validatePredecessor(snapshot.workThreads, id, plan.predecessorId);
+    if (this.workThread(snapshot, plan.predecessorId).status === "finished") {
+      throw new Error("The previous work thread has finished. Choose an unfinished thread or remove the dependency.");
+    }
+  }
+
+  private applyStartPlan(draft: AppSnapshot, thread: WorkThread, plan: WorkThreadPlan | null): void {
+    if (thread.status !== "planned" && thread.status !== "pending") throw new Error("Only Planned and Pending work threads can change their start plan.");
+    if (thread.plan) this.assertThreadNotFinishing(thread.plan.predecessorId);
+    if (plan) {
+      if (thread.plan?.predecessorId !== plan.predecessorId || thread.plan.mode !== plan.mode) {
+        this.checkPlan(draft, thread.id, plan);
       }
+      thread.plan = plan;
+    } else delete thread.plan;
+  }
+
+  async setWorkThreadPlan(raw: SetWorkThreadPlanInput): Promise<void> {
+    const input = setWorkThreadPlanSchema.parse(raw);
+    await this.store.update((draft) => {
+      this.assertThreadNotFinishing(input.id);
+      const thread = this.workThread(draft, input.id);
+      this.applyStartPlan(draft, thread, input.plan);
+      if (input.note !== undefined) {
+        if (thread.status !== "pending" || !thread.lastPending) throw new Error("Only Pending threads can have a pending note.");
+        thread.lastPending.note = input.note;
+      }
+      thread.updatedAt = now();
     });
     this.changed();
+  }
+
+  async startWorkThread(workThreadId: string): Promise<void> {
+    await this.activateWorkThread(workThreadId, "planned");
+  }
+
+  async continueWorkThread(workThreadId: string): Promise<void> {
+    await this.activateWorkThread(workThreadId, "pending");
+  }
+
+  async reopenWorkThread(workThreadId: string): Promise<void> {
+    await this.activateWorkThread(workThreadId, "finished");
+  }
+
+  private async activateWorkThread(workThreadId: string, from: "planned" | "pending" | "finished"): Promise<void> {
+    const saved = await this.store.update((draft) => {
+      this.assertThreadNotCreating(workThreadId);
+      this.assertThreadNotFinishing(workThreadId);
+      const thread = this.workThread(draft, workThreadId);
+      if (thread.status === "active") return;
+      if (thread.status !== from) {
+        const action = { planned: "Start", pending: "Continue", finished: "Reopen" }[thread.status];
+        throw new Error(`${action} this ${thread.status} work thread.`);
+      }
+      if (thread.plan && !predecessorCompleted(this.workThread(draft, thread.plan.predecessorId))) {
+        throw new Error("Wait for the previous work thread to complete or edit the start plan.");
+      }
+      this.beginActiveInterval(thread, now());
+    });
+    if (this.workThread(saved, workThreadId).provisioning) this.launchProvisioning(workThreadId);
+    this.changed();
+  }
+
+  private beginActiveInterval(thread: WorkThread, timestamp: string): void {
+    if (thread.lastPending && !thread.lastPending.endedAt) thread.lastPending.endedAt = timestamp;
+    if (thread.status === "planned" && thread.environment?.workspaces.length) thread.provisioning = { completed: 0 };
+    thread.status = "active";
+    thread.activeSince = timestamp;
+    thread.elapsedMs ??= 0;
+    // Consume the plan once. Reopening a predecessor never restarts active work.
+    delete thread.plan;
+    delete thread.finishedAt;
+    delete thread.finishedAtEstimated;
+    thread.updatedAt = timestamp;
   }
 
   async deleteWorkThread(workThreadId: string): Promise<void> {
     await this.store.update((draft) => {
       this.assertThreadNotFinishing(workThreadId);
       this.assertThreadNotCreating(workThreadId);
-      this.workThread(draft, workThreadId);
+      const thread = this.workThread(draft, workThreadId);
+      if (thread.plan) this.assertThreadNotFinishing(thread.plan.predecessorId);
+      const dependent = waitingThreads(draft.workThreads, workThreadId)[0];
+      if (dependent) throw new Error(`Edit the start plan for “${dependent.name}” before deleting its previous work thread.`);
       if (draft.workspaces.some((workspace) => workspace.workThreadId === workThreadId)) {
         throw new Error("Remove every workspace from this work thread before deleting it");
       }
@@ -796,12 +1220,16 @@ export class WorkspaceService extends EventEmitter {
     return this.git(snapshot, device).listWorkspaceLinkCandidates(checkout.path);
   }
 
-  async createWorkspace(input: CreateWorkspaceInput, workspaceId = id("ws")): Promise<string> {
+  createWorkspace(input: CreateWorkspaceInput, workspaceId = id("ws")): Promise<string> {
+    return this.withThreadStart(input.workThreadId, () => this.createWorkspaceOnce(input, workspaceId));
+  }
+
+  private async createWorkspaceOnce(input: CreateWorkspaceInput, workspaceId: string): Promise<string> {
     const timestamp = now();
     const snapshot = await this.store.update((draft) => {
       if (input.workThreadId) this.assertThreadNotFinishing(input.workThreadId);
       const thread = input.workThreadId === undefined ? undefined : this.workThread(draft, input.workThreadId);
-      if (thread && thread.status !== "active") throw new Error("Work thread is archived. Restore it before adding a workspace.");
+      if (thread) this.assertThreadActive(draft, thread.id);
       const device = this.device(draft, input.deviceId);
       const project = this.project(draft, input.projectId);
       const checkout = draft.checkouts.find((item) => item.projectId === project.id && item.deviceId === device.id);
@@ -898,7 +1326,7 @@ export class WorkspaceService extends EventEmitter {
   }
 
   /**
-   * Renames a workspace for display only. The worktree path, `work/*` branch, and tmux session
+   * Renames a workspace for display only. The worktree path and `work/*` branch
    * name were fixed at creation, so renaming keeps every runtime identity intact.
    */
   async renameWorkspace(input: RenameWorkspaceInput): Promise<void> {
@@ -942,6 +1370,7 @@ export class WorkspaceService extends EventEmitter {
   }
 
   private async deleteWorkspaceOnce(workspaceId: string, force: boolean): Promise<WorkspaceChangeRecord> {
+    if (this.snapshot().workThreads.some(t => t.provisioning?.currentId === workspaceId && !t.provisioning.error)) throw new Error("Wait for workspace setup.");
     if (this.workThreadCreation.isCreatingWorkspace(workspaceId)) throw new Error("Wait for work thread creation to finish before deleting this workspace.");
     const snapshot = this.snapshot();
     const workspace = this.workspace(snapshot, workspaceId);
@@ -954,7 +1383,7 @@ export class WorkspaceService extends EventEmitter {
     await this.storeChangeRecord(workspace.workThreadId, record);
     try {
       for (const session of this.snapshot().sessions.filter((item) => item.workspaceId === workspaceId && (item.status === "running" || this.terminals.has(item.id)))) {
-        this.terminals.kill(session.id);
+        this.killTerminal(session.id);
       }
       if (!inspection.keepsDirectory) {
         const checkout = snapshot.checkouts.find((item) => item.id === workspace.checkoutId)!;
@@ -1022,7 +1451,9 @@ export class WorkspaceService extends EventEmitter {
     if (file.kind !== "file" || !file.fileType) throw new Error("Select a PDF, HTML, or Markdown file");
     let tab!: FilePreviewTab;
     await this.store.update((draft) => {
-      if (this.workspace(draft, input.workspaceId).status !== "ready") throw new Error("Workspace is not ready");
+      const workspace = this.workspace(draft, input.workspaceId);
+      if (workspace.status !== "ready") throw new Error("Workspace is not ready");
+      if (workspace.workThreadId) this.assertThreadActive(draft, workspace.workThreadId);
       const existing = draft.filePreviewTabs.find((item) => item.workspaceId === input.workspaceId && item.path === file.path);
       if (existing) { tab = existing; return; }
       const timestamp = now();
@@ -1074,7 +1505,9 @@ export class WorkspaceService extends EventEmitter {
     const url = input.url ? normalizeBrowserUrl(input.url) : "";
     let tab!: BrowserTab;
     await this.store.update((draft) => {
-      if (this.workspace(draft, input.workspaceId).status !== "ready") throw new Error("Workspace is not ready");
+      const workspace = this.workspace(draft, input.workspaceId);
+      if (workspace.status !== "ready") throw new Error("Workspace is not ready");
+      if (workspace.workThreadId) this.assertThreadActive(draft, workspace.workThreadId);
       const timestamp = now();
       tab = { id: id("browser"), workspaceId: input.workspaceId, url, title: "Browser", order: this.nextSessionOrder(draft, input.workspaceId), createdAt: timestamp, updatedAt: timestamp };
       draft.browserTabs.push(tab);
@@ -1129,7 +1562,7 @@ export class WorkspaceService extends EventEmitter {
     const key = JSON.stringify([input.workspaceId, input.kind ?? "shell", input.name?.trim() ?? "", input.terminalPresetId]);
     const pending = this.pendingSessionCreations.get(key);
     if (pending) return pending;
-    const creation = this.createSessionOnce(input).finally(() => {
+    const creation = this.withThreadStart(this.workspace(this.snapshot(), input.workspaceId).workThreadId, () => this.createSessionOnce(input)).finally(() => {
       if (this.pendingSessionCreations.get(key) === creation) this.pendingSessionCreations.delete(key);
     });
     this.pendingSessionCreations.set(key, creation);
@@ -1141,7 +1574,7 @@ export class WorkspaceService extends EventEmitter {
     const key = JSON.stringify([input.workThreadId, input.projectId, input.deviceId, input.codexSessionId]);
     const pending = this.pendingCodexResumes.get(key);
     if (pending) return pending;
-    const creation = this.resumeCodexSessionOnce(input).finally(() => {
+    const creation = this.withThreadStart(input.workThreadId, () => this.resumeCodexSessionOnce(input)).finally(() => {
       if (this.pendingCodexResumes.get(key) === creation) this.pendingCodexResumes.delete(key);
     });
     this.pendingCodexResumes.set(key, creation);
@@ -1174,7 +1607,7 @@ export class WorkspaceService extends EventEmitter {
       if (this.deletingWorkspaceIds.has(workspace.id)) throw new Error("Workspace deletion is already in progress.");
     }
     if (workspace.status !== "ready") throw new Error("Workspace is not ready");
-    if (workspace.workThreadId) this.assertThreadNotFinishing(workspace.workThreadId);
+    if (workspace.workThreadId) this.assertThreadActive(snapshot, workspace.workThreadId);
     const device = this.device(snapshot, workspace.deviceId);
     const connection = this.connection(snapshot, device.id);
     const preset = input.terminalPresetId ? device.terminalPresets?.find((item) => item.id === input.terminalPresetId) : undefined;
@@ -1199,7 +1632,7 @@ export class WorkspaceService extends EventEmitter {
     this.startingSessionIds.add(session.id);
     let pid: number;
     try {
-      pid = this.terminals.create(session, workspace, device, connection, codexResume?.input.codexSessionId);
+      pid = this.spawnTerminal(session, workspace, device, connection, codexResume?.input.codexSessionId);
     } catch (error) {
       this.startingSessionIds.delete(session.id);
       this.exitsDuringSessionStart.delete(session.id);
@@ -1208,11 +1641,11 @@ export class WorkspaceService extends EventEmitter {
     let created: Session | undefined;
     try {
       await this.store.update((draft) => {
-        if (workspace.workThreadId) this.assertThreadNotFinishing(workspace.workThreadId);
+        if (workspace.workThreadId) this.assertThreadActive(draft, workspace.workThreadId);
         this.workspace(draft, workspace.id);
         if (codexResume) {
           const thread = draft.workThreads.find((item) => item.id === codexResume.input.workThreadId);
-          if (thread?.status !== "active") throw new Error("Restore this Work Thread before resuming a Codex session.");
+          if (thread?.status !== "active") throw new Error("Continue or reopen this Work Thread before resuming a Codex session.");
           if (this.deletingWorkspaceIds.has(workspace.id)) throw new Error("Workspace deletion is already in progress.");
         }
         created = { ...session, pid };
@@ -1223,7 +1656,7 @@ export class WorkspaceService extends EventEmitter {
     } catch (error) {
       this.startingSessionIds.delete(session.id);
       this.exitsDuringSessionStart.delete(session.id);
-      this.terminals.kill(session.id);
+      this.killTerminal(session.id);
       throw error;
     }
     await this.finishSessionStart(session.id);
@@ -1285,7 +1718,7 @@ export class WorkspaceService extends EventEmitter {
     const snapshot = this.snapshot();
     const workspace = this.workspace(snapshot, input.workspaceId);
     if (workspace.status !== "ready") throw new Error("Workspace is not ready");
-    if (workspace.workThreadId) this.assertThreadNotFinishing(workspace.workThreadId);
+    if (workspace.workThreadId) this.assertThreadActive(snapshot, workspace.workThreadId);
     if (this.deletingWorkspaceIds.has(workspace.id)) throw new Error("Workspace deletion is already in progress.");
     const checkout = snapshot.checkouts.find((item) => item.id === workspace.checkoutId);
     if (!checkout || checkout.isGit === false) throw new Error("This workspace is not a Git repository.");
@@ -1315,6 +1748,9 @@ export class WorkspaceService extends EventEmitter {
       for (const key of ["branch", "targetBranch", "remoteUrl", "headCommit", "connectionId", "connectionVersion", "repository", "provider"] as const) {
         if (context[key] !== input.context[key]) throw new GitHostingError("validation", "The workspace or connection changed. Refresh and review before creating the MR.");
       }
+      if (inspection.mergedRequestUrl && inspection.mergedRequestUrl !== input.confirmedMergedRequestUrl) {
+        throw new GitHostingError("validation", "Review the merged request for this branch and confirm before creating a new one.");
+      }
       const client = await this.hosting().client(context.connectionId);
       const repository = await client.repository(context.repository);
       operation.stage = "pushing"; this.publishMergeRequest(operation);
@@ -1323,9 +1759,9 @@ export class WorkspaceService extends EventEmitter {
       let result: WorkspaceMergeRequestResult;
       try { result = { url: await client.create(repository, context.branch, context.targetBranch, input.title, input.description), created: true }; }
       catch (error) {
-        const existing = await client.existing(repository, context.branch).catch(() => undefined);
-        if (!existing) throw error;
-        result = { url: existing, created: false };
+        const requests = await client.findBranchRequests(repository, context.branch).catch(() => undefined);
+        if (!requests?.existingUrl) throw error;
+        result = { url: requests.existingUrl, created: false };
       }
       this.publishMergeRequest({ ...operation, stage: "succeeded", result });
       return result;
@@ -1344,54 +1780,14 @@ export class WorkspaceService extends EventEmitter {
     if (this.pendingMergeRequests.has(this.workspacePublishKey(workspace))) throw new Error("Wait for push and MR creation to finish before deleting this workspace.");
   }
 
-  openWorkspaceTmuxInIterm(workspaceId: string): Promise<void> {
-    const pending = this.pendingTmuxOpens.get(workspaceId);
-    if (pending) return pending;
-    const opening = this.openWorkspaceTmuxInItermOnce(workspaceId).finally(() => {
-      if (this.pendingTmuxOpens.get(workspaceId) === opening) this.pendingTmuxOpens.delete(workspaceId);
-    });
-    this.pendingTmuxOpens.set(workspaceId, opening);
-    return opening;
-  }
-
-  private async openWorkspaceTmuxInItermOnce(workspaceId: string): Promise<void> {
+  resumeSession(sessionId: string): Promise<void> {
     const snapshot = this.snapshot();
-    const workspace = this.workspace(snapshot, workspaceId);
-    if (workspace.status !== "ready") throw new Error("Workspace is not ready");
-    const device = this.device(snapshot, workspace.deviceId);
-    const connection = this.connection(snapshot, device.id);
-    const runner = this.commandRunnerFactory(connection);
-    let tmuxExecutable: string;
-    try {
-      const probe = await runner.run(
-        "sh",
-        ["-lc", interactiveLoginShellCommand("command -v tmux")],
-        { cwd: workspace.path, timeoutMs: 8_000 }
-      );
-      tmuxExecutable = probe.stdout.split(/\r?\n/).map((line) => line.trim()).findLast((line) => line.startsWith("/")) ?? "";
-      if (!tmuxExecutable) throw new Error("tmux did not resolve to an absolute path");
-    } catch {
-      throw new Error(`tmux is not available on ${device.name}`);
-    }
-    const tmuxSessionName = await this.resolveTmuxSessionName(snapshot, workspace, device);
-    const quotedTmux = quoteShellArgument(tmuxExecutable);
-    const ensureSession = `${quotedTmux} has-session -t ${quoteShellArgument(tmuxSessionName)} 2>/dev/null || ${quotedTmux} new-session -d -s ${quoteShellArgument(tmuxSessionName)} -c ${quoteShellArgument(workspace.path)}`;
-    await runner.run(
-      "sh",
-      ["-lc", interactiveLoginShellCommand(ensureSession)],
-      { cwd: workspace.path, timeoutMs: 8_000 }
-    );
-    if (workspace.tmuxSessionName !== tmuxSessionName) {
-      await this.store.update((draft) => {
-        const current = draft.workspaces.find((item) => item.id === workspace.id);
-        if (current) current.tmuxSessionName = tmuxSessionName;
-      });
-      this.changed();
-    }
-    await this.externalTerminal.open(itermTmuxCommand(workspace, device, connection, tmuxSessionName, tmuxExecutable));
+    const session = snapshot.sessions.find((item) => item.id === sessionId);
+    if (!session) return Promise.reject(new Error("Terminal session not found"));
+    return this.withThreadStart(this.workspace(snapshot, session.workspaceId).workThreadId, () => this.resumeSessionOnce(sessionId));
   }
 
-  async resumeSession(sessionId: string): Promise<void> {
+  private async resumeSessionOnce(sessionId: string): Promise<void> {
     const snapshot = this.snapshot();
     const session = snapshot.sessions.find((item) => item.id === sessionId);
     if (!session) throw new Error("Terminal session not found");
@@ -1410,7 +1806,7 @@ export class WorkspaceService extends EventEmitter {
     let pid: number;
     this.startingSessionIds.add(session.id);
     try {
-      pid = this.terminals.create(restored, workspace, device, connection);
+      pid = this.spawnTerminal(restored, workspace, device, connection);
     } catch (error) {
       this.startingSessionIds.delete(session.id);
       this.exitsDuringSessionStart.delete(session.id);
@@ -1509,7 +1905,27 @@ export class WorkspaceService extends EventEmitter {
     if (changed) this.changed();
     return live;
   }
-  shutdown(): void { this.tunnels.stop(); }
+  private spawnTerminal(session: Session, workspace: Workspace, device: Device, connection: DeviceConnection, codexResumeId?: string): number {
+    const port = device.type === "remote" ? this.documentTunnels.get(device.id)?.sourcePort : this.codexDocuments?.port;
+    const scope = workspace.workThreadId ? { workThreadId: workspace.workThreadId } : { workspaceId: workspace.id };
+    const document = port ? this.codexDocuments?.registerTerminal(session.id, port, scope) : undefined;
+    try {
+      return this.terminals.create(session, workspace, device, connection, codexResumeId, document);
+    } catch (error) {
+      this.codexDocuments?.closeTerminal(session.id);
+      throw error;
+    }
+  }
+
+  private killTerminal(id: string): void {
+    this.codexDocuments?.closeTerminal(id);
+    this.terminals.kill(id);
+  }
+
+  shutdown(): void {
+    this.tunnels.stop();
+    this.codexDocuments?.stop();
+  }
   async killSession(id: string, _force = false): Promise<void> {
     const snapshot = this.snapshot();
     const session = snapshot.sessions.find((item) => item.id === id);
@@ -1521,7 +1937,7 @@ export class WorkspaceService extends EventEmitter {
         draft.sessions = draft.sessions.filter((item) => item.id !== id);
       });
       this.changed();
-      if (running) this.terminals.kill(id);
+      if (running) this.killTerminal(id);
     } finally {
       this.closingSessionIds.delete(id);
     }
@@ -1566,7 +1982,9 @@ export class WorkspaceService extends EventEmitter {
     this.changed();
   }
 
-  private async recordProjectAndCheckout(info: RepositoryInfo, deviceId: string, projectCode: string, requestedName?: string): Promise<void> {
+  private async recordProjectAndCheckout(info: RepositoryInfo, deviceId: string, projectCode: string, requestedName?: string): Promise<{ projectId: string; checkoutId: string }> {
+    const projectId = id("proj");
+    const checkoutId = id("checkout");
     const projectName = requestedName?.trim() || info.name;
     const unsafe = unsafeProjectName(projectName);
     if (unsafe) throw new Error(unsafe);
@@ -1574,11 +1992,12 @@ export class WorkspaceService extends EventEmitter {
       this.device(draft, deviceId);
       this.assertProjectPathAvailable(draft, deviceId, info.root);
       this.assertProjectCodeAvailable(draft, projectCode);
-      const project: Project = { id: id("proj"), code: projectCode, name: projectName, repositoryUrl: info.remote, defaultBranch: info.defaultBranch, createdAt: now(), updatedAt: now() };
+      const project: Project = { id: projectId, code: projectCode, name: projectName, repositoryUrl: info.remote, defaultBranch: info.defaultBranch, createdAt: now(), updatedAt: now() };
       draft.projects.push(project);
-      draft.checkouts.push({ id: id("checkout"), projectId: project.id, deviceId, path: info.root, isGit: info.defaultBranch !== undefined, defaultBranch: info.defaultBranch, createdAt: now() });
+      draft.checkouts.push({ id: checkoutId, projectId: project.id, deviceId, path: info.root, isGit: info.defaultBranch !== undefined, defaultBranch: info.defaultBranch, createdAt: now() });
     });
     this.changed();
+    return { projectId, checkoutId };
   }
 
   private assertProjectPathAvailable(snapshot: AppSnapshot, deviceId: string, path: string): void {
@@ -1631,7 +2050,7 @@ export class WorkspaceService extends EventEmitter {
       this.startingSessionIds.add(session.id);
       let pid: number;
       try {
-        pid = this.terminals.create(restored, workspace, device, connection);
+        pid = this.spawnTerminal(restored, workspace, device, connection);
       } catch (error) {
         this.startingSessionIds.delete(session.id);
         this.exitsDuringSessionStart.delete(session.id);
@@ -1670,25 +2089,6 @@ export class WorkspaceService extends EventEmitter {
     this.changed();
   }
 
-  private async resolveTmuxSessionName(snapshot: AppSnapshot, workspace: Workspace, device: Device): Promise<string> {
-    if (workspace.tmuxSessionName) return workspace.tmuxSessionName;
-    const reserved = snapshot.workspaces
-      .filter((item) => item.deviceId === device.id && item.id !== workspace.id)
-      .flatMap((item) => item.tmuxSessionName ? [item.tmuxSessionName] : []);
-    try {
-      const result = await this.commandRunnerFactory(this.connection(snapshot, device.id)).run(
-        "sh",
-        ["-lc", interactiveLoginShellCommand("tmux list-sessions -F '#{session_name}' 2>/dev/null || true")],
-        { cwd: workspace.path, timeoutMs: 8_000 }
-      );
-      reserved.push(...result.stdout.split("\n").map((name) => name.trim()).filter(Boolean));
-    } catch {
-      // Availability was already checked. If listing races with tmux startup,
-      // persisted workspace reservations still prevent app-owned collisions.
-    }
-    return nextTmuxSessionName(tmuxSessionBaseName(workspace.name), reserved);
-  }
-
   private nextSessionName(snapshot: AppSnapshot, workspaceId: string): string {
     const sessions = snapshot.sessions.filter((item) => item.workspaceId === workspaceId);
     const names = new Set(sessions.map((item) => item.name));
@@ -1721,6 +2121,7 @@ export class WorkspaceService extends EventEmitter {
   }
 
   private handleTerminalExit(event: TerminalExitEvent): void {
+    this.codexDocuments?.closeTerminal(event.sessionId);
     this.terminalPrograms.delete(event.sessionId);
     for (const [key, item] of this.runningCodex) {
       if (item.terminalId === event.sessionId) this.runningCodex.delete(key);
@@ -1786,12 +2187,37 @@ export class WorkspaceService extends EventEmitter {
     if (!value) throw new Error("Workspace not found");
     return value;
   }
+  private assertThreadActive(snapshot: AppSnapshot, threadId: string): void {
+    this.assertThreadNotFinishing(threadId);
+    if (this.changingThreadIds.has(threadId)) throw new Error("Wait for the work thread state change to finish.");
+    const thread = this.workThread(snapshot, threadId);
+    if (thread.status === "planned") throw new Error("Start this planned work thread before starting new work.");
+    if (thread.status !== "active") throw new Error(thread.status === "pending" ? "Continue this pending work thread before starting new work." : "Reopen this finished work thread before starting new work.");
+  }
+
+  private assertThreadNotStarting(threadId: string): void {
+    if (this.threadStarts.get(threadId)) throw new Error("Wait for workspace or terminal initialization to finish.");
+  }
+
+  private async withThreadStart<T>(threadId: string | undefined, operation: () => Promise<T>): Promise<T> {
+    if (!threadId) return operation();
+    this.assertThreadActive(this.snapshot(), threadId);
+    this.threadStarts.set(threadId, (this.threadStarts.get(threadId) ?? 0) + 1);
+    try { return await operation(); }
+    finally {
+      const remaining = (this.threadStarts.get(threadId) ?? 1) - 1;
+      if (remaining) this.threadStarts.set(threadId, remaining);
+      else this.threadStarts.delete(threadId);
+    }
+  }
+
   private assertThreadNotFinishing(threadId: string): void {
     if (this.finishingThreadIds.has(threadId)) throw new Error("Work thread finish is in progress. Wait for it to complete.");
   }
 
   private assertThreadNotCreating(threadId: string): void {
-    if (this.workThreadCreation.isCreatingThread(threadId)) throw new Error("Wait for workspace creation to finish before archiving or deleting this work thread.");
+    if (this.store.snapshot().workThreads.find(t => t.id === threadId)?.provisioning) throw new Error("Complete or discard remaining workspace setup first.");
+    if (this.workThreadCreation.isCreatingThread(threadId)) throw new Error("Wait for workspace creation to finish before changing this work thread.");
   }
 
   private changed(): void { this.emit("changed"); }

@@ -13,7 +13,7 @@ export function WorkspaceDocumentLayout({ snapshot, workspace, children }: { sna
   const drag = useRef<{ x: number; width: number } | null>(null);
   const [resizing, setResizing] = useState(false);
   const [availableWidth, setAvailableWidth] = useState(0);
-  const thread = snapshot.workThreads.find((item) => item.id === workspace?.workThreadId && item.status === "active");
+  const thread = snapshot.workThreads.find((item) => item.id === workspace?.workThreadId && item.status !== "finished");
   const expanded = Boolean(thread && !collapsed);
   const minRatio = availableWidth ? Math.max(0.2, 260 / availableWidth) : 0.2;
   const maxRatio = availableWidth ? Math.min(0.65, (availableWidth - 245) / availableWidth) : 0.65;
@@ -30,7 +30,7 @@ export function WorkspaceDocumentLayout({ snapshot, workspace, children }: { sna
     setResizing(false);
   }, [workspace?.id, expanded]);
   const close = (): void => {
-    if (thread) void threadDocumentAutosave(thread.id, thread.document ?? "").flush();
+    if (thread) void threadDocumentAutosave(thread).flush();
     useWorkbenchStore.getState().setWorkspaceDocumentCollapsed(true);
     container.current?.querySelector<HTMLButtonElement>(".workspace-terminal-view.active .workspace-document-toggle")?.focus();
   };

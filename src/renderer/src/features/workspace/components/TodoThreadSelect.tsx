@@ -12,9 +12,9 @@ export function TodoThreadSelect({ threads, value, disabled, onChange }: {
   const [active, setActive] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  const options = [{ id: "", name: "No work thread" }, ...todoThreadOptions(threads, query)];
+  const options = [{ id: "", name: "No work thread" }, ...todoThreadOptions(threads, query).map((thread) => ({ ...thread, name: `${thread.name}${thread.status === "planned" ? " · Planned" : thread.status === "pending" ? " · Pending" : ""}` }))];
   const activeIndex = Math.min(active, options.length - 1);
-  const selectedLabel = value ? threads.find((thread) => thread.id === value)?.name ?? "Choose an active work thread…" : "No work thread";
+  const selectedLabel = value ? threads.find((thread) => thread.id === value)?.name ?? "Choose an Active or Pending work thread…" : "No work thread";
   const close = (): void => { setOpen(false); setQuery(""); setActive(0); };
   const choose = (threadId: string): void => { onChange(threadId); close(); };
   useEffect(() => {
@@ -33,7 +33,7 @@ export function TodoThreadSelect({ threads, value, disabled, onChange }: {
       <input ref={input} id={id} role="combobox" aria-autocomplete="list" aria-expanded={open}
         aria-controls={`${id}-options`} aria-activedescendant={open ? `${id}-option-${activeIndex}` : undefined}
         autoComplete="off" autoCorrect="off" autoCapitalize="none" spellCheck={false}
-        placeholder="Search active work threads…" disabled={disabled} value={open ? query : selectedLabel}
+        placeholder="Search Active or Pending work threads…" disabled={disabled} value={open ? query : selectedLabel}
         title={selectedLabel} onFocus={() => { setQuery(""); setActive(0); setOpen(true); }}
         onClick={() => { if (!open) { setQuery(""); setActive(0); setOpen(true); } }}
         onChange={(event) => { setQuery(event.target.value); setActive(event.target.value.trim() ? 1 : 0); setOpen(true); }}
@@ -60,7 +60,7 @@ export function TodoThreadSelect({ threads, value, disabled, onChange }: {
         onClick={() => { choose(option.id); input.current?.focus(); }}>
         <span>{option.name}</span>{value === option.id && <Check size={13} aria-hidden="true" />}
       </div>)}
-      {options.length === 1 && query.trim() && <p className="todo-hint" role="status">No matching active work threads</p>}
+      {options.length === 1 && query.trim() && <p className="todo-hint" role="status">No matching Active or Pending work threads</p>}
     </div>}
   </div>;
 }

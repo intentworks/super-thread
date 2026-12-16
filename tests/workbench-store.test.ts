@@ -1,6 +1,49 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { useWorkbenchStore } from "../src/renderer/src/state/workbench-store";
+import { emptySnapshot, type WorkThread } from "../src/shared/domain";
+import { useWorkbenchStore, type WorkThreadPlanDraftKey } from "../src/renderer/src/state/workbench-store";
+
+test("Plan Previous confirmation defaults on and its opt-out persists locally", () => {
+  const { partialize, merge } = useWorkbenchStore.persist.getOptions();
+  const initial = useWorkbenchStore.getInitialState();
+  assert.equal(merge!({}, initial).confirmPauseOnPlanPrevious, true);
+  for (const preference of [false, true]) {
+    useWorkbenchStore.getState().setConfirmPauseOnPlanPrevious(preference);
+    const persisted = partialize!(useWorkbenchStore.getState());
+    assert.equal(merge!(persisted, initial).confirmPauseOnPlanPrevious, preference);
+  }
+});
+
+test("Settings is a temporary page that preserves workbench and terminal navigation", () => {
+  const store = useWorkbenchStore.getState();
+  store.openWorkspace({ id: "settings-workspace", workThreadId: "settings-thread" });
+  store.setActiveSession("settings-workspace", "settings-session");
+  store.setSidebarCollapsed(true);
+  const before = useWorkbenchStore.getState();
+  store.showSettings();
+  store.showSettings();
+  assert.equal(useWorkbenchStore.getState().settingsOpen, true);
+  assert.equal(useWorkbenchStore.getState().dialog, null);
+  const persisted = useWorkbenchStore.persist.getOptions().partialize!(useWorkbenchStore.getState()) as Record<string, unknown>;
+  assert.equal("settingsOpen" in persisted, false);
+  store.closeSettings();
+  const after = useWorkbenchStore.getState();
+  assert.equal(after.settingsOpen, false);
+  assert.deepEqual(after.scope, before.scope);
+  assert.equal(after.activeWorkspaceId, before.activeWorkspaceId);
+  assert.deepEqual(after.activeSessionIds, before.activeSessionIds);
+  assert.equal(after.sidebarCollapsed, true);
+  store.setSidebarCollapsed(false);
+});
+
+test("opening onboarding from Settings leaves the settings page", () => {
+  const store = useWorkbenchStore.getState();
+  store.showSettings();
+  store.showOnboarding();
+  assert.equal(useWorkbenchStore.getState().settingsOpen, false);
+  assert.deepEqual(useWorkbenchStore.getState().scope, { type: "onboarding" });
+  store.showAllWorkspaces();
+});
 
 test("creation draft survives closing, navigation and reopening without entering persisted preferences", () => {
   const store = useWorkbenchStore.getState();
@@ -24,7 +67,7 @@ test("creation draft survives closing, navigation and reopening without entering
 });
 
 test("each workspace remembers its last active terminal session", () => {
-  useWorkbenchStore.setState({ activeWorkspaceId: null, activeSessionIds: {}, focusMode: false });
+  useWorkbenchStore.setState({ activeWorkspaceId: null, activeSessionIds: {} });
 
   useWorkbenchStore.getState().setActiveWorkspace("workspace-a");
   useWorkbenchStore.getState().setActiveSession("workspace-a", "session-a2");
@@ -76,30 +119,6 @@ test("clearing a missing session only removes that workspace selection", () => {
   assert.deepEqual(useWorkbenchStore.getState().activeSessionIds, { "workspace-b": "session-b3" });
 });
 
-test("focus mode toggles for the current renderer run", () => {
-  useWorkbenchStore.setState({ focusMode: false });
-
-  useWorkbenchStore.getState().enterFocusMode();
-  assert.equal(useWorkbenchStore.getState().focusMode, true);
-
-  useWorkbenchStore.getState().exitFocusMode();
-  assert.equal(useWorkbenchStore.getState().focusMode, false);
-});
-
-test("focus mode is excluded from persisted workbench state", () => {
-  useWorkbenchStore.setState({
-    activeWorkspaceId: "workspace-a",
-    activeSessionIds: { "workspace-a": "session-a2" },
-    focusMode: true
-  });
-
-  const partialize = useWorkbenchStore.persist.getOptions().partialize ?? ((state) => state);
-  const persisted = partialize(useWorkbenchStore.getState()) as Record<string, unknown>;
-
-  assert.equal(persisted.activeWorkspaceId, "workspace-a");
-  assert.equal("focusMode" in persisted, false);
-});
-
 test("selecting a work thread opens its document and workspace selection remains explicit", () => {
   useWorkbenchStore.setState({ activeWorkspaceId: "workspace-a", expandedThreadIds: [] });
   useWorkbenchStore.getState().setWorkThreadFilter("thread-b");
@@ -121,38 +140,58 @@ test("all workspaces clears workspace selection while preserving terminal select
   assert.equal(useWorkbenchStore.getState().activeSessionIds["workspace-a"], "session-a");
 });
 
-test("sidebar sections collapse independently without changing navigation or thread expansion", () => {
-  const { setWorkThreadFilter, openWorkspace, toggleSidebarSection } = useWorkbenchStore.getState();
-  const { collapsedSidebarSections } = useWorkbenchStore.getInitialState();
-  assert.deepEqual(collapsedSidebarSections, { pinned: false, workThreads: false, workspaces: false });
-  useWorkbenchStore.setState({ collapsedSidebarSections, expandedThreadIds: [] });
-
-  setWorkThreadFilter("thread-a");
-  openWorkspace({ id: "standalone" });
-  toggleSidebarSection("workThreads");
-  assert.deepEqual(useWorkbenchStore.getState().collapsedSidebarSections, { pinned: false, workThreads: true, workspaces: false });
-  toggleSidebarSection("workspaces");
-  assert.deepEqual(useWorkbenchStore.getState().scope, { type: "all-workspaces" });
-  assert.equal(useWorkbenchStore.getState().activeWorkspaceId, "standalone");
-  assert.deepEqual(useWorkbenchStore.getState().expandedThreadIds, ["thread-a"]);
-
-  const partialize = useWorkbenchStore.persist.getOptions().partialize ?? ((state) => state);
-  const persisted = partialize(useWorkbenchStore.getState()) as Record<string, unknown>;
-  assert.deepEqual(persisted.collapsedSidebarSections, { pinned: false, workThreads: true, workspaces: true });
+test("sidebar tabs preserve the current document, workspace, terminal and expanded tree", () => {
+  const store = useWorkbenchStore.getState();
+  assert.equal(useWorkbenchStore.getInitialState().sidebarTab, "workThreads");
+  store.openWorkspace({ id: "tab-workspace", workThreadId: "tab-thread" });
+  store.setActiveSession("tab-workspace", "tab-terminal");
+  const before = useWorkbenchStore.getState();
+  store.setSidebarTab("workspaces");
+  const after = useWorkbenchStore.getState();
+  assert.equal(after.sidebarTab, "workspaces");
+  assert.deepEqual(after.scope, before.scope);
+  assert.equal(after.activeWorkspaceId, before.activeWorkspaceId);
+  assert.deepEqual(after.activeSessionIds, before.activeSessionIds);
+  assert.deepEqual(after.expandedThreadIds, before.expandedThreadIds);
+  assert.equal(after.workThreadFilter, before.workThreadFilter);
+  store.setActiveWorkspace(null);
+  store.setSidebarTab("workThreads");
+  assert.deepEqual(useWorkbenchStore.getState().scope, { type: "work-thread", id: "tab-thread" });
+  assert.equal(useWorkbenchStore.getState().activeWorkspaceId, null);
+  store.setSidebarTab("workspaces");
+  store.setSidebarView("activity");
+  store.setSidebarView("workspace");
+  assert.equal(useWorkbenchStore.getState().sidebarTab, "workspaces");
 });
 
+test("sidebar tab preferences survive restart and ignore legacy collapsed sections", () => {
+  const initial = useWorkbenchStore.getInitialState();
+  const merge = useWorkbenchStore.persist.getOptions().merge!;
+  const restored = merge({ sidebarTab: "workspaces", collapsedSidebarSections: { workThreads: true, pending: true, workspaces: true } }, initial);
+  assert.equal(restored.sidebarTab, "workspaces");
+  assert.equal("collapsedSidebarSections" in restored, false);
+  for (const sidebarTab of [undefined, null, "unknown"]) {
+    assert.equal(merge({ sidebarTab }, initial).sidebarTab, "workThreads");
+  }
+  useWorkbenchStore.getState().setSidebarTab("workspaces");
+  const persisted = useWorkbenchStore.persist.getOptions().partialize!(useWorkbenchStore.getState()) as Record<string, unknown>;
+  assert.equal(persisted.sidebarTab, "workspaces");
+  assert.equal("collapsedSidebarSections" in persisted, false);
+});
 
-test("the pinned section defaults open and persists collapse independently", () => {
+test("opening a thread or standalone workspace reveals its sidebar tab", () => {
   const store = useWorkbenchStore.getState();
-  assert.equal(useWorkbenchStore.getInitialState().collapsedSidebarSections.pinned, false);
-  // Simulate preferences saved before Pinned existed.
-  useWorkbenchStore.setState({ collapsedSidebarSections: { workThreads: true, workspaces: false } as typeof store.collapsedSidebarSections });
-  store.toggleSidebarSection("pinned");
-  assert.deepEqual(useWorkbenchStore.getState().collapsedSidebarSections, { pinned: true, workThreads: true, workspaces: false });
-  const persisted = useWorkbenchStore.persist.getOptions().partialize!(useWorkbenchStore.getState()) as { collapsedSidebarSections: typeof store.collapsedSidebarSections };
-  assert.equal(persisted.collapsedSidebarSections.pinned, true);
-  store.toggleSidebarSection("pinned");
-  assert.equal(useWorkbenchStore.getState().collapsedSidebarSections.pinned, false);
+  store.setSidebarTab("workspaces");
+  store.setWorkThreadFilter("reveal-thread");
+  assert.equal(useWorkbenchStore.getState().sidebarTab, "workThreads");
+  store.openWorkspace({ id: "reveal-standalone" });
+  assert.equal(useWorkbenchStore.getState().sidebarTab, "workspaces");
+  store.openWorkspace({ id: "reveal-child", workThreadId: "reveal-thread" });
+  assert.equal(useWorkbenchStore.getState().sidebarTab, "workThreads");
+  store.showAllWorkspaces();
+  assert.equal(useWorkbenchStore.getState().sidebarTab, "workspaces");
+  store.showAllWorkThreads();
+  assert.equal(useWorkbenchStore.getState().sidebarTab, "workThreads");
 });
 
 test("switching sidebar views preserves the workspace and exact terminal selection", () => {
@@ -180,4 +219,63 @@ test("Workspace is the default sidebar view and legacy Codex preferences reset w
     assert.equal(restored.activeSessionIds["saved-workspace"], "saved-terminal");
   }
   assert.equal(merge({ sidebarView: "activity" }, initial).sidebarView, "activity");
+});
+
+test("planning drafts are isolated by source thread and direction", async () => {
+  const { planNextThread } = await import("../src/renderer/src/features/workspace/components/NewWorkThreadDialog");
+  const store = useWorkbenchStore.getState();
+  const snapshot = emptySnapshot();
+  const first: WorkThread = { id: "first", status: "active", pinned: false, name: "First", createdAt: "now", updatedAt: "now" };
+  const second: WorkThread = { ...first, id: "second", name: "Second" };
+  const general = { operationId: "general", name: "Standalone", content: "Keep this too", step: 1 as const, workspaces: [] };
+  const open = (thread: WorkThread, before = false) => {
+    store.closeDialog();
+    planNextThread(snapshot, thread, before);
+    const state = useWorkbenchStore.getState();
+    const key: WorkThreadPlanDraftKey = `${before ? "previous" : "next"}:${thread.id}`;
+    assert.equal(state.dialog, "workThread");
+    assert.equal(state.workThreadPlanDraftKey, key);
+    return state.workThreadPlanDrafts[key]!;
+  };
+  store.beginWorkThreadDraft(general);
+  try {
+    const firstNext = open(first);
+    assert.equal(firstNext.plan?.predecessorId, first.id);
+    const editedNext = { ...firstNext, name: "Next", content: "Next notes", plan: { predecessorId: second.id, mode: "automatic" as const }, environment: { checkoutIds: ["checkout"], workspaces: [] } };
+    store.setWorkThreadPlanDraft("next:first", editedNext);
+
+    const firstPrevious = open(first, true);
+    assert.equal(firstPrevious.name, "");
+    assert.equal(firstPrevious.insertBefore?.id, first.id);
+    const editedPrevious = { ...firstPrevious, name: "Previous", content: "Previous notes", insertBefore: { ...firstPrevious.insertBefore!, mode: "automatic" as const } };
+    store.setWorkThreadPlanDraft("previous:first", editedPrevious);
+
+    const secondNext = open(second);
+    const secondPrevious = open(second, true);
+    assert.equal(secondNext.name, "");
+    assert.equal(secondNext.plan?.predecessorId, second.id);
+    assert.equal(secondPrevious.name, "");
+    assert.equal(secondPrevious.insertBefore?.id, second.id);
+    assert.equal(new Set([firstNext, firstPrevious, secondNext, secondPrevious].map((draft) => draft.operationId)).size, 4);
+
+    assert.deepEqual(open(first, true), editedPrevious);
+    assert.equal(open({ ...first, status: "pending" }, true).insertBefore?.expectedStatus, "pending");
+    assert.deepEqual(open(first), editedNext);
+    store.setWorkThreadPlanDraft("next:first", null);
+    assert.equal(open(first).name, "");
+    assert.deepEqual(open(first, true), editedPrevious);
+    assert.equal(open(second), secondNext);
+
+    store.openDialog("workThread");
+    const state = useWorkbenchStore.getState();
+    assert.equal(state.workThreadPlanDraftKey, null);
+    assert.equal(state.workThreadDraft, general);
+    const persisted = useWorkbenchStore.persist.getOptions().partialize!(state) as Record<string, unknown>;
+    assert.equal("workThreadPlanDrafts" in persisted, false);
+    assert.equal("workThreadPlanDraftKey" in persisted, false);
+  } finally {
+    store.closeDialog();
+    store.setWorkThreadDraft(null);
+    for (const key of ["next:first", "previous:first", "next:second", "previous:second"] as const) store.setWorkThreadPlanDraft(key, null);
+  }
 });

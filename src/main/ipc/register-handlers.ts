@@ -23,8 +23,12 @@ import {
   resumeCodexSessionSchema,
   saveTerminalPresetSchema,
   deleteTerminalPresetSchema,
+  configureThreadSchema,
   createWorkThreadSchema,
   finishWorkThreadSchema,
+  pendingNoteSchema,
+  pendingWorkThreadSchema,
+  setWorkThreadPlanSchema,
   workThreadCreationSchema,
   renameWorkThreadSchema,
   createWorkspaceSchema,
@@ -36,7 +40,6 @@ import {
   saveGitHostingConnectionSchema, bindGitHostingConnectionSchema,
   setWorkThreadPinnedSchema,
   setWorkspacePinnedSchema,
-  setWorkThreadTypeSchema,
   reorderWorkThreadsSchema,
   saveWorkThreadDocumentSchema,
   setupProjectSchema,
@@ -126,6 +129,13 @@ export function registerIpcHandlers(service: WorkspaceService, finishDocumentClo
     return result.canceled ? null : result.filePaths[0] ?? null;
   });
   handle(channels.browseDirectory, (_event, input) => service.browseDirectory(browseDirectorySchema.parse(input)));
+  handle(channels.selectPrivateKey, async (event) => {
+    const result = await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender)!, {
+      title: "Choose SSH private key", defaultPath: join(app.getPath("home"), ".ssh"),
+      properties: ["openFile", "showHiddenFiles"]
+    });
+    return result.canceled ? null : result.filePaths[0] ?? null;
+  });
   handle(channels.addDevice, (_event, input) => service.addDevice(addRemoteDeviceSchema.parse(input)));
   handle(channels.setDeviceCodexRecording, (_event, input) => service.setDeviceCodexRecording(setDeviceCodexRecordingSchema.parse(input)));
   handle(channels.updateDevice, (_event, input) => service.updateDevice(updateRemoteDeviceSchema.parse(input)));
@@ -145,11 +155,15 @@ export function registerIpcHandlers(service: WorkspaceService, finishDocumentClo
   handle(channels.reorderWorkThreads, (_event, input) => service.reorderWorkThreads(reorderWorkThreadsSchema.parse(input)));
   handle(channels.setWorkspacePinned, (_event, input) => service.setWorkspacePinned(setWorkspacePinnedSchema.parse(input)));
   handle(channels.setWorkThreadPinned, (_event, input) => service.setWorkThreadPinned(setWorkThreadPinnedSchema.parse(input)));
-  handle(channels.setWorkThreadType, (_event, input) => service.setWorkThreadType(setWorkThreadTypeSchema.parse(input)));
   handle(channels.inspectWorkThreadFinish, (_event, id) => service.inspectWorkThreadFinish(sessionIdSchema.parse(id)));
   handle(channels.finishWorkThread, (_event, input) => service.finishWorkThread(finishWorkThreadSchema.parse(input)));
-  handle(channels.archiveWorkThread, (_event, id) => service.archiveWorkThread(sessionIdSchema.parse(id)));
-  handle(channels.restoreWorkThread, (_event, id) => service.restoreWorkThread(sessionIdSchema.parse(id)));
+  handle(channels.configureThread, (_event, input) => service.configureThread(configureThreadSchema.parse(input)));
+  handle(channels.startWorkThread, (_event, id) => service.startWorkThread(sessionIdSchema.parse(id)));
+  handle(channels.setWorkThreadPlan, (_event, input) => service.setWorkThreadPlan(setWorkThreadPlanSchema.parse(input)));
+  handle(channels.pendingWorkThread, (_event, input) => service.pendingWorkThread(pendingWorkThreadSchema.parse(input)));
+  handle(channels.continueWorkThread, (_event, id) => service.continueWorkThread(sessionIdSchema.parse(id)));
+  handle(channels.updateWorkThreadPendingNote, (_event, input) => service.updateWorkThreadPendingNote(pendingNoteSchema.parse(input)));
+  handle(channels.reopenWorkThread, (_event, id) => service.reopenWorkThread(sessionIdSchema.parse(id)));
   handle(channels.deleteWorkThread, (_event, id) => service.deleteWorkThread(sessionIdSchema.parse(id)));
   handle(channels.createWorkspace, (_event, input) => service.createWorkspace(createWorkspaceSchema.parse(input)));
   handle(channels.listWorkspaceLinkCandidates, (_event, input) => service.listWorkspaceLinkCandidates(workspaceLinkInputSchema.parse(input)));
@@ -173,7 +187,6 @@ export function registerIpcHandlers(service: WorkspaceService, finishDocumentClo
     const url = vscodeWorkspaceUrl(service.snapshot(), sessionIdSchema.parse(workspaceId));
     await shell.openExternal(url);
   });
-  handle(channels.openWorkspaceTmuxInIterm, (_event, workspaceId) => service.openWorkspaceTmuxInIterm(sessionIdSchema.parse(workspaceId)));
   handle(channels.inspectWorkspaceMergeRequest, (_event, workspaceId) => service.inspectWorkspaceMergeRequest(sessionIdSchema.parse(workspaceId)));
   handle(channels.createWorkspaceMergeRequest, (_event, input) => service.createWorkspaceMergeRequest(createWorkspaceMergeRequestSchema.parse(input)));
   handle(channels.workspaceMergeRequestOperation, (_event, id) => service.workspaceMergeRequestOperation(sessionIdSchema.parse(id)));
@@ -191,10 +204,6 @@ export function registerIpcHandlers(service: WorkspaceService, finishDocumentClo
     const parsed = z.number().int().min(0).max(9).safeParse(count);
     const owner = BrowserWindow.fromWebContents(event.sender);
     if (parsed.success && owner) setWorkspaceShortcutCount(owner, parsed.data);
-  });
-  on(channels.setFocusMode, (event, enabled) => {
-    const owner = BrowserWindow.fromWebContents(event.sender);
-    owner?.setWindowButtonPosition({ x: 16, y: z.boolean().parse(enabled) ? 13 : 18 });
   });
   handle(channels.resumeSession, (_event, id) => service.resumeSession(sessionIdSchema.parse(id)));
   handle(channels.reorderSessions, (_event, input) => service.reorderSessions(reorderSessionsSchema.parse(input)));

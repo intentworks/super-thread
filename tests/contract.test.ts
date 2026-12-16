@@ -1,7 +1,7 @@
 import { documentLinkSchema, saveWorkThreadDocumentSchema, MAX_WORK_THREAD_DOCUMENT_LENGTH } from "../src/shared/contract";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { appSettingsSchema, createWorkThreadSchema } from "../src/shared/contract";
+import { appSettingsSchema, createWorkThreadSchema, setWorkThreadPlanSchema, pendingWorkThreadSchema, pendingNoteSchema, finishWorkThreadSchema } from "../src/shared/contract";
 import { defaultAppSettings } from "../src/shared/app-settings";
 
 test("creation accepts optional Markdown without trimming it and bounds the content", () => {
@@ -129,9 +129,9 @@ test("remote device tunnels validate both forwarding directions and reject dupli
 
 test("document IPC preserves whitespace and rejects invalid or oversized content", () => {
   const content = "  # Notes\n\n";
-  assert.deepEqual(saveWorkThreadDocumentSchema.parse({ id: "thread", content }), { id: "thread", content });
-  assert.equal(saveWorkThreadDocumentSchema.safeParse({ id: "thread", content: "" }).success, true);
-  for (const input of [{ id: "", content }, { id: "thread", content: null }, { id: "thread", content, path: "/tmp/notes.md" }, { id: "thread", content: "x".repeat(MAX_WORK_THREAD_DOCUMENT_LENGTH + 1) }]) {
+  assert.deepEqual(saveWorkThreadDocumentSchema.parse({ id: "thread", content, baseRevision: 3 }), { id: "thread", content, baseRevision: 3 });
+  assert.equal(saveWorkThreadDocumentSchema.safeParse({ id: "thread", content: "", baseRevision: 0 }).success, true);
+  for (const input of [{ id: "", content, baseRevision: 0 }, { id: "thread", content, baseRevision: -1 }, { id: "thread", content }, { id: "thread", content: null, baseRevision: 0 }, { id: "thread", content, path: "/tmp/notes.md", baseRevision: 0 }, { id: "thread", content: "x".repeat(MAX_WORK_THREAD_DOCUMENT_LENGTH + 1), baseRevision: 0 }]) {
     assert.equal(saveWorkThreadDocumentSchema.safeParse(input).success, false);
   }
 });
@@ -175,4 +175,17 @@ test("workspace pin IPC accepts only an ID and a real boolean", () => {
   for (const input of [{ id: "", pinned: true }, { id: "workspace" }, { id: "workspace", pinned: "true" }, { id: "workspace", pinned: true, path: "/tmp/other" }]) {
     assert.equal(setWorkspacePinnedSchema.safeParse(input).success, false);
   }
+});
+
+test("work thread plans strictly validate links, activation modes and manual Finish selections", () => {
+  const plan = { predecessorId: "first", mode: "automatic" };
+  assert.equal(pendingNoteSchema.safeParse({ id: "next", plan }).success, false);
+  for (const invalid of [{}, { ...plan, mode: "now" }, { ...plan, predecessorId: "  " }, { ...plan, other: true }]) {
+    assert.equal(createWorkThreadSchema.safeParse({ name: "later", plan: invalid }).success, false);
+    assert.equal(setWorkThreadPlanSchema.safeParse({ id: "next", plan: invalid }).success, false);
+    assert.equal(pendingWorkThreadSchema.safeParse({ id: "next", plan: invalid }).success, false);
+  }
+  const finish = { id: "first", workspaceIds: [], forceWorkspaceIds: [] };
+  assert.equal(finishWorkThreadSchema.safeParse({ ...finish, startThreadIds: ["next", "next"] }).success, false);
+  assert.equal(finishWorkThreadSchema.safeParse({ ...finish, outcome: "cancelled", startThreadIds: ["next"] }).success, false);
 });

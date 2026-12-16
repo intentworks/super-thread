@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import { sshAuthenticationArgs, sshEnvironment } from "./ssh-auth";
 import os from "node:os";
 import type { IPty } from "node-pty";
 import * as pty from "node-pty";
@@ -7,6 +8,7 @@ import { DeviceCommandRunner, ProcessCommandRunner } from "./command-runner";
 import { loginShellArgs, quoteShellArgument } from "./login-shell";
 import { randomBytes } from "node:crypto";
 import { CodexRecordingDecoder, codexRecordingCommand } from "./codex-recording";
+import type { CodexDocumentTerminal } from "./codex-document-mcp";
 import { TerminalPidDecoder, terminalProcessArgs, terminalPrograms, terminalForegroundProcessArgs, terminalForegroundPrograms } from "./terminal-processes";
 import { REMOTE_HEARTBEAT_MS, remoteTerminalCommand, remoteTerminalControl, remoteTerminalInput } from "./remote-terminal";
 
@@ -41,6 +43,7 @@ export function sshTerminalArgs(connection: DeviceConnection, command: string): 
   const target = config.user ? `${config.user}@${config.host}` : String(config.host);
   const args = [
     "-t",
+    ...sshAuthenticationArgs(connection, false),
     "-o", "ConnectTimeout=5",
     "-o", "ServerAliveInterval=5",
     "-o", "ServerAliveCountMax=3"
@@ -61,17 +64,18 @@ export class TerminalRuntime extends EventEmitter {
   constructor(
     private readonly runProbe = runLocalProbe,
     private readonly spawnPty: typeof pty.spawn = pty.spawn,
-    private readonly inspectRemote = runRemoteProbe
+    private readonly inspectRemote = runRemoteProbe,
+    private readonly planningSkill?: string
   ) { super(); }
 
-  create(session: Session, workspace: Workspace, device: Device, connection: DeviceConnection, codexResumeId?: string): number {
+  create(session: Session, workspace: Workspace, device: Device, connection: DeviceConnection, codexResumeId?: string, document?: CodexDocumentTerminal): number {
     if (session.kind && session.kind !== "shell") throw new Error("Only shell terminal sessions are supported");
     if (this.sessions.has(session.id)) throw new Error("Terminal session is already running");
     const remote = device.type === "remote";
     const cwd = session.cwd || workspace.path;
-    const token = device.codexRecordingEnabled ? randomBytes(24).toString("hex") : undefined;
+    const token = device.codexRecordingEnabled || document ? randomBytes(24).toString("hex") : undefined;
     const startupCommand = codexResumeId ? `codex resume ${quoteShellArgument(codexResumeId)}` : undefined;
-    const bootstrap = token ? codexRecordingCommand("bootstrap", token, startupCommand) : undefined;
+    const bootstrap = token ? codexRecordingCommand("bootstrap", token, startupCommand, document, !!device.codexRecordingEnabled, this.planningSkill) : undefined;
     const shellArgs = loginShellArgs(startupCommand);
     const pidToken = remote ? randomBytes(24).toString("hex") : undefined;
     const program = remote ? "ssh" : bootstrap ? "/bin/sh" : process.env.SHELL || "/bin/zsh";
@@ -81,7 +85,7 @@ export class TerminalRuntime extends EventEmitter {
     const instance = this.spawnPty(program, args, {
       name: "xterm-256color", cols: 100, rows: 30,
       cwd: remote ? os.homedir() : cwd,
-      env: { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("SUPERTHREAD_") && key !== "BASH_FUNC_codex%%")), TERM: "xterm-256color", COLORTERM: "truecolor" } as Record<string, string>
+      env: { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("SUPERTHREAD_") && key !== "BASH_FUNC_codex%%")), ...(remote ? sshEnvironment(connection) : {}), TERM: "xterm-256color", COLORTERM: "truecolor" } as Record<string, string>
     });
     const live: LiveSession = {
       pty: instance, buffer: "", sequence: 0,
@@ -89,7 +93,7 @@ export class TerminalRuntime extends EventEmitter {
       deviceId: device.id, connection, remote, shellPid: remote ? undefined : instance.pid, cols: 100, rows: 30
     };
     this.sessions.set(session.id, live);
-    const decoder = token ? new CodexRecordingDecoder(token, (event) => this.emit("codex-recording", { ...event, terminalId: session.id })) : undefined;
+    const decoder = token && device.codexRecordingEnabled ? new CodexRecordingDecoder(token, (event) => this.emit("codex-recording", { ...event, terminalId: session.id })) : undefined;
     const pidDecoder = pidToken ? new TerminalPidDecoder(pidToken, (pid) => {
       if (live.shellPid || live.closing || this.sessions.get(session.id) !== live) return;
       live.shellPid = pid;

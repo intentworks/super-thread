@@ -1,5 +1,9 @@
 # Superset macOS 桌面 UI 实现与可复用框架
 
+新用户 Guide 使用工作台内容页和四步有序清单，保留侧栏与76px页面标题栏，侧栏收起时留112px交通灯安全区。Device、Project、Work Thread、Workspace 的用途与注意事项使用中文解释，操作打开现有 Modal，避免叠加引导弹窗。当前步骤使用 aria-current="step"，完成、待开始与连接结果均有文字说明；切步及返回清单时聚焦步骤标题，弹窗保持原焦点约束。列表正文独立滚动，操作可换行，所有交互 no-drag，并使用现有深色语义 token、34px 控件和焦点环。完成页面显式提供打开 Terminal，不自动抢占工作台。Settings 可重新打开，未完成时侧栏底部显示继续入门。
+
+双列表单统一从顶部对齐字段，单侧错误或多行帮助文字只增加该行所需高度，不改变同排标签及输入框的顶部位置。Device 的 Save & Connect 完成 SSH 检查后再反馈结果；成功与失败提示明确区分，设备卡片同步显示实际连通性。
+
 > 基于当前仓库 `apps/desktop`（应用版本 1.30.0）整理。本文的目标不是复刻 Superset 的业务，而是说明它如何做出 macOS 原生观感，并把其中可迁移的 UI 框架抽象成一套可以用于新 App 的结构。
 
 ## 1. 先说结论
@@ -816,25 +820,25 @@ Features
 
 ## 15. SuperThread 当前视觉实现规范
 
-侧栏默认 Workspace 视图，标题栏右侧提供圆形 Activity 图标按钮，参考 Codex 的活动视图入口；不显示 tab 或 segmented 切换栏。点击切换 Activity，再次点击返回 Workspace；选中时使用 ring 语义色的图标、浅填充及内边框，以原生 button 与 aria-pressed 表达状态，保留 Activity view 可访问名称、悬停提示、Tab / Enter / Space、focus-visible 和 no-drag。Activity 同时显示运行中的 Codex 与被前台程序占用的普通 Terminal，标题为 Activity 与去重数量，旁边提供带可访问名称的 24px Refresh 图标按钮，检查期间禁用重复刷新；远程存在时提示打开视图或 Refresh 后更新。无法检查的终端在原生 details/summary 中单独列出，不计入 active 数量。空态同时说明普通程序与 Codex 会话。底部 Settings 固定，列表使用有名称的 nav、ul/li 和双行终端按钮；选中项使用 aria-current、--accent，Codex 优先使用会话名称，名称缺失时回退提问摘要或短 ID；标题保持单行并省略。Codex 条目悬停 350ms 或键盘聚焦显示完整标题提示框，使用带 role=tooltip 的原生 popover，支持移入阅读、Escape、失焦及点击外部关闭；Electron 33 不支持 hint 模式，使用 manual popover 配合显式状态和事件处理补齐单一提示框及关闭行为，不抢焦点，点击条目继续切换终端。提示框按视口限制尺寸、长词换行并允许滚动，同时作为原生 Browser/文件预览的覆盖遮挡区。普通程序名和上下文省略并在 title 展示完整信息。标题栏保留 56px 高度及 76px 交通灯安全区；侧栏窄于 216px 时使用 24px 图标按钮与紧凑 Work / Life 触发器，184px 下不重叠。切换视图不移动内容区，最窄侧栏及浅/深色均需验证。
+侧栏默认 Workspace 视图，标题栏右侧提供 Activity 图标按钮，参考 Codex 的活动视图入口；不显示 tab 或 segmented 切换栏。点击切换 Activity，再次点击返回 Workspace；选中时使用 ring 语义色的图标、浅填充及内边框，以原生 button 与 aria-pressed 表达状态，保留 Activity view 可访问名称、悬停提示、Tab / Enter / Space、focus-visible 和 no-drag。Activity 同时显示运行中的 Codex 与被前台程序占用的普通 Terminal，标题为 Activity 与去重数量，旁边提供带可访问名称的 24px Refresh 图标按钮，检查期间禁用重复刷新；远程存在时提示打开视图或 Refresh 后更新。无法检查的终端在原生 details/summary 中单独列出，不计入 active 数量。空态同时说明普通程序与 Codex 会话。底部 Settings 固定，列表使用有名称的 nav、ul/li 和双行终端按钮；选中项使用 aria-current、--accent，Codex 优先使用会话名称，名称缺失时回退提问摘要或短 ID；标题保持单行并省略。Codex 条目悬停 350ms 或键盘聚焦显示完整标题提示框，使用带 role=tooltip 的原生 popover，支持移入阅读、Escape、失焦及点击外部关闭；Electron 33 不支持 hint 模式，使用 manual popover 配合显式状态和事件处理补齐单一提示框及关闭行为，不抢焦点，点击条目继续切换终端。提示框按视口限制尺寸、长词换行并允许滚动，同时作为原生 Browser/文件预览的覆盖遮挡区。普通程序名和上下文省略并在 title 展示完整信息。标题栏保留 56px 高度及 76px 交通灯安全区；侧栏窄于 216px 时使用 24px 图标按钮，184px 下不重叠。切换视图不移动内容区，最窄侧栏及浅/深色均需验证。
 
 Codex 采集说明以普通 `codex` 同时记录与保留桌面共享为默认路径；空列表提示开启设备记录并打开新 Terminal。只有可选的显式 `--no-daemon` 模式需要 `/hooks` 信任提示，不能让用户以为共享模式必须关闭 daemon。
 
-Devices 的新增/编辑表单及设备卡片提供「启用 Codex 会话记录」原生 checkbox，使用完整 label、关联的说明、44px label 点击区域和现有 focus-visible / disabled 样式；卡片开关、简短状态与操作使用可换行的紧凑行，仅修改后显示显式 Save recording setting，正在保存时禁用重复操作。通用说明在 All devices 集中展示一次，新增/编辑表单各自提供，均使用默认收起的原生 details/summary，保留键盘展开、原生三角与 Codex `/hooks` 信任提示。设备卡片直接展示安装失败详情和重试按钮，关闭并保存后焦点返回记录开关。Codex 列表复用 WorkThread tablist，包含唯一会话数量，支持左右方向键及 Home/End；按项目分组，标题、ID、设备/Workspace、路径、时间均可换行及选择复制，窄 Doc 内只滚动 tablist 和记录正文，不撑宽窗口。全部交互保留 no-drag；浅深色、1320×840 与 880×560、新增/编辑 Device、首次空列表和归档记录均需检查。
+Devices 的新增/编辑表单及设备卡片提供「启用 Codex 会话记录」原生 checkbox，使用完整 label、关联的说明、44px label 点击区域和现有 focus-visible / disabled 样式；卡片开关、简短状态与操作使用可换行的紧凑行，仅修改后显示显式 Save recording setting，正在保存时禁用重复操作。通用说明在 All devices 集中展示一次，新增/编辑表单各自提供，均使用默认收起的原生 details/summary，保留键盘展开、原生三角与 Codex `/hooks` 信任提示。设备卡片直接展示安装失败详情和重试按钮，关闭并保存后焦点返回记录开关。Codex 列表复用 WorkThread tablist，包含唯一会话数量，支持左右方向键及 Home/End；按项目分组，标题、ID、设备/Workspace、路径、时间均可换行及选择复制，窄 Doc 内只滚动 tablist 和记录正文，不撑宽窗口。全部交互保留 no-drag；浅深色、1320×840 与 880×560、新增/编辑 Device、首次空列表和结束记录均需检查。
 
-侧栏顶部原应用图标位置改为 Work / Life 文字下拉：不显示应用图标，32px 高的透明触发器显示当前名称与小箭头，hover / 展开时使用语义选中背景；圆角浮层沿侧栏左右各留 12px，使用现有菜单的语义背景、弱边框与阴影，当前项显示勾选。保留 76px 交通灯安全区、独立侧栏收起按钮与显式 no-drag；184px 最窄侧栏中名称完整可见。浮层复用菜单遮挡检测以暂停原生 Browser / File Preview；menuitemradio / aria-checked 表达选中项，支持 Enter / Space、方向键、Home / End、Escape 恢复焦点、Tab 离开、点击外部及窗口失焦关闭。Work Threads 标题下不再显示分段切换。切换同步更新线程树、All work threads / All todos 与计数，空类型给出对应 Work / Life 提示。All 页面标题标明当前类型，侧栏收起后仍能辨认。创建向导 Type 使用原生 select，确认页展示类型；Move to Work / Life 复用侧栏菜单与列表 More 的样式及操作反馈。浅深色、最窄侧栏、键盘与创建草稿恢复需验证。
+侧栏标题栏右侧保留 Activity 和收起按钮，按钮使用显式 no-drag。其下方的 Work Threads 与 Workspaces 标签切换侧栏列表。
 
 本节描述 SuperThread 的实际实现；前文 Superset 示例仅作为架构研究资料。
 
 Workspace 删除/Finish 摘要和 WorkThread Changes 在起点信息之后显示 Repository commits（数量），使用原生 details/summary 展开 hash 与标题列表，保留原生键盘操作和指示三角。起点不明、历史改写及旧摘要未采集均使用文字说明，旧记录不误显示零提交；长标题在窄 Doc 内换行，复用语义 token 和 no-drag。列表文本作为 React 文本节点渲染，Markdown 导出转义仓库提供的标题。
 
-Workspace 删除使用 Modal 的固定头尾和正文滚动，风险确认、刷新、取消与执行态遵循 Finish 的规则。子模块摘要表在弹窗及 WorkThread Changes 页签中复用，路径、状态、起始/当前版本均可换行，详情通过原生 details/summary 展开文件与提交，使用语义正文/警告 token 和显式文本状态；复制/导出按钮允许换行。WorkThread 的 Document / Todos / Changes 使用同一 tablist，支持左右方向键和 Home/End；窄 Doc 中仅分段控件水平滚动，不能撑宽页面。Changes 独立滚动且在归档线程中可查看；Add summary to Doc 明确触发追加并切回 Document。所有按钮为 no-drag；打开弹窗继续隐藏 Browser/预览原生 pane。需检查浅深色、1320×840/880×560、窄 Doc、长路径/列表、取消、失败重试、成功结果、Doc 草稿追加与原生 Markdown 保存。
+Workspace 删除使用 Modal 的固定头尾和正文滚动，风险确认、刷新、取消与执行态遵循 Finish 的规则。子模块摘要表在弹窗及 WorkThread Changes 页签中复用，路径、状态、起始/当前版本均可换行，详情通过原生 details/summary 展开文件与提交，使用语义正文/警告 token 和显式文本状态；复制/导出按钮允许换行。WorkThread 的 Document / Todos / Changes 使用同一 tablist，支持左右方向键和 Home/End；窄 Doc 中仅分段控件水平滚动，不能撑宽页面。Changes 独立滚动且在结束线程中可查看；Add summary to Doc 明确触发追加并切回 Document。所有按钮为 no-drag；打开弹窗继续隐藏 Browser/预览原生 pane。需检查浅深色、1320×840/880×560、窄 Doc、长路径/列表、取消、失败重试、成功结果、Doc 草稿追加与原生 Markdown 保存。
 
-Work Threads 文档抽屉采用内容区内的绝对定位覆盖层：右侧对齐，宽度为 Work Threads 内容区的 2/3，高度填满标题栏以下的内容区；所有窗口宽度均不改变底层列表的宽度、位置或排版。页面内遮罩覆盖列表及标题栏，使用 --overlay-background，文档使用 --shadow 表达上层；点击遮罩（含底层标题栏）收起抽屉且不透传动作；遮罩 cursor 为 default，使用显式 :active 覆盖全局 button:active 的填充，按下期间保持 --overlay-background，避免闪白。底层标题与列表在覆盖期间保持挂载、inert 且 aria-hidden，抽屉通过关闭按钮或 Escape 收起后恢复滚动与打开条目的焦点；窗口 resize 复用同一个编辑器。列表卡片采用72px最小高度及稳定的名称/动作两列，More 菜单通过 portal 渲染并复用 `.work-thread-context-menu`，支持键盘导航、关闭与焦点恢复。点击记录正文或留白打开 Doc，正文保留可聚焦按钮及 Enter / Space 行为；列表不显示 Terminal 或重复的 Doc 按钮。Restore 与 More 独立响应，不打开文档，归档/删除置于菜单，已有约束及确认保留。
+Work Threads 文档抽屉采用内容区内的绝对定位覆盖层：右侧对齐，宽度为 Work Threads 内容区的 2/3，高度填满标题栏以下的内容区；所有窗口宽度均不改变底层列表的宽度、位置或排版。页面内遮罩覆盖列表及标题栏，使用 --overlay-background，文档使用 --shadow 表达上层；点击遮罩（含底层标题栏）收起抽屉且不透传动作；遮罩 cursor 为 default，使用显式 :active 覆盖全局 button:active 的填充，按下期间保持 --overlay-background，避免闪白。底层标题与列表在覆盖期间保持挂载、inert 且 aria-hidden，抽屉通过关闭按钮或 Escape 收起后恢复滚动与打开条目的焦点；窗口 resize 复用同一个编辑器。列表卡片采用72px最小高度及稳定的名称/动作两列，More 菜单通过 portal 渲染并复用 `.work-thread-context-menu`，支持键盘导航、关闭与焦点恢复。点击记录正文或留白打开 Doc，正文保留可聚焦按钮及 Enter / Space 行为；列表不显示 Terminal 或重复的 Doc 按钮。Continue / Reopen 与 More 独立响应，不打开文档，结束/删除置于菜单，已有约束及确认保留。
 
 Work Threads 筛选工具栏采用紧凑搜索框（最大 280px）、固定 246px 总宽的状态切换（分段为 62/80/94px，计数预留 2 位数字并使用 tabular-nums，更长数量省略但保留完整 tooltip 与可访问名称）、固定 200px 的项目下拉与时间组合；足够宽时共用一行。项目和时间不显示前置标签，保留可访问名称和完整项目名称/code 的悬停提示。时间组合为 0–12 下拉及「周｜月」按钮，非零时单位选中态采用 primary 实心背景、primary-foreground 反色文字，不显示勾选图标；0 时整组灰显，选中态使用 control-disabled-foreground 背景和 control-disabled-background 文字，控件仍可交互；非零时按所选单位启用筛选。窄窗口允许搜索/状态换行，项目与时间保持同一行，项目名称省略以避免溢出。清空图标始终占据固定空间，无筛选时 visibility:hidden 并禁用，避免项目下拉或时间控件位移；保持焦点环、34px 控件高度和 no-drag。
 
-Doc 标题栏是普通页面76px头部规则的明确例外：使用40px高度、16px标题与28px控件；内容切换栏为32px，普通年龄内联，提醒区域按文字自然增高。独立 Doc 的 drag 标题栏在侧栏收起时保留112px交通灯安全区；列表内 no-drag 详情不重复增加该安全区。无提醒和保存错误时，编辑器可视区域自 Doc 顶部72px开始。
+Doc 标题栏是普通页面76px头部规则的明确例外：通常使用40px高度、16px标题与28px控件；内容切换栏为32px，右侧使用28px时长图标和 Configuration 图标按钮。侧栏收起时，独立 Doc 的 drag 标题栏与 Workspace Header 改为52px，保留112px交通灯安全区；AppKit 的原生按钮实际高16px，顶部边距18px，中心为26px，不能按12px的可见圆点直径计算。两类标题栏的分隔线使用内阴影而非占高度的 border，确保按钮、图标和文字中心也为26px。列表内 no-drag 详情和内嵌 Doc 保持40px，不重复增加该安全区。侧栏展开且标题栏和内容切换栏之间没有状态消息时，编辑器可视区域自 Doc 顶部72px开始。
 
 Workspace 的 Doc 使用内容区右侧并排抽屉，起点为 Terminal 标签栏顶部，底部与 Terminal 对齐，不覆盖或阻断终端交互。初始宽度 1/3，左侧 5px no-drag 分隔条支持指针捕获及键盘调宽，hover / focus / 拖动采用 ring token；最小 Doc 260px、最小 Terminal 240px，比例偏好限制 20%–65%。双击或 Enter 重置宽度，左右方向键每次调整24px。标签栏右侧保留固定可见的28px图标按钮及 aria-expanded，Doc 关闭按钮收起后将焦点返回入口。宽度和收起状态持久化，缩放不重建编辑器。Doc 使用紧凑水平留白、独立滚动与语义色；Workspace Header 和交通灯安全区保持原布局。原生 Browser / File Preview 在调宽期间隐藏，结束后根据实际内容矩形恢复，避免抢占分隔条的指针。
 
@@ -844,28 +848,43 @@ Workspace 概览采用图标、弹性上下文、活动信息、进入指示四�
 
 详情开关不动画改变布局宽度；文档容器通过 Web Animations API 在固定宽度下以 220ms 从右侧滑入，关闭时反向滑出。退出期间保持布局与编辑器挂载，并禁用交互及辅助技术访问；关闭立即 flush 草稿，动画 finished 后卸载详情、恢复列表滚动与焦点。快速重开反转同一动画时间线，窗口 resize 不重播入场，页面卸载时取消动画；动画结束时 transform 为 none，避免静态文字模糊。prefers-reduced-motion 时跳过动画并同步清理。标签关闭悬停、弹窗遮罩、控件阴影均通过theme token消费，保持原有终端与浮层视觉。
 
-侧栏使用固定标题栏、固定 All xxx 导航、可滚动的 Pinned / Work Threads / Workspaces 与固定 Settings 四段 flex 布局。只有中间列表区域滚动，拖动排序的边缘自动滚动也限定在该区域。侧栏名称为 13px / 1.35 行高，辅助上下文为 12px / 1.25 行高；All xxx 行高 30px、线程行高 32px、双行 Workspace 最小高 42px，图标与名称间距 6px。保持 184px 最小宽度时的名称省略、时长与置顶标记可见。
+侧栏使用固定 56px 标题栏、32px 双 Tab 切换条、独立可滚动列表与固定底部导航。Work Threads / Workspaces Tab 不改变右侧页面或终端选择，保存选中 Tab；两面板保持挂载，以 hidden 切换并保留各自滚动位置。Tab 使用原生 button、tablist / tab / tabpanel、aria-selected、roving tabindex 与左右方向键、Home / End；Electron 33 不依赖 focusgroup。Tab 选中背景和边框共同表达状态，选中不改变几何尺寸。面板顶部 28px 工具栏左侧为 All threads / All workspaces 与 ArrowUpRight，右侧 24px 新建按钮，不显示 Active / Pending 标题、状态数量或整个分组折叠。Tab 底部间距 2px，工具栏下方间距 2px，列表左右留白 8px，避免工具栏前后大块空白。有实际 Workspace 的 Active 线程显示展开箭头。Planned 与 Pending 仅保留占位，箭头列 20px，子 Workspace 左缩进 36px；独立 Workspace 使用普通两行列表，无树形空列。线程行高 32px、Workspace 最小高 44px、上下文间隔 3px，名称 13px / 1.35、上下文 12px / 1.25。底部依次为 Todos（未完成数量）、Projects、Devices、Settings（⌘ ,），Activity 同样保留。拖动排序的边缘自动滚动只作用于当前面板。顶部使用 ListFilter / PanelLeftClose，收起后使用 PanelLeftOpen；保留 76px 交通灯安全区、drag/no-drag 边界、28px 标题栏控件及窄侧栏 24px 控件。184px 最窄宽度下两个 Tab 名称、All / 新建、时长和置顶按钮均可见。
 
 侧栏树只给当前打开的条目绘制 `--accent` 圆角背景，避免线程与其子工作区同时出现两块选中填充。Workspace 打开时父级线程使用透明背景，名称和图标使用正文色表达所属关系；线程文档打开时才绘制线程行的选中背景。选中的工作区图标继承正文色，辅助设备/项目信息保留次级文字色。当前条目带 `aria-current="page"`，hover、focus-visible、no-drag 与原有尺寸保持一致。
 
 - `src/renderer/src/styles/globals.css` 是字体、颜色、间距、尺寸和终端配色 token 的统一入口。业务组件消费语义变量；修改既有规则，避免在文件末尾叠加重复覆盖。系统 UI 字体使用 antialiased 平滑，不设置页面缩放来补偿字号。
 - 文字层级为 12/13/14/16/20px，对应辅助信息、控件及侧栏导航、正文、文档正文及局部标题、页面标题，字重使用 400/500/600。文档内标题独立按 26/21/18px 排版，正文行高 1.75，容器最大宽 840px。
-- 使用 4px 间距基准；普通控件高 34px，侧栏使用上述紧凑尺寸；Workspace 顶部单独使用 28px 紧凑控件，Header / Focus 标题栏高 40px、混合标签栏与 Browser / 文件工具栏各高 32px，控件/容器/弹窗圆角为 8/12/16px。浮层使用柔和阴影，列表和常驻控件通过背景与弱边框表达层次，工具图标默认无边框，悬停与键盘焦点提供反馈。主要页面头部最小高度为 76px、水平留白 28px；侧栏选中时保持常规字重。主要内容不使用次级文字色来表达未选中状态。
+- 使用 4px 间距基准；普通控件高 34px，侧栏使用上述紧凑尺寸；Workspace 顶部单独使用 28px 紧凑控件，Workspace Header 高 40px、混合标签栏与 Browser / 文件工具栏各高 32px，控件/容器/弹窗圆角为 8/12/16px。浮层使用柔和阴影，列表和常驻控件通过背景与弱边框表达层次，工具图标默认无边框，悬停与键盘焦点提供反馈。主要页面头部最小高度为 76px、水平留白 28px；侧栏选中时保持常规字重。主要内容不使用次级文字色来表达未选中状态。
 - 当前 SuperThread 固定使用深色主题，删除浅色 token 与系统明暗切换逻辑；HTML meta、根元素 color-scheme、Toast 和 Markdown 预览均显式声明深色，主进程在创建窗口前设置 nativeTheme.themeSource 为 dark，原生控件与对话框同步使用深色。配色参考 Codex 的中性层次，正文底色 `#181818`、侧栏与工作区顶部 `#222222`、浮层与列表 `#242424`、输入框 `#282828`、选中背景 `#343434`。`--control-background` 与 `--chrome` 分别管理输入控件和工作区顶部背景。黑白反色用于主要按钮，蓝色用于链接、焦点和插入位置，行内代码采用中性底色与正文色。普通文字的对比度至少为 4.5:1。所有可交互控件需具备 hover、selected、focus-visible 和 disabled 状态。
 - 第三方 xterm 与 Milkdown 样式统一在 renderer 入口中先导入，应用样式最后导入；编辑器的字体、主题、焦点和滚动覆盖写在文档样式区域。
+- Browser 的原生视图加载底色固定为 `#181818`，并继承主进程的深色偏好。Browser PDF 在隔离 session 所属的内置阅读器 guest 中应用屏幕反色，仅处理 Chromium PDF viewer 的固定内部地址及 shadow root 中的 `#plugin`。普通网页不注入脚本，工具栏、原文件与打印不反色；PDF 图片和图表随正文反色。刷新及 guest 重建后重新应用，关闭期间的异步失败不影响导航。
 - `terminal-appearance.ts` 从 CSS token 读取 xterm 字体与完整 ANSI 主题，终端始终保持深色，避免 xterm 与外层容器背景产生色差。仅调整显示选项，PTY 和 renderer/window 生命周期继续由既有架构管理。
 - `.terminal-host .xterm` 使用 `text-spacing-trim: space-all`，并继承到字符测量节点与显示行，禁用 Chromium 的中文标点压缩，避免 xterm DOM renderer 的测量与绘制宽度不一致、混排行尾累积偏移后被裁剪。终端视觉回归需包含接近右边缘的中英文与全角标点长行。
-- BrowserWindow 启动背景固定为 `#181818`，与 renderer 深色背景一致。Workspace Header 在窄窗口中保持单行，名称和上下文省略并提供完整文字提示，标签横向滚动；其他页面操作区可换行。Workspace 只常显 Focus 与更多操作图标，完整上下文通过详情浮层查看，VS Code、tmux、New Workspace 与 Delete 收入菜单；状态合并为带悬停说明的计数标记。侧栏收起时展开按钮缩到 28px 并保持在 40px 标题栏内，交通灯安全区与 drag/no-drag 边界保留。弹窗采用限制总高的 flex 布局，只有正文滚动；浏览器的原生视图继续根据实际内容矩形更新边界。
+- BrowserWindow 启动背景固定为 `#181818`，与 renderer 深色背景一致。Workspace Header 在窄窗口中保持单行，名称和上下文省略并提供完整文字提示，标签横向滚动；其他页面操作区可换行。Workspace 只常显更多操作图标，不提供 Focus Mode，完整上下文通过详情浮层查看，VS Code、New Workspace 与 Delete 收入菜单；状态合并为带悬停说明的计数标记。侧栏收起时展开按钮缩到 28px，并在 52px 标题栏内与原生交通灯共用 26px 中心线，交通灯安全区与 drag/no-drag 边界保留。弹窗采用限制总高的 flex 布局，只有正文滚动；浏览器的原生视图继续根据实际内容矩形更新边界。
 - Workspace 文件预览与 Browser 共用原生 pane 的 renderer 布局同步机制：resize 保持原生视图可见，弹窗、菜单与拖动期间隐藏，切换时归还焦点。文件预览使用独立内存 session 和 `workspace-preview` 协议，不扩大普通 Browser 的 HTTP(S) 地址范围。协议在 app ready 前注册 standard/secure 特性，并绑定到对应预览 session；HTML 在沙箱内启用脚本以渲染内嵌数据，允许 Workspace 脚本和 Blob Worker，并通过 CSP 与 session 请求过滤阻止外部连接；Markdown 禁用脚本，所有文件预览均无应用 preload，PDF 独立启用内置查看器。预览工具栏与 Browser 共用 32px 高的单行地址栏与 28px 控件，复用 Browser 风格的只读路径框和刷新控件，并提供下载和文件夹按钮；下载使用应用主进程的独立窄 IPC，通过所属窗口的原生保存对话框保存原始文件到本机，按钮忙碌期间禁用并显示进度图标，成功/失败使用现有 toast，取消不提示错误；预览沙箱仍不能自行下载。下载保持 32px 工具栏高度、28px 点击区域和 no-drag，不缩小弹窗控件。点击文件夹从当前文件所在目录选择文件，在当前标签切换预览。工具栏和选择弹窗均不接受手动路径输入；弹窗打开时暂停标签快捷键并隐藏原生视图，取消后恢复。选择弹窗复用 Modal、语义 token 和 no-drag 控件，路径过长时省略，目录列表在弹窗内滚动。
 
 视觉回归需检查 Retina 像素比、实际生效字体、100% 应用缩放、系统浅色/深色下应用均保持深色、1320×840 与 880×560 窗口、侧栏收起与 184px 最窄宽度，并保留代表性截图。交互验证覆盖交通灯与拖动区、焦点环、弹窗/抽屉、编辑与保存、TODO、浏览器遮挡及真实终端的完整生命周期。
 
-Work Thread 创建与 Settings 复用 Modal 的固定头尾及正文滚动布局；弹窗通过 inset 与 auto margin 居中，静止时不保留 transform，避免小数像素平移造成文字插值模糊。Markdown 多行输入使用统一输入框边界、焦点环和 14px 常规字重的等宽字体，正文不继承字段标签的中等字重，所有输入及按钮保持 no-drag。Settings 可通过侧栏底部、应用菜单和 `Cmd+,` 打开。侧栏时长标记不挤出名称和置顶标记，名称继续省略；列表、Doc 页面和抽屉使用同一时长规则，提醒采用 `--warning` / `--danger` 语义色并搭配文字或图标。Doc 的提醒区域位于标题下方，保持非阻断、可换行，不修改用户文档。浅深色、最窄侧栏与最小窗口需要验证标记、提醒文字及弹窗底部操作均可见。
+Work Thread 创建复用 Modal 的固定头尾及正文滚动布局；弹窗通过 inset 与 auto margin 居中，静止时不保留 transform，避免小数像素平移造成文字插值模糊。Markdown 多行输入使用统一输入框边界、焦点环和 14px 常规字重的等宽字体，正文不继承字段标签的中等字重，所有输入及按钮保持 no-drag。Settings 可通过侧栏底部、应用菜单和 `Cmd+,` 打开独立页面：左侧为 Work threads、Code hosting、Getting started 分类，右侧包含标题、独立滚动正文与固定保存操作，左侧分类菜单上方提供 `Back` 返回主界面按钮。左侧顶部保留 56px 交通灯安全区与拖动区，右侧顶部使用 drag，导航、表单与返回操作均 no-drag；分类通过 aria-current 与勾选表达选中，切换后焦点进入内容标题。进入 Settings 时隐藏原工作台、暂停终端交互与原生 Browser／文件视图展示，PTY 继续运行，返回恢复原页面与终端选择。页面使用语义 token，在 880×560 下保持左右布局与保存操作可见。侧栏时长标记不挤出名称和置顶标记，名称继续省略；列表、Doc 页面和抽屉使用同一时长规则，提醒采用 `--warning` / `--danger` 语义色并搭配文字或图标。Doc 的时长提示在图标悬停或键盘聚焦时浮出，在窄抽屉内换行且不占用正文布局。浅深色、最窄侧栏与最小窗口需要验证图标、提示及底部操作均可见。
 
 Work Thread 创建采用三步向导，复用 Modal 固定头尾与正文滚动布局。步骤指示包含当前步骤的可访问语义，切步后焦点及正文滚动回到内容起点；Workspace 配置卡片复用独立创建表单，使用语义边框与禁用状态。确认页逐项显示 Waiting / Creating / Created / Failed 与错误文字，不仅依赖颜色。创建中仍可通过关闭按钮、Escape、遮罩或 Hide 收起向导，主进程继续运行；再次打开恢复状态。底部提供 Back、Next / Create / Continue 与 Discard 操作，窄窗口允许换行且始终可见。需验证多个 Workspace 的长正文滚动、失败修正、浅深色及最小窗口。
 
 Work Thread 的 Finish 使用 Modal 确认，侧栏菜单、列表 More 与 active Doc 标题栏均可进入。正文逐项显示目录保留/删除后果、设备/项目、终端数量及风险，风险须通过文字清单和单项 force checkbox 表达；失败检查阻止提交。复用现有语义 token、no-drag、固定头尾和正文滚动布局。提交前可取消或刷新检查；运行中禁用关闭/重复提交；失败后刷新剩余项并清空 force 确认。需检查浅深色、880×560、多 Workspace 长列表、Doc 窄标题栏及取消不改变数据。
 
-Finish 正文开头使用原生 radio 与 fieldset/legend 选择 Completed（默认）/ Cancelled，随后为带可见 label 的可选多行 Note。关闭弹窗按钮使用 Go back，与取消结果区分；选择取消仍执行清理和归档。提交期间禁用字段；刷新及失败重试保留输入。Doc 顶部通过 details/summary 查看最近 Finish 记录，说明保留换行、长词换行并限制滚动高度，避免挤出正文；恢复后显示 Last finish。
+Finish 正文开头使用原生 radio 与 fieldset/legend 选择 Completed（默认）/ Cancelled，随后为带可见 label 的可选多行 Note。关闭弹窗按钮使用 Go back，与取消结果区分；选择取消仍执行清理和结束。提交期间禁用字段；刷新及失败重试保留输入。Doc 顶部通过 details/summary 查看最近 Finish 记录，说明保留换行、长词换行并限制滚动高度，避免挤出正文；恢复后显示 Last finish。
 
-Pinned 复用现有侧栏 section、线程树与两行 Workspace 行，位于滚动区域最上方。线程使用 MessagesSquare、置顶独立 Workspace 使用 Layers3，图标不被通用 Pin 替代；可访问名称同时标明 Work thread / Workspace。两类条目从原区域移动到 Pinned，DOM 顺序与显示顺序一致；保留语义选中态、名称省略、设备/项目上下文和 no-drag。空态说明右键置顶，区域可通过键盘折叠；右键菜单提供取消置顶。
+置顶项融入各 Tab 的列表：Active 和 Planned 在前，Pending 排在底部，各组内置顶优先。独立 Workspace 在自己的 Tab 中先显示置顶项，不另设 Pinned 区域。线程使用 MessagesSquare，Pending 使用 CirclePause 和稍淡文字，暂停图标使用柔和 warning 色；状态及阻塞说明通过 title 和无障碍名称表达，不依赖颜色。置顶独立 Workspace 使用 Layers，保留设备/项目上下文。行末斜向图钉为 16px，点击区至少 24×28px，使用 aria-pressed；置顶时常显普通图钉，未置顶使用同一形状加斜线。SVG 的斜线下方使用唯一 useId mask 留出轮廓间隙；行图标表达当前状态，右键菜单用普通／带斜线图钉表达 Pin / Unpin 动作。未置顶按钮只在悬停行或自身 focus-visible 时显示，不使用整行 focus-within；coarse pointer 下始终显示。异步保存阻止重复激活，保持 React key 和键盘焦点。Active 保留原拖动及键盘排序，Pending 不产生排序 IPC；三种状态均可置顶。Pending 只显示线程行，省略 Workspace 子项，仍可通过 Doc 的 Open 打开已有 Workspace。
+
+远程设备新增/编辑复用同一 SSH 认证表单。默认 SSH config / Agent 允许 User、Port 留空并明确提示继承本机配置；Password 与 Private key 显示必填 User，后者通过主进程原生文件选择器从本机选择私钥。密码及 passphrase 使用带可访问显示/隐藏按钮的 password 输入、current-password 自动填充语义，保留粘贴；切换认证方式及关闭表单清空秘密。编辑未变目标时，空密码表示保留，修改目标后必填新密码。认证 selector 在有限弹窗空间内使用原生 select，字段与按钮继续使用语义 token 和 no-drag；正文滚动，固定头尾不受新增字段影响。
+
+
+WorkThread 生命周期使用 Planned / Active / Pending / Finished。侧栏 Active / Planned / Pending 合并为一个列表，Planned 使用 CalendarClock，侧栏只显示线程行，Pending 条目使用暂停图标及稍淡文字，保留省略、选中态、键盘操作和 no-drag；置顶线程只显示一次。列表五个筛选项（含 All）总宽 418px，最大为容器宽度，窄布局允许工具栏换行但保持项目与时间组合。Pending 弹窗复用现有 Radix Modal 的焦点管理、Escape／遮罩关闭及提交禁用机制；阻塞说明提供显式 label/textarea 关联、说明关联和可访问错误，不使用 placeholder 代替标签。Doc／Workspace 状态条使用中性语义 token、文字与暂停图标、Continue / Edit note & plan，可换行且长说明有独立高度限制。保持原终端与文档挂载；状态条不遮挡编辑、关闭和保存。Finished 显示 Reopen，Pending 保留 Finish。检查系统浅深色、1320×840 与 880×560、184px 侧栏、窄 Doc、取消／失败／重启及真实 PTY 持续运行。
+
+Pending／Edit pending note 的 textarea 使用独立 `.pending-note` 多行样式：高度按四行内容计算，至少 100px、最多 240px，四周 10px 内边距与 1.5 行高，允许纵向调整，不继承单行控件 34px 高度和零纵向 padding。Pending Doc 的 Open 移至 40px 标题栏内，控件沿用 28px 与 no-drag；单 Workspace 直接导航，多个通过现有 Modal 展示可点击的 Workspace 名称及项目／设备，保留键盘焦点、Escape 取消与焦点返回。
+
+
+New Work Thread 的 Plan for later 使用两步向导，先定义线程，再配置可选的 Workspace。Projects & devices 在第二步默认折叠，通过原生 disclosure 展开，支持键盘和焦点反馈。第二步可直接 Save plan。Doc 的 Plan next 在独立页和抽屉中均使用带悬停提示和可访问名称的图标按钮。Plan previous 在抽屉中也使用图标按钮。Planned 与 Pending 状态条说明前序、激活方式和可否开始，等待时禁用 Start / Continue，保留编辑入口。前序 Doc 以可折叠列表显示下一批线程。Finish 使用原生复选框区分可选手动后续与已选定的自动后续，Cancelled 提示后续仍会等待。
+
+Work Thread Doc 的 Configuration 使用带悬停提示和可访问名称的图标按钮。项目设备及计划 Workspace 可在 Configuration 中查看和编辑。Planned 的 Edit plan 也复用 Workspace 表单，Projects & devices 默认折叠。Doc 在初始化期间及失败后显示创建进度和相应操作。新建前序和后续复用同一 Modal，每个线程的两个入口分别保留草稿。创建前序涉及暂停时显式确认。后台自动创建只通知结果，不切换当前终端。
+
+SSH Device 的新增、编辑和设备卡常驻显示 **Codex Document** 内置 tunnel。用锁图标与名称说明为应用管理项，已连接设备复用端口映射和状态显示。内置项是静态内容，无 Tab 停靠、编辑或移除按钮。自定义映射继续使用原有控件。WorkThread Doc 收到外部保存且没有本地草稿时更新正文。产生冲突时，在编辑器上方保留文字提示和可展开的已保存版本，两个明确的操作可在窄窗换行，正文与预览各自滚动。

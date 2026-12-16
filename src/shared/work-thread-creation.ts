@@ -4,7 +4,7 @@ export type WorkspaceConfiguration =
   | Omit<Extract<CreateWorkspaceInput, { kind: "main" }>, "workThreadId">
   | Omit<Extract<CreateWorkspaceInput, { kind: "worktree" }>, "workThreadId">;
 
-export interface WorkThreadCreationInput extends CreateWorkThreadInput {
+export interface WorkThreadCreationInput extends Omit<CreateWorkThreadInput, "plan" | "environment" | "insertBefore"> {
   operationId: string;
   workspaces: Array<{ entryId: string; configuration: WorkspaceConfiguration }>;
 }
@@ -55,7 +55,7 @@ export function projectDirectorySharingWarning(snapshot: AppSnapshot, input: Wor
   return `This project directory is shared with ${users.join(", ")}. File changes and Git branch switches affect every workspace using it. Use an isolated worktree if you need separate files and branches.`;
 }
 
-export function batchWorkspaceError(input: WorkThreadCreationInput): string | undefined {
+export function batchWorkspaceError(input: Pick<WorkThreadCreationInput, "workspaces">): string | undefined {
   const names = new Set<string>();
   const mains = new Set<string>();
   for (const { configuration } of input.workspaces) {

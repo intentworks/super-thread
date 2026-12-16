@@ -23,8 +23,8 @@ test("custom thresholds apply immediately and do not use document or activity ti
   assert.deepEqual(workThreadAge(thread, { ...settings, workThreadReminderDays: 14, workThreadStrongReminderDays: 21 }, created + 10 * DAY_MS), { days: 10, level: "normal" });
 });
 
-test("archiving hides age; restoring uses the original creation time", () => {
-  assert.equal(workThreadAge({ ...thread, status: "archived" }, settings, created + 10 * DAY_MS), null);
+test("inactive threads hide reminders; legacy Active timestamps remain supported", () => {
+  assert.equal(workThreadAge({ ...thread, status: "finished" }, settings, created + 10 * DAY_MS), null);
   assert.deepEqual(workThreadAge(thread, settings, created + 10 * DAY_MS), { days: 10, level: "strong" });
 });
 

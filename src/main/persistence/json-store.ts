@@ -1,6 +1,7 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
 import { dirname } from "node:path";
-import type { AppSnapshot, Project, Session, Workspace, WorkThread } from "../../shared/domain";
+import type { AppSnapshot, Project, Session, Todo, Workspace, WorkThread } from "../../shared/domain";
 import { CURRENT_SCHEMA_VERSION, emptySnapshot } from "../../shared/domain";
 import { appSettingsSchema } from "../../shared/contract";
 import { canonicalProjectCode, projectCodeSchema, repositoryCodeFromUrl } from "../../shared/project-code";
@@ -12,14 +13,24 @@ export class JsonStore {
   constructor(private readonly filePath: string) {}
 
   async load(): Promise<AppSnapshot> {
+    let source: string;
     try {
-      const stored = JSON.parse(await readFile(this.filePath, "utf8")) as StoredSnapshot;
-      this.data = migrateSnapshot(stored);
-      if (stored.schemaVersion !== CURRENT_SCHEMA_VERSION) await this.save(this.data);
+      source = await readFile(this.filePath, "utf8");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       await this.save(this.data);
+      return this.snapshot();
     }
+    const stored = JSON.parse(source) as StoredSnapshot;
+    const migrated = migrateSnapshot(stored);
+    if (stored.schemaVersion !== CURRENT_SCHEMA_VERSION) {
+      if ((stored.schemaVersion ?? 0) < 20) {
+        try { await copyFile(this.filePath, `${this.filePath}.before-v20.bak`, constants.COPYFILE_EXCL); }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+      }
+      await this.save(migrated);
+    }
+    this.data = migrated;
     return this.snapshot();
   }
 
@@ -54,7 +65,13 @@ type StoredSession = Omit<Session, "kind"> & {
   fallbackMessage?: string;
 };
 type StoredProject = Omit<Project, "code"> & { code?: string };
-type StoredSnapshot = Omit<Partial<AppSnapshot>, "sessions" | "projects"> & { sessions?: StoredSession[]; projects?: StoredProject[] };
+type StoredTodo = Todo & { type?: unknown };
+type StoredSnapshot = Omit<Partial<AppSnapshot>, "sessions" | "projects" | "workThreads" | "standaloneTodos"> & {
+  sessions?: StoredSession[];
+  projects?: StoredProject[];
+  workThreads?: StoredWorkThread[];
+  standaloneTodos?: StoredTodo[];
+};
 
 function migrateSnapshot(stored: StoredSnapshot): AppSnapshot {
   const base = emptySnapshot();
@@ -67,8 +84,8 @@ function migrateSnapshot(stored: StoredSnapshot): AppSnapshot {
     ...stored,
     schemaVersion: CURRENT_SCHEMA_VERSION,
     settings: appSettingsSchema.parse({ ...base.settings, ...stored.settings }),
-    workThreads: (stored.workThreads ?? base.workThreads).map(normalizeWorkThread),
-    standaloneTodos: stored.standaloneTodos ?? [],
+    workThreads: (stored.workThreads ?? base.workThreads).map((thread) => normalizeWorkThread(thread, (stored.schemaVersion ?? 0) < 20)),
+    standaloneTodos: (stored.standaloneTodos ?? []).map(({ type: _legacyType, ...todo }) => todo),
     projects: migrateProjects(stored.projects ?? []),
     devices: stored.devices ?? base.devices,
     connections: stored.connections ?? base.connections,
@@ -84,6 +101,24 @@ function migrateSnapshot(stored: StoredSnapshot): AppSnapshot {
         .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
         .forEach((session, index) => { session.order = index; });
     }
+  }
+  if ((stored.schemaVersion ?? 0) < 20) {
+    const archivedIds = new Set((stored.workThreads ?? []).filter((thread) => thread.status === "archived").map((thread) => thread.id));
+    const removed = new Set<string>();
+    for (const workspace of data.workspaces) {
+      if (!workspace.workThreadId || !archivedIds.has(workspace.workThreadId)) continue;
+      removed.add(workspace.id);
+      const thread = data.workThreads.find((thread) => thread.id === workspace.workThreadId)!;
+      thread.projectIds = [...new Set([...(thread.projectIds ?? []), workspace.projectId])];
+      if (workspace.deletion && !thread.workspaceChanges?.some((record) => record.workspaceId === workspace.id)) {
+        (thread.workspaceChanges ??= []).push(workspace.deletion);
+      }
+    }
+    // Metadata-only retirement. Never invoke Git, SSH, PTYs or filesystem cleanup here.
+    data.workspaces = data.workspaces.filter((workspace) => !removed.has(workspace.id));
+    data.sessions = data.sessions.filter((session) => !removed.has(session.workspaceId));
+    data.browserTabs = data.browserTabs.filter((tab) => !removed.has(tab.workspaceId));
+    data.filePreviewTabs = data.filePreviewTabs.filter((tab) => !removed.has(tab.workspaceId));
   }
   return data;
 }
@@ -120,17 +155,31 @@ function normalizeWorkspace(workspace: Workspace, legacyTmuxSessionName?: string
 }
 
 /** Legacy persisted threads may carry a priority ("high" | "normal" | "low") instead of pinned. */
-type StoredWorkThread = Omit<WorkThread, "pinned"> & { pinned?: boolean; priority?: unknown };
+type StoredWorkThread = Omit<WorkThread, "pinned" | "status"> & { status: WorkThread["status"] | "archived"; archivedAt?: string; pinned?: boolean; priority?: unknown; type?: unknown };
 
-function normalizeWorkThread(workThread: StoredWorkThread): WorkThread {
-  const { priority, ...rest } = workThread;
-  return {
+function normalizeWorkThread(workThread: StoredWorkThread, initializeTiming: boolean): WorkThread {
+  const { priority, archivedAt, type: _legacyType, ...rest } = workThread;
+  const thread: WorkThread = {
     ...rest,
+    status: rest.status === "archived" ? "finished" : rest.status,
     pinned: rest.pinned ?? priority === "high",
     sidebarOrder: Number.isSafeInteger(rest.sidebarOrder) && rest.sidebarOrder! >= 0 ? rest.sidebarOrder : undefined,
     document: workThread.document ?? "",
     todos: workThread.todos ?? []
   };
+  if (rest.status === "archived") {
+    const created = Date.parse(rest.createdAt);
+    const timestamp = [archivedAt, rest.completion?.finishedAt, rest.updatedAt].find((value) => value && Number.isFinite(Date.parse(value)) && (!Number.isFinite(created) || Date.parse(value) >= created));
+    thread.finishedAt = timestamp;
+    thread.finishedAtEstimated = timestamp !== archivedAt || !timestamp;
+    thread.elapsedMs = timestamp && Number.isFinite(created) ? Math.max(0, Date.parse(timestamp) - created) : undefined;
+    thread.timingUnknown = thread.elapsedMs === undefined;
+    delete thread.activeSince;
+  } else if (initializeTiming && thread.status === "active") {
+    thread.elapsedMs ??= 0;
+    thread.activeSince ??= thread.createdAt;
+  }
+  return thread;
 }
 
 function normalizeSession(session: StoredSession): Session {

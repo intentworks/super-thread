@@ -20,7 +20,7 @@ export function activityEntries(snapshot: AppSnapshot): ActivityEntry[] {
     const thread = snapshot.workThreads.find((item) => item.id === workspace.workThreadId);
     const device = snapshot.devices.find((item) => item.id === workspace.deviceId);
     const project = snapshot.projects.find((item) => item.id === workspace.projectId);
-    const context = [detail, workspace.name, device?.name, project?.name, thread?.name].filter(Boolean).join(" · ");
+    const context = [detail, workspace.name, device?.name, project?.name, thread?.name, thread?.status === "pending" ? "Pending" : undefined].filter(Boolean).join(" · ");
     entries.push({ key, terminal, workspace, title, context, tooltip: [title, context, cwd ?? terminal.cwd, codexId].filter(Boolean).join("\n"), codex: Boolean(codexId) });
     return true;
   };

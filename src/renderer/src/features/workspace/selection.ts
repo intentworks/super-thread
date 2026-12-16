@@ -1,6 +1,4 @@
 import type { AppSnapshot, WorkThread, Workspace } from "@/shared/domain";
-import { DAY_MS } from "@/shared/work-thread-age";
-import { activeTerminalIds } from "@/shared/terminal-activity";
 
 export { compareWorkThreads, sortedWorkThreads } from "@/shared/work-thread-order";
 
@@ -20,19 +18,12 @@ export function formatDocumentUpdate(timestamp: string): string {
   return `${String(date.getFullYear()).padStart(4, "0")}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-export function workThreadArchivedDuration(thread: Pick<WorkThread, "status" | "createdAt" | "archivedAt">): string | null {
-  if (thread.status !== "archived" || !thread.archivedAt) return null;
-  const elapsed = Date.parse(thread.archivedAt) - Date.parse(thread.createdAt);
-  if (!Number.isFinite(elapsed) || elapsed < 0) return null;
-  const days = Math.floor(elapsed / DAY_MS);
-  return days === 0 ? "<1d" : `${days}d`;
-}
-
 export interface SelectableItem {
   id: string;
 }
 
 export type WorkspaceScope =
+  | { type: "onboarding" }
   | { type: "all-workspaces" }
   | { type: "all-projects" }
   | { type: "all-work-threads" }
@@ -42,17 +33,14 @@ export type WorkspaceScope =
   | { type: "work-thread"; id: string };
 
 export function visibleWorkspaces(snapshot: AppSnapshot, scope: WorkspaceScope): Workspace[] {
-  if (scope.type === "all-todos" || scope.type === "all-projects" || scope.type === "all-work-threads" || scope.type === "all-devices") return [];
+  if (scope.type === "onboarding" || scope.type === "all-todos" || scope.type === "all-projects" || scope.type === "all-work-threads" || scope.type === "all-devices") return [];
   const activeThreadIds = new Set(
     snapshot.workThreads.filter((thread) => thread.status === "active").map((thread) => thread.id)
   );
-  const activeTerminals = activeTerminalIds(snapshot);
   return snapshot.workspaces.filter((workspace) => {
-    if (workspace.workThreadId !== undefined && !activeThreadIds.has(workspace.workThreadId)) {
-      const hasActivity = scope.type === "work-thread" && scope.id === workspace.workThreadId && snapshot.sessions.some((session) =>
-        activeTerminals.has(session.id) && session.workspaceId === workspace.id && session.status === "running");
-      if (!hasActivity) return false;
-    }
+    const owner = snapshot.workThreads.find((thread) => thread.id === workspace.workThreadId);
+    const pendingScope = owner?.status === "pending" && scope.type === "work-thread" && scope.id === owner.id;
+    if (workspace.workThreadId !== undefined && !activeThreadIds.has(workspace.workThreadId) && !pendingScope) return false;
     if (scope.type === "project") return workspace.projectId === scope.id;
     if (scope.type === "work-thread") return workspace.workThreadId === scope.id;
     return true;

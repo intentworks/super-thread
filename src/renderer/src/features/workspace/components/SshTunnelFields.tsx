@@ -1,4 +1,4 @@
-import { ArrowRightLeft, ChevronDown, Plus, Trash2 } from "lucide-react";
+import { ChevronDown, LockKeyhole, Plus, Trash2 } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import type { DeviceConnection, Device, SshTunnelConfig, SshTunnelRuntime } from "@/shared/domain";
 import { sameTunnel, tunnelConflicts } from "@/shared/ssh-tunnels";
@@ -15,6 +15,17 @@ export function TunnelStatus({ runtime, pending = false }: { runtime?: SshTunnel
   return <span className={`tunnel-status ${status}`} title={pending ? "Save to apply this mapping" : runtime?.error ?? (status === "active" ? "SSH listener established. The destination service must be running separately." : label)}><i />{label}</span>;
 }
 
+export function CodexDocumentTunnel({ runtime }: { runtime?: SshTunnelRuntime }): ReactNode {
+  return <div className="tunnel-card">
+    <div className="tunnel-row">
+      <span className="tunnel-toggle" title="Automatically managed by SuperThread"><LockKeyhole size={13} /><strong>Codex Document</strong></span>
+      {runtime && <TunnelStatus runtime={runtime} />}
+    </div>
+    <div className="tunnel-managed-mapping">{runtime ? <TunnelMapping tunnel={runtime.tunnel} /> : "Reverse tunnel · ports assigned automatically"}</div>
+    {runtime?.error && <div className="tunnel-error" role="status">{runtime.error}{runtime.status === "retrying" && " · Reconnects automatically"}</div>}
+  </div>;
+}
+
 export function SshTunnelFields({ value, onChange, connection, connections = [], devices = [], saved = [], runtimes = [] }: {
   value: SshTunnelConfig[];
   onChange(value: SshTunnelConfig[]): void;
@@ -28,6 +39,7 @@ export function SshTunnelFields({ value, onChange, connection, connections = [],
   const section = useRef<HTMLElement>(null);
   const draft: DeviceConnection = { deviceId: connection?.deviceId ?? "new-device", transport: "ssh", config: { ...connection?.config, tunnels: value } };
   const conflicts = tunnelConflicts(draft, connections);
+  const managed = runtimes.find((item) => item.managed === "codex-document" && item.deviceId === draft.deviceId);
   const update = (index: number, patch: Partial<SshTunnelConfig>): void => {
     onChange(value.map((tunnel, candidate) => candidate === index ? { ...tunnel, ...patch } : tunnel));
   };
@@ -47,18 +59,20 @@ export function SshTunnelFields({ value, onChange, connection, connections = [],
   return (
     <section className="tunnel-section" ref={section}>
       <div className="tunnel-heading">
-        <div><strong>SSH tunnels · {value.length}/32</strong><span>Save to connect automatically. Active means the SSH listener is ready.</span></div>
+        <div><strong>SSH tunnels</strong><span>{value.length}/32 custom tunnels. Save to connect automatically.</span></div>
         <button type="button" className="button" onClick={add} disabled={value.length >= 32}><Plus size={13} /> Add tunnel</button>
       </div>
-      {value.length === 0 && <div className="tunnel-empty"><ArrowRightLeft size={15} /> No port mappings configured</div>}
+      <CodexDocumentTunnel runtime={managed} />
       {value.map((tunnel, index) => {
         const localForward = tunnel.direction === "local-to-remote";
         const open = expanded === index;
         const conflict = conflicts.find((item) => item.index === index);
         const conflictName = devices.find((device) => device.id === conflict?.deviceId)?.name ?? "this device";
-        const error = conflict ? `${localForward ? "Local" : "Remote"} port ${tunnel.sourcePort} already has a tunnel on ${conflictName}.` : undefined;
+        const error = !localForward && managed?.tunnel.sourcePort === tunnel.sourcePort
+          ? `Remote port ${tunnel.sourcePort} is reserved for Codex Document.`
+          : conflict ? `${localForward ? "Local" : "Remote"} port ${tunnel.sourcePort} already has a tunnel on ${conflictName}.` : undefined;
         const pending = !saved.some((item) => sameTunnel(item, tunnel));
-        const runtime = runtimes.find((item) => item.deviceId === draft.deviceId && sameTunnel(item.tunnel, tunnel));
+        const runtime = runtimes.find((item) => !item.managed && item.deviceId === draft.deviceId && sameTunnel(item.tunnel, tunnel));
         return (
           <div className={`tunnel-card ${error ? "has-conflict" : ""}`} key={index}>
             <div className="tunnel-row">

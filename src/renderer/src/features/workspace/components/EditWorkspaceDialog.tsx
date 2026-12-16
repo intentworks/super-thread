@@ -11,8 +11,8 @@ const cleanError = (error: unknown): string => error instanceof Error
 const WORKSPACE_NAME_PATTERN = /^[a-zA-Z0-9._-]+$/;
 
 /**
- * Edits an existing workspace. Only the display name is writable: the worktree path, branch, and
- * tmux session were fixed at creation and stay bound to the workspace for its whole lifetime.
+ * Edits an existing workspace. Only the display name is writable: the worktree path and branch
+ * were fixed at creation and stay bound to the workspace for its whole lifetime.
  */
 export function EditWorkspaceDialog({ snapshot, workspace, onClose }: { snapshot: AppSnapshot; workspace?: Workspace; onClose(): void }): React.ReactNode {
   const client = useQueryClient();

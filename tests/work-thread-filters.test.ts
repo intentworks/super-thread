@@ -9,14 +9,14 @@ const thread = (id: string, overrides: Partial<WorkThread> = {}): WorkThread => 
 });
 
 test("project filters include multiple projects/devices, archived threads and retained history without duplicates", () => {
-  const threads = [thread("multi"), thread("archived", { status: "archived" }), thread("finished", { projectIds: ["p1", "p2"] }), thread("empty")];
+  const threads = [thread("multi"), thread("finished", { status: "finished" }), thread("finished", { projectIds: ["p1", "p2"] }), thread("empty")];
   const workspaces = [
     { workThreadId: "multi", projectId: "p1" }, { workThreadId: "multi", projectId: "p1" },
-    { workThreadId: "multi", projectId: "p2" }, { workThreadId: "archived", projectId: "p1" }, { projectId: "p1" }
+    { workThreadId: "multi", projectId: "p2" }, { workThreadId: "finished", projectId: "p1" }, { projectId: "p1" }
   ] as Workspace[];
   const ids = (projectId: string) => filterWorkThreads(threads, workspaces, projectId, null).map((item) => item.id);
-  assert.deepEqual(ids(""), ["multi", "archived", "finished", "empty"]);
-  assert.deepEqual(ids("p1"), ["multi", "archived", "finished"]);
+  assert.deepEqual(ids(""), ["multi", "finished", "finished", "empty"]);
+  assert.deepEqual(ids("p1"), ["multi", "finished", "finished"]);
   assert.deepEqual(ids("p2"), ["multi", "finished"]);
   assert.deepEqual(ids("missing"), []);
 });
@@ -46,7 +46,7 @@ test("recent weeks are rolling seven-day windows; months clamp local month ends 
 
 test("project, time, and document search combine before status counts and preserve global ordering", () => {
   const threads = [
-    thread("archived", { status: "archived", projectIds: ["p1"], document: "needle", documentUpdatedAt: "2026-11-15T00:00:00Z" }),
+    thread("finished", { status: "finished", projectIds: ["p1"], document: "needle", documentUpdatedAt: "2026-11-15T00:00:00Z" }),
     thread("active", { projectIds: ["p1"], name: "Needle", documentUpdatedAt: "2026-11-14T00:00:00Z" }),
     thread("other-project", { projectIds: ["p2"], document: "needle", documentUpdatedAt: "2026-11-16T00:00:00Z" }),
     thread("old", { projectIds: ["p1"], document: "needle" }),
@@ -54,7 +54,7 @@ test("project, time, and document search combine before status counts and preser
   ];
   const filtered = filterWorkThreads(threads, [], "p1", Date.parse("2026-11-09T00:00:00Z"));
   const results = new WorkThreadSearch().search(filtered, "needle");
-  assert.deepEqual(results.all.map(({ thread }) => thread.id), ["archived", "active"]);
+  assert.deepEqual(results.all.map(({ thread }) => thread.id), ["finished", "active"]);
   assert.equal(results.active.length, 1);
-  assert.equal(results.archived.length, 1);
+  assert.equal(results.finished.length, 1);
 });

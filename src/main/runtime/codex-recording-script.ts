@@ -16,14 +16,24 @@ def atomic(path, text, mode=0o600):
     fd, temporary = tempfile.mkstemp(dir=str(path.parent), prefix=".superthread-")
     try:
         os.fchmod(fd, mode)
-        with os.fdopen(fd, "w") as stream:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
             stream.write(text)
         os.replace(temporary, path)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
 
-def install():
+def install_planning_skill(codex_home):
+    managed = globals().get("PLANNING_SKILL")
+    if not managed:
+        return
+    path = codex_home / "skills" / "plan-superthread-okr" / "SKILL.md"
+    source = base64.b64decode(managed).decode("utf-8")
+    existing = path.read_text(encoding="utf-8") if path.exists() else None
+    if existing != source and (existing is None or "<!-- Installed by SuperThread -->" in existing):
+        atomic(path, source)
+
+def install(record_hooks=True, planning=False):
     ROOT.mkdir(parents=True, exist_ok=True, mode=0o700)
     # Serialize installs from simultaneous Terminal starts on this device.
     with (ROOT / "install.lock").open("a") as lock:
@@ -31,25 +41,29 @@ def install():
         source = globals().get("_source")
         if source:
             atomic(HELPER, source.decode("utf-8"))
-        codex_home = Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex")))
-        hooks_path = codex_home / "hooks.json"
-        data = json.loads(hooks_path.read_text()) if hooks_path.exists() else {}
-        if not isinstance(data, dict) or not isinstance(data.get("hooks", {}), dict):
-            raise ValueError("Existing Codex hooks.json is not an object; left unchanged")
-        hooks = data.setdefault("hooks", {})
-        command = shlex.quote(sys.executable) + " " + shlex.quote(str(HELPER)) + " hook"
-        for event in ("SessionStart", "UserPromptSubmit"):
-            groups = hooks.setdefault(event, [])
-            if not isinstance(groups, list):
-                raise ValueError("Existing Codex hook event is not an array; left unchanged")
-            # Own only entries carrying our exact identifier, preserving every user hook.
-            groups[:] = [g for g in groups if not (isinstance(g, dict) and len(g.get("hooks", [])) == 1 and isinstance(g["hooks"][0], dict) and g["hooks"][0].get("command") == command)]
-            groups.append({"hooks": [{"type": "command", "command": command, "timeout": 2}]})
-        updated = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
-        if not hooks_path.exists() or hooks_path.read_text() != updated:
-            if hooks_path.exists():
-                atomic(hooks_path.with_name("hooks.json.superthread-backup"), hooks_path.read_text())
-            atomic(hooks_path, updated)
+        if record_hooks or planning:
+            codex_home = Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex")))
+        if planning:
+            install_planning_skill(codex_home)
+        if record_hooks:
+            hooks_path = codex_home / "hooks.json"
+            data = json.loads(hooks_path.read_text()) if hooks_path.exists() else {}
+            if not isinstance(data, dict) or not isinstance(data.get("hooks", {}), dict):
+                raise ValueError("Existing Codex hooks.json is not an object; left unchanged")
+            hooks = data.setdefault("hooks", {})
+            command = shlex.quote(sys.executable) + " " + shlex.quote(str(HELPER)) + " hook"
+            for event in ("SessionStart", "UserPromptSubmit"):
+                groups = hooks.setdefault(event, [])
+                if not isinstance(groups, list):
+                    raise ValueError("Existing Codex hook event is not an array; left unchanged")
+                # Own only entries carrying our exact identifier, preserving every user hook.
+                groups[:] = [g for g in groups if not (isinstance(g, dict) and len(g.get("hooks", [])) == 1 and isinstance(g["hooks"][0], dict) and g["hooks"][0].get("command") == command)]
+                groups.append({"hooks": [{"type": "command", "command": command, "timeout": 2}]})
+            updated = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+            if not hooks_path.exists() or hooks_path.read_text() != updated:
+                if hooks_path.exists():
+                    atomic(hooks_path.with_name("hooks.json.superthread-backup"), hooks_path.read_text())
+                atomic(hooks_path, updated)
         # Zsh startup files preserve the user's normal login/interactive startup order.
         zsh_dir = ROOT / "zsh"
         for name in (".zshenv", ".zprofile", ".zshrc", ".zlogin", ".zlogout"):
@@ -62,7 +76,7 @@ def install():
                 content += 'ZDOTDIR="$SUPERTHREAD_ZSH_DIR"\n'
             atomic(zsh_dir / name, content)
 
-def bootstrap(token, command=None):
+def bootstrap(token, command=None, document=None, record_hooks=True):
     shell = os.environ.get("SHELL", "/bin/sh")
     def start_shell(recording=False):
         if not command:
@@ -72,10 +86,14 @@ def bootstrap(token, command=None):
         after = 'export ZDOTDIR="$SUPERTHREAD_ZSH_DIR"; ' if recording and Path(shell).name == "zsh" else ""
         os.execv(shell, [shell, "-lic", command + "\n" + after + "exec " + shlex.quote(shell) + " -l"])
     try:
-        install()
+        install(record_hooks)
         name = Path(shell).name
         if name not in ("bash", "zsh"):
             raise ValueError("Codex recording supports bash and zsh terminals")
+        if document:
+            os.environ["SUPERTHREAD_CODEX_DOCUMENT"] = document
+        if not record_hooks:
+            os.environ["SUPERTHREAD_CODEX_RECORDING_OFF"] = "1"
         os.environ["SUPERTHREAD_TERMINAL_TOKEN"] = token
         os.environ["SUPERTHREAD_TERMINAL_TTY"] = os.ttyname(0)
         os.environ["SUPERTHREAD_PYTHON"] = sys.executable
@@ -96,7 +114,7 @@ def bootstrap(token, command=None):
 def launch(args):
     # Shell startup may select a custom CODEX_HOME after Terminal bootstrap.
     try:
-        install()
+        install(os.environ.get("SUPERTHREAD_CODEX_RECORDING_OFF") != "1", bool(os.environ.get("SUPERTHREAD_CODEX_DOCUMENT")))
     except Exception as error:
         print("[SuperThread] Could not configure Codex hooks: " + str(error), file=sys.stderr)
     executable = shutil.which("codex")
@@ -104,6 +122,7 @@ def launch(args):
         print("codex: command not found", file=sys.stderr)
         return 127
     environment = os.environ.copy()
+    document = environment.pop("SUPERTHREAD_CODEX_DOCUMENT", None)
     for key in ("SUPERTHREAD_CODEX_TOKEN", "SUPERTHREAD_CODEX_TTY", "SUPERTHREAD_CODEX_RECORDING_VERSION"):
         environment.pop(key, None)
     # Default interactive sessions use a per-invocation relay to the same daemon.
@@ -133,11 +152,11 @@ def launch(args):
     token = environment.get("SUPERTHREAD_TERMINAL_TOKEN", "")
     tty = environment.get("SUPERTHREAD_TERMINAL_TTY", "")
     if not isolated and not special and command not in ("exec", "e", "review", "a") and not external and not custom and re.fullmatch(r"[a-f0-9]{48}", token) and tty.startswith("/dev/"):
-        result = launch_shared(executable, args, environment, token, tty)
+        result = launch_shared(executable, args, environment, token, tty, document)
         if result is not None:
             return result if result >= 0 else 128 - result
         print("[SuperThread] Shared-server recording unavailable; running Codex unchanged. Update Codex or explicitly use --no-daemon with trusted hooks to record.", file=sys.stderr)
-    if isolated and not special and not external:
+    if isolated and not special and not external and os.environ.get("SUPERTHREAD_CODEX_RECORDING_OFF") != "1":
         environment["SUPERTHREAD_CODEX_TOKEN"] = environment.get("SUPERTHREAD_TERMINAL_TOKEN", "")
         environment["SUPERTHREAD_CODEX_TTY"] = environment.get("SUPERTHREAD_TERMINAL_TTY", "")
         environment["SUPERTHREAD_CODEX_RECORDING_VERSION"] = VERSION
@@ -186,7 +205,8 @@ if __name__ == "__main__":
         install()
         print("Installed. Open a new Terminal and run codex to record while keeping desktop sharing. Explicit --no-daemon recording requires trusted SuperThread hooks in Codex /hooks.")
     elif mode == "bootstrap":
-        bootstrap(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None)
+        bootstrap(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None,
+                  sys.argv[4] if len(sys.argv) > 4 else None, len(sys.argv) < 6 or sys.argv[5] != "0")
     elif mode == "launch":
         run_id = os.urandom(16).hex()
         os.environ["SUPERTHREAD_RECORDING_RUN_ID"] = run_id
@@ -194,7 +214,8 @@ if __name__ == "__main__":
             result = launch(sys.argv[2:]) or 0
         finally:
             try:
-                emit_metadata(os.environ.get("SUPERTHREAD_TERMINAL_TOKEN", ""), os.environ.get("SUPERTHREAD_TERMINAL_TTY", ""), run_id, "LaunchEnd", "", None)
+                if os.environ.get("SUPERTHREAD_CODEX_RECORDING_OFF") != "1":
+                    emit_metadata(os.environ.get("SUPERTHREAD_TERMINAL_TOKEN", ""), os.environ.get("SUPERTHREAD_TERMINAL_TTY", ""), run_id, "LaunchEnd", "", None)
             except Exception:
                 pass
         sys.exit(result if result >= 0 else 128 - result)

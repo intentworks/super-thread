@@ -27,7 +27,7 @@ test("schema 14 gains default settings without rewriting documents, TODOs, or cr
   await writeFile(path, JSON.stringify({ schemaVersion: 14, workThreads: [thread] }));
   const loaded = await new JsonStore(path).load();
   assert.deepEqual(loaded.settings, defaultAppSettings());
-  assert.deepEqual(JSON.parse(JSON.stringify(loaded.workThreads[0])), thread);
+  assert.deepEqual(JSON.parse(JSON.stringify(loaded.workThreads[0])), { ...thread, elapsedMs: 0, activeSince: thread.createdAt });
   assert.equal(JSON.parse(await readFile(path, "utf8")).schemaVersion, CURRENT_SCHEMA_VERSION);
 });
 

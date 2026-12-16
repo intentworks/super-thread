@@ -1,3 +1,4 @@
+import { waitingThreads } from "@/shared/work-thread-plan";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
@@ -17,11 +18,13 @@ export function FinishWorkThreadDialog({ snapshot }: { snapshot: AppSnapshot }):
   const [error, setError] = useState("");
   const [approved, setApproved] = useState<string[]>([]);
   const [outcome, setOutcome] = useState<WorkThreadFinishOutcome>("completed");
+  const successors = finishThreadId ? waitingThreads(snapshot.workThreads, finishThreadId) : [];
+  const [selected, setSelected] = useState<string[]>([]);
   const [note, setNote] = useState("");
   const fieldId = useId();
   const inspection = useQuery({ queryKey: ["finish-work-thread", finishThreadId], queryFn: () => window.desktop.inspectWorkThreadFinish(finishThreadId!), enabled: Boolean(thread), retry: false, refetchOnWindowFocus: false, refetchOnMount: "always" });
   const workspaces = inspection.data?.workspaces ?? [];
-  const valid = Boolean(thread?.status === "active" && inspection.data && !inspection.isFetching && !inspection.error && workspaces.every((item) => !item.error && (item.risks.length === 0 || approved.includes(item.workspaceId))));
+  const valid = Boolean(thread && (thread.status === "active" || thread.status === "pending") && inspection.data && !inspection.isFetching && !inspection.error && workspaces.every((item) => !item.error && (item.risks.length === 0 || approved.includes(item.workspaceId))));
   const refresh = async (): Promise<void> => {
     setApproved([]);
     await inspection.refetch();
@@ -31,12 +34,13 @@ export function FinishWorkThreadDialog({ snapshot }: { snapshot: AppSnapshot }):
     if (busy || !valid || !finishThreadId) return;
     setBusy(true); setError("");
     try {
-      await window.desktop.finishWorkThread({ id: finishThreadId, workspaceIds: workspaces.map((item) => item.workspaceId), forceWorkspaceIds: approved, outcome, note });
+      await window.desktop.finishWorkThread({ id: finishThreadId, workspaceIds: workspaces.map((item) => item.workspaceId), forceWorkspaceIds: approved, startThreadIds: outcome === "completed" ? selected : [], outcome, note });
       for (const workspace of workspaces) useWorkbenchStore.getState().setActiveSession(workspace.workspaceId, null);
       await client.invalidateQueries({ queryKey: ["snapshot"] });
       const state = useWorkbenchStore.getState();
-      if (state.scope.type === "work-thread" && state.scope.id === finishThreadId) state.showAllWorkThreads();
-      toast.success(`${thread?.name ?? "Work thread"} ${outcome === "completed" ? "completed" : "cancelled"} and archived`);
+      if (state.scope.type === "work-thread" && state.scope.id === finishThreadId) state.setActiveWorkspace(null);
+      const started = outcome === "completed" ? successors.filter((next) => next.plan?.mode === "automatic" || selected.includes(next.id)) : [];
+      toast.success(`${thread?.name ?? "Work thread"} ${outcome === "completed" ? "completed" : "cancelled"} and finished`, { description: started.length ? `Started ${started.map((item) => item.name).join(", ")}` : undefined });
       closeDialog();
     } catch (error) {
       setError(message(error));
@@ -44,7 +48,7 @@ export function FinishWorkThreadDialog({ snapshot }: { snapshot: AppSnapshot }):
       await refresh();
     } finally { setBusy(false); }
   };
-  return <Modal open title="Finish work thread" description={`Delete all workspaces in “${thread?.name ?? "this work thread"}”, then archive it. Its document and TODOs are kept.`} busy={busy} onClose={closeDialog} onSubmit={submit} footer={<>
+  return <Modal open title="Finish work thread" description={inspection.data && !workspaces.length ? `Finish “${thread?.name}”. Its document and TODOs are kept.` : `Delete all workspaces in “${thread?.name ?? "this work thread"}”, then finish it. Its document and TODOs are kept.`} busy={busy} onClose={closeDialog} onSubmit={submit} footer={<>
     <button type="button" className="button" disabled={busy} onClick={closeDialog}>Go back</button>
     <button type="button" className="button" disabled={busy || inspection.isFetching || !thread} onClick={() => void refresh()}>Refresh checks</button>
     <button type="submit" className="button primary" disabled={busy || !valid}>{busy ? "Finishing…" : "Finish Work Thread"}</button>
@@ -55,17 +59,30 @@ export function FinishWorkThreadDialog({ snapshot }: { snapshot: AppSnapshot }):
         <label><input type="radio" name="outcome" value="completed" checked={outcome === "completed"} onChange={() => setOutcome("completed")} />Completed</label>
         <label><input type="radio" name="outcome" value="cancelled" checked={outcome === "cancelled"} onChange={() => setOutcome("cancelled")} />Cancelled</label>
       </div>
-      <p id={`${fieldId}-help`} className="creation-note">Both outcomes clean up all workspaces and archive the thread. Go back closes this dialog without finishing.</p>
+      <p id={`${fieldId}-help`} className="creation-note">Both outcomes clean up all workspaces and finish the thread. Go back closes this dialog without finishing.</p>
     </fieldset>
+    {successors.length > 0 && <fieldset className="finish-outcome" disabled={busy}>
+      <legend>Next work threads</legend>
+      {outcome === "cancelled" ? <p className="creation-note">All successors will keep waiting. Edit their plans to start them independently.</p> : <>
+        <p className="creation-note">Checked threads become Active after successful cleanup. Configured workspaces and terminals will start.</p>
+        {successors.map((next) => {
+          const automatic = next.plan?.mode === "automatic";
+          return <label className="thread-start-option" key={next.id}>
+            <input type="checkbox" disabled={automatic} checked={automatic || selected.includes(next.id)}
+              onChange={(event) => setSelected(event.target.checked ? [...selected, next.id] : selected.filter((id) => id !== next.id))} />
+            <span>{next.name}{next.environment?.workspaces.length ? ` · ${next.environment.workspaces.length} workspace(s)` : ""} · {automatic ? "Automatic" : next.status === "pending" ? "Continue" : "Start"}</span>
+          </label>;
+        })}
+      </>}
+    </fieldset>}
     <div className="field">
       <label htmlFor={`${fieldId}-note`}>Note (optional)</label>
       <textarea className="finish-note" id={`${fieldId}-note`} name="note" rows={3} maxLength={MAX_WORK_THREAD_FINISH_NOTE_LENGTH} value={note} disabled={busy} onChange={(event) => setNote(event.target.value)} />
     </div>
-    <div className="callout"><span>All workspace terminals will stop and their tabs will be removed. Worktrees and their branches will be deleted. Project directories are kept. Deleted worktrees cannot be restored by restoring the work thread.</span></div>
+    {workspaces.length > 0 && <div className="callout"><span>All workspace terminals will stop and their tabs will be removed. Worktrees and their branches will be deleted. Project directories are kept. Deleted worktrees cannot be restored by restoring the work thread.</span></div>}
     {!thread && <p className="field-error" role="alert">This work thread no longer exists.</p>}
     {inspection.isFetching && <p role="status">Checking workspaces…</p>}
     {inspection.error && <p className="field-error" role="alert">{message(inspection.error)}</p>}
-    {inspection.data && workspaces.length === 0 && <p>No workspaces remain. Finish will archive this work thread.</p>}
     {workspaces.map((item) => <section className="creation-workspace" key={item.workspaceId}>
       <div className="creation-workspace-heading"><strong>{item.name}</strong><span>{item.keepsDirectory ? "Keep directory" : "Delete worktree"}</span></div>
       <p>{item.projectName} · {item.deviceName}</p>

@@ -160,3 +160,14 @@ test("editing only tunnels preserves device reachability without another connect
     tunnels: [{ direction: "local-to-remote", sourcePort: 3000, destinationHost: "localhost", destinationPort: 8000 }] });
   assert.equal(service.snapshot().devices.find((device) => device.id === "dev_remote")!.status, "online");
 });
+
+
+test("adding a device returns the identity even when the connection is offline", async () => {
+  const { service } = await setup();
+  // This test checks the creation contract, without making an SSH connection.
+  service.pingDevices = async () => service.snapshot();
+  const deviceId = await service.addDevice({ name: "New host", host: "unreachable.invalid", user: "builder", port: 22, codexRecordingEnabled: false });
+  assert.equal(service.snapshot().devices.find((item) => item.id === deviceId)?.name, "New host");
+  assert.equal(service.snapshot().connections.find((item) => item.deviceId === deviceId)?.config.host, "unreachable.invalid");
+  service.shutdown();
+});

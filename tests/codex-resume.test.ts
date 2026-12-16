@@ -79,16 +79,16 @@ test("local and SSH resume create a fresh shell in the recorded directory on the
 test("resume requires the exact thread, project, device and saved session", async () => {
   const f = await fixture();
   for (const patch of [{ workThreadId: "other" }, { projectId: "other" }, { deviceId: "other" }, { codexSessionId: "other" }]) {
-    await assert.rejects(f.service.resumeCodexSession({ ...f.target, ...patch }), /record not found/);
+    await assert.rejects(f.service.resumeCodexSession({ ...f.target, ...patch }), /record not found|Work thread not found/);
   }
   assert.equal(f.created.length, 0);
 });
 
 test("archival, deletion, changed ownership and missing directories block resume without starting a PTY", async () => {
   const f = await fixture();
-  await f.store.update((draft) => { draft.workThreads[0]!.status = "archived"; });
-  assert.match(codexResumeUnavailable(f.service.snapshot(), "thread", f.record)!, /Restore/);
-  await assert.rejects(f.service.resumeCodexSession(f.target), /Restore/);
+  await f.store.update((draft) => { draft.workThreads[0]!.status = "finished"; });
+  assert.match(codexResumeUnavailable(f.service.snapshot(), "thread", f.record)!, /[Cc]ontinue|[Rr]eopen/);
+  await assert.rejects(f.service.resumeCodexSession(f.target), /[Cc]ontinue|[Rr]eopen/);
   await f.store.update((draft) => { draft.workThreads[0]!.status = "active"; draft.workspaces[0]!.deviceId = "other"; });
   await assert.rejects(f.service.resumeCodexSession(f.target), /original workspace/);
   await f.store.update((draft) => { draft.workspaces[0]!.deviceId = f.target.deviceId; });
@@ -102,7 +102,7 @@ test("archival, deletion, changed ownership and missing directories block resume
 
 test("resume rechecks archival after asynchronous device directory validation", async () => {
   const f = await fixture();
-  f.setProbe(async () => { await f.store.update((draft) => { draft.workThreads[0]!.status = "archived"; }); });
-  await assert.rejects(f.service.resumeCodexSession(f.target), /Restore/);
+  f.setProbe(async () => { await f.store.update((draft) => { draft.workThreads[0]!.status = "finished"; }); });
+  await assert.rejects(f.service.resumeCodexSession(f.target), /[Cc]ontinue|[Rr]eopen/);
   assert.equal(f.created.length, 0);
 });

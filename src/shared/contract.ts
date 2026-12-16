@@ -1,3 +1,5 @@
+import type { ConfigureThread } from "./thread-environment";
+import type { SetWorkThreadPlanInput, WorkThreadPlan } from "./work-thread-plan";
 import type { FinishWorkThreadInput, WorkThreadFinishInspection, WorkspaceDeleteInspection } from "./work-thread-finish";
 import { MAX_WORK_THREAD_FINISH_NOTE_LENGTH } from "./work-thread-finish";
 import type { WorkspaceChangeRecord } from "./workspace-changes";
@@ -27,6 +29,7 @@ import type {
   CreateSessionInput,
   CreateSessionResult,
   CreateWorkThreadInput,
+  PendingWorkThreadInput,
   CreateWorkspaceInput,
   WorkspaceLinkInput,
   WorkspaceLinkCandidate,
@@ -39,9 +42,9 @@ import type {
   RenameWorkThreadInput,
   SetWorkThreadPinnedInput,
   SetWorkspacePinnedInput,
-  SetWorkThreadTypeInput,
   ReorderWorkThreadsInput,
   SaveWorkThreadDocumentInput,
+  SaveWorkThreadDocumentResult,
   SetupProjectInput,
   TerminalOutput,
   TerminalReplay,
@@ -52,7 +55,6 @@ import type {
 
 export const channels = {
   nativePaneSnapshot: "native-pane:snapshot",
-  setWorkThreadType: "work-thread:set-type",
   browseWorkspaceFiles: "workspace:files-browse",
   openFilePreview: "preview:open",
   navigateFilePreview: "preview:navigate",
@@ -85,6 +87,7 @@ export const channels = {
   finishDocumentClose: "window:finish-document-close",
   openDocumentLink: "document:open-link",
   selectDirectory: "dialog:select-directory",
+  selectPrivateKey: "dialog:select-private-key",
   browseDirectory: "directory:browse",
   addDevice: "device:add",
   setDeviceCodexRecording: "device:codex-recording",
@@ -105,10 +108,15 @@ export const channels = {
   setWorkspacePinned: "workspace:set-pinned",
   reorderWorkThreads: "work-thread:reorder",
   saveWorkThreadDocument: "work-thread:save-document",
-  archiveWorkThread: "work-thread:archive",
+  configureThread: "work-thread:configure",
+  startWorkThread: "work-thread:start",
+  setWorkThreadPlan: "work-thread:set-plan",
+  pendingWorkThread: "work-thread:pending",
+  continueWorkThread: "work-thread:continue",
+  updateWorkThreadPendingNote: "work-thread:pending-note",
   inspectWorkThreadFinish: "work-thread:finish-inspect",
   finishWorkThread: "work-thread:finish",
-  restoreWorkThread: "work-thread:restore",
+  reopenWorkThread: "work-thread:reopen",
   deleteWorkThread: "work-thread:delete",
   createWorkspace: "workspace:create",
   listWorkspaceLinkCandidates: "workspace:list-link-candidates",
@@ -117,7 +125,6 @@ export const channels = {
   inspectWorkspaceDeletion: "workspace:inspect-deletion",
   exportWorkspaceChanges: "workspace:export-changes",
   openWorkspaceInVSCode: "workspace:open-in-vscode",
-  openWorkspaceTmuxInIterm: "workspace:open-tmux-in-iterm",
   inspectWorkspaceMergeRequest: "workspace:merge-request-inspect",
   createWorkspaceMergeRequest: "workspace:merge-request-create",
   workspaceMergeRequestOperation: "workspace:merge-request-operation",
@@ -133,7 +140,6 @@ export const channels = {
   resumeCodexSession: "codex:resume-session",
   saveTerminalPreset: "device:save-terminal-preset",
   deleteTerminalPreset: "device:delete-terminal-preset",
-  setFocusMode: "window:set-focus-mode",
   resumeSession: "session:resume",
   reorderSessions: "session:reorder",
   markSessionViewed: "session:mark-viewed",
@@ -156,12 +162,19 @@ export const sshTunnelSchema = z.object({
 
 export const addRemoteDeviceSchema = z.object({
   name: z.string().trim().min(1).max(80),
-  host: z.string().trim().min(1).max(255),
-  user: z.string().trim().min(1).max(80),
+  host: z.string().trim().min(1).max(255).refine((value) => !value.startsWith("-") && !/[\s\x00-\x1f@]/.test(value), "Enter an SSH host or alias without a user or options"),
+  user: z.string().trim().max(80).refine((value) => !value.startsWith("-") && !/[\s\x00-\x1f@]/.test(value), "Enter a valid SSH user").optional(),
+  auth: z.enum(["ssh-config", "password", "private-key"]).optional(),
+  identityFile: z.string().trim().min(1).max(4096).refine((value) => value.startsWith("/") && !/[\x00-\x1f]/.test(value), "Choose a local private key file").optional(),
+  password: z.string().min(1).max(16384).refine((value) => !/[\x00\r\n]/.test(value)).optional(),
+  keyPassphrase: z.string().min(1).max(16384).refine((value) => !/[\x00\r\n]/.test(value)).optional(),
   port: z.number().int().min(1).max(65535).optional(),
   tunnels: z.array(sshTunnelSchema).max(32).optional(),
   codexRecordingEnabled: z.boolean().optional()
 }).superRefine((input, context) => {
+  if (input.auth && input.auth !== "ssh-config" && !input.user) context.addIssue({ code: z.ZodIssueCode.custom, path: ["user"], message: "Enter the SSH user for explicit authentication" });
+  if (input.auth === "private-key" && !input.identityFile) context.addIssue({ code: z.ZodIssueCode.custom, path: ["identityFile"], message: "Choose a private key file" });
+  if (input.password && input.auth !== "password" || input.keyPassphrase && input.auth !== "private-key" || input.identityFile && input.auth !== "private-key") context.addIssue({ code: z.ZodIssueCode.custom, message: "Credentials must match the authentication method" });
   const bindings = new Set<string>();
   input.tunnels?.forEach((tunnel, index) => {
     const binding = `${tunnel.direction}:${tunnel.sourcePort}`;
@@ -228,22 +241,36 @@ export const browseDirectorySchema = z.object({
   path: z.string().trim().optional()
 }).strict();
 
-export const createWorkThreadSchema = z.object({
-  name: z.string().trim().min(1).max(80),
-  type: z.enum(["work", "life"]).optional(),
-  content: z.string().max(MAX_WORK_THREAD_DOCUMENT_LENGTH).optional()
+export const MAX_WORK_THREAD_PENDING_NOTE_LENGTH = 5000;
+const workThreadPlanSchema = z.object({
+  predecessorId: z.string().trim().min(1),
+  mode: z.enum(["manual", "automatic"])
 }).strict();
+export const setWorkThreadPlanSchema = z.object({
+  id: z.string().min(1),
+  plan: workThreadPlanSchema.nullable(),
+  note: z.string().max(MAX_WORK_THREAD_PENDING_NOTE_LENGTH).optional()
+}).strict();
+export const pendingNoteSchema = z.object({
+  id: z.string().min(1),
+  note: z.string().max(MAX_WORK_THREAD_PENDING_NOTE_LENGTH).default("")
+}).strict();
+export const pendingWorkThreadSchema = pendingNoteSchema.extend({ plan: workThreadPlanSchema.optional() });
 
 export const finishWorkThreadSchema = z.object({
   id: z.string().min(1),
   workspaceIds: z.array(z.string().min(1)),
   forceWorkspaceIds: z.array(z.string().min(1)),
+  startThreadIds: z.array(z.string().min(1)).optional(),
   outcome: z.enum(["completed", "cancelled"]).default("completed"),
   note: z.string().max(MAX_WORK_THREAD_FINISH_NOTE_LENGTH).default("")
 }).strict().refine((input) => new Set(input.workspaceIds).size === input.workspaceIds.length &&
   new Set(input.forceWorkspaceIds).size === input.forceWorkspaceIds.length &&
   input.forceWorkspaceIds.every((id) => input.workspaceIds.includes(id)), {
   message: "Workspace IDs must be unique and force approvals must belong to the confirmed workspaces"
+}).refine((input) => !input.startThreadIds?.length ||
+  (input.outcome === "completed" && new Set(input.startThreadIds).size === input.startThreadIds.length), {
+  message: "Select each next work thread only once and only when completing the previous thread."
 });
 
 export const appSettingsSchema = z.object({
@@ -261,9 +288,8 @@ export const todoDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((va
 }, "Use a valid calendar date");
 const todoTitleSchema = z.string().trim().min(1).max(500);
 export const todoTargetSchema = z.object({ workThreadId: z.string().min(1).optional(), id: z.string().min(1) }).strict();
-export const createTodoSchema = z.object({ workThreadId: z.string().min(1).optional(), type: z.enum(["work", "life"]).optional(), title: todoTitleSchema, date: todoDateSchema }).strict()
-  .refine((input) => input.workThreadId === undefined || input.type === undefined, "Type is only used for standalone TODOs");
-export const updateTodoSchema = todoTargetSchema.extend({ title: todoTitleSchema.optional(), date: todoDateSchema.optional(), completed: z.boolean().optional() })
+export const createTodoSchema = z.object({ workThreadId: z.string().min(1).optional(), title: todoTitleSchema, date: todoDateSchema.optional() }).strict();
+export const updateTodoSchema = todoTargetSchema.extend({ title: todoTitleSchema.optional(), date: todoDateSchema.nullish(), completed: z.boolean().optional() })
   .refine((input) => input.title !== undefined || input.date !== undefined || input.completed !== undefined, "Provide a TODO change");
 
 export const renameWorkThreadSchema = z.object({
@@ -278,6 +304,7 @@ export const documentLinkSchema = z.string().url().refine((url) => {
 
 export const saveWorkThreadDocumentSchema = z.object({
   id: z.string().min(1),
+  baseRevision: z.number().int().nonnegative().safe(),
   content: z.string().max(MAX_WORK_THREAD_DOCUMENT_LENGTH)
 }).strict();
 
@@ -295,11 +322,6 @@ export const setWorkspacePinnedSchema = z.object({
 export const setWorkThreadPinnedSchema = z.object({
   id: z.string().min(1),
   pinned: z.boolean()
-}).strict();
-
-export const setWorkThreadTypeSchema = z.object({
-  id: z.string().min(1),
-  type: z.enum(["work", "life"])
 }).strict();
 
 /** Workspace names become worktree directory and branch segments, so they stay path-safe. */
@@ -323,15 +345,89 @@ export const createWorkspaceSchema = z.discriminatedUnion("kind", [
   }).strict()
 ]);
 
-export const workThreadCreationSchema = createWorkThreadSchema.extend({
-  operationId: z.string().min(1).max(100),
-  workspaces: z.array(z.object({
+const threadDefinition = z.object({
+  plan: workThreadPlanSchema.nullable().optional(),
+  name: z.string().trim().min(1).max(80),
+  content: z.string().max(MAX_WORK_THREAD_DOCUMENT_LENGTH).optional()
+}).strict();
+
+const workspaceEntry = z.object({
     entryId: z.string().min(1).max(100),
     configuration: z.discriminatedUnion("kind", [
       createWorkspaceSchema.options[0].omit({ workThreadId: true }),
       createWorkspaceSchema.options[1].omit({ workThreadId: true })
     ])
-  }).strict()).min(1).max(100)
+  }).strict();
+const environmentSchema = z.object({
+  checkoutIds: z.array(z.string().min(1)),
+  workspaces: z.array(workspaceEntry).max(100)
+}).strict().refine(value => new Set(value.workspaces.map(item => item.entryId)).size === value.workspaces.length, "Duplicate workspace entry");
+
+export const createWorkThreadSchema = threadDefinition.extend({
+  environment: environmentSchema.optional(),
+  insertBefore: z.object({
+    id: z.string().min(1), expectedStatus: z.enum(["planned", "pending", "active"]),
+    mode: z.enum(["manual", "automatic"])
+  }).strict().optional()
+}).refine(v => (!v.insertBefore || v.plan === null) && (!v.environment || v.plan !== undefined), "Only planned threads support deferred setup");
+
+export const plannedThreadBatchLimits = {
+  threads: 20,
+  todos: 30,
+  content: 16_000,
+  keyPattern: "^[a-zA-Z0-9_-]{1,64}$"
+};
+
+const plannedThreadKey = z.string().regex(new RegExp(plannedThreadBatchLimits.keyPattern));
+const plannedThreadBatchEntry = threadDefinition.pick({ name: true }).extend({
+  key: plannedThreadKey.refine((key) => key !== "current", "The key 'current' is reserved for the source thread"),
+  content: z.string().max(plannedThreadBatchLimits.content).refine((value) => value.trim().length > 0, "Provide a Markdown document"),
+  predecessor: plannedThreadKey.optional(),
+  activation: workThreadPlanSchema.shape.mode.optional(),
+  todos: z.array(createTodoSchema.omit({ workThreadId: true })).max(plannedThreadBatchLimits.todos).default([])
+});
+
+export const createPlannedWorkThreadsSchema = z.object({
+  threads: z.array(plannedThreadBatchEntry).min(1).max(plannedThreadBatchLimits.threads)
+}).strict().superRefine(({ threads }, context) => {
+  const earlierKeys = new Set(["current"]);
+  for (const [index, { key, predecessor, activation }] of threads.entries()) {
+    if (earlierKeys.has(key)) {
+      context.addIssue({ code: "custom", path: ["threads", index, "key"], message: "Use a unique batch key other than 'current'" });
+    }
+    if (predecessor !== undefined && (predecessor === key || !earlierKeys.has(predecessor))) {
+      context.addIssue({ code: "custom", path: ["threads", index, "predecessor"], message: "Reference 'current' or an earlier batch key" });
+    }
+    if (activation !== undefined && predecessor === undefined) {
+      context.addIssue({ code: "custom", path: ["threads", index, "activation"], message: "Specify a predecessor to set activation" });
+    }
+    earlierKeys.add(key);
+  }
+});
+
+export interface CreatedPlannedWorkThread {
+  key: string;
+  id: string;
+  name: string;
+  status: "planned";
+  predecessorId: string | null;
+  activation: WorkThreadPlan["mode"] | null;
+  todoCount: number;
+}
+
+export const configureThreadSchema = z.object({
+  id: z.string().min(1),
+  action: z.enum(["save", "retry", "discard"]),
+  environment: environmentSchema.optional(),
+  general: z.object({
+    name: renameWorkThreadSchema.shape.name,
+    plan: workThreadPlanSchema.nullable().optional()
+  }).strict().optional()
+}).strict().refine(input => input.action === "save" ? !!input.environment : !input.general && (input.action !== "discard" || !input.environment));
+
+export const workThreadCreationSchema = threadDefinition.omit({ plan: true }).extend({
+  operationId: z.string().min(1).max(100),
+  workspaces: z.array(workspaceEntry).min(1).max(100)
 }).strict().refine((input) => new Set(input.workspaces.map((item) => item.entryId)).size === input.workspaces.length, {
   message: "Workspace entry IDs must be unique"
 });
@@ -361,6 +457,7 @@ export const createWorkspaceMergeRequestSchema = z.object({
     hasUncommittedChanges: z.boolean(),
     remote: z.object({ host: z.string(), hostname: z.string(), path: z.string(), transport: z.enum(["ssh", "http", "https"]), suggestedBaseUrl: z.string(), suggestedProvider: z.enum(["github", "gitlab"]) }).strict()
   }).strict(),
+  confirmedMergedRequestUrl: z.string().max(8192).url().optional(),
   title: z.string().trim().min(1).max(255),
   description: z.string().max(60000)
 }).strict();
@@ -461,12 +558,13 @@ export interface DesktopBridge {
   finishDocumentClose(): void;
   openDocumentLink(url: string): Promise<void>;
   selectDirectory(): Promise<string | null>;
+  selectPrivateKey(): Promise<string | null>;
   browseDirectory(input: BrowseDirectoryInput): Promise<DirectoryListing>;
-  addDevice(input: AddRemoteDeviceInput): Promise<void>;
+  addDevice(input: AddRemoteDeviceInput): Promise<string>;
   updateDevice(input: UpdateRemoteDeviceInput): Promise<void>;
   deleteDevice(id: string): Promise<void>;
   pingDevices(): Promise<AppSnapshot>;
-  addProject(input: AddProjectInput): Promise<void>;
+  addProject(input: AddProjectInput): Promise<{ projectId: string; checkoutId: string }>;
   updateProject(input: UpdateProjectInput): Promise<void>;
   deleteProject(id: string): Promise<void>;
   setupProject(input: SetupProjectInput): Promise<void>;
@@ -476,15 +574,19 @@ export interface DesktopBridge {
   discardWorkThreadCreation(operationId: string): Promise<void>;
   onWorkThreadCreationChanged(listener: (state: WorkThreadCreation | null) => void): () => void;
   renameWorkThread(input: RenameWorkThreadInput): Promise<void>;
-  saveWorkThreadDocument(input: SaveWorkThreadDocumentInput): Promise<void>;
+  saveWorkThreadDocument(input: SaveWorkThreadDocumentInput): Promise<SaveWorkThreadDocumentResult>;
   setWorkThreadPinned(input: SetWorkThreadPinnedInput): Promise<void>;
   setWorkspacePinned(input: SetWorkspacePinnedInput): Promise<void>;
-  setWorkThreadType(input: SetWorkThreadTypeInput): Promise<void>;
   reorderWorkThreads(input: ReorderWorkThreadsInput): Promise<void>;
   inspectWorkThreadFinish(id: string): Promise<WorkThreadFinishInspection>;
   finishWorkThread(input: FinishWorkThreadInput): Promise<void>;
-  archiveWorkThread(id: string): Promise<void>;
-  restoreWorkThread(id: string): Promise<void>;
+  configureThread(input: ConfigureThread): Promise<void>;
+  startWorkThread(id: string): Promise<void>;
+  setWorkThreadPlan(input: SetWorkThreadPlanInput): Promise<void>;
+  pendingWorkThread(input: PendingWorkThreadInput): Promise<void>;
+  continueWorkThread(id: string): Promise<void>;
+  updateWorkThreadPendingNote(input: Omit<PendingWorkThreadInput, "plan">): Promise<void>;
+  reopenWorkThread(id: string): Promise<void>;
   deleteWorkThread(id: string): Promise<void>;
   createWorkspace(input: CreateWorkspaceInput): Promise<string>;
   listWorkspaceLinkCandidates(input: WorkspaceLinkInput): Promise<WorkspaceLinkCandidate[]>;
@@ -493,7 +595,6 @@ export interface DesktopBridge {
   deleteWorkspace(id: string, force?: boolean): Promise<WorkspaceChangeRecord>;
   exportWorkspaceChanges(markdown: string): Promise<boolean>;
   openWorkspaceInVSCode(id: string): Promise<void>;
-  openWorkspaceTmuxInIterm(id: string): Promise<void>;
   inspectWorkspaceMergeRequest(id: string): Promise<WorkspaceMergeRequest>;
   createWorkspaceMergeRequest(input: CreateWorkspaceMergeRequestInput): Promise<WorkspaceMergeRequestResult>;
   workspaceMergeRequestOperation(id: string): Promise<WorkspaceMergeRequestOperation | null>;
@@ -508,7 +609,6 @@ export interface DesktopBridge {
   resumeCodexSession(input: ResumeCodexSessionInput): Promise<CreateSessionResult>;
   saveTerminalPreset(input: SaveTerminalPresetInput): Promise<void>;
   deleteTerminalPreset(input: DeleteTerminalPresetInput): Promise<void>;
-  setFocusMode(enabled: boolean): void;
   resumeSession(id: string): Promise<void>;
   reorderSessions(input: ReorderSessionsInput): Promise<void>;
   markSessionViewed(id: string): Promise<void>;

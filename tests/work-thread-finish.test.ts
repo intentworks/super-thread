@@ -91,24 +91,24 @@ for (const outcome of ["completed", "cancelled"] as const) {
     const note = "  收尾说明\n保留 <script>literal text</script>  ";
     await f.service.finishWorkThread({ ...f.input(), outcome, note });
     const thread = f.service.snapshot().workThreads[0]!;
-    assert.deepEqual(thread.completion, { outcome, note, finishedAt: thread.archivedAt });
+    assert.deepEqual(thread.completion, { outcome, note, finishedAt: thread.finishedAt });
     assert.equal(thread.completion!.finishedAt, thread.updatedAt);
     assert.deepEqual((await new JsonStore(f.statePath).load()).workThreads[0]!.completion, thread.completion);
-    await f.service.restoreWorkThread(f.threadId);
-    await f.service.saveWorkThreadDocument({ id: f.threadId, content: "New draft" });
+    await f.service.reopenWorkThread(f.threadId);
+    await f.service.saveWorkThreadDocument({ id: f.threadId, baseRevision: 0, content: "New draft" });
     assert.deepEqual(f.service.snapshot().workThreads[0]!.completion, thread.completion);
     await f.service.finishWorkThread(f.input());
-    assert.deepEqual(f.service.snapshot().workThreads[0]!.completion, { outcome: "completed", note: "", finishedAt: f.service.snapshot().workThreads[0]!.archivedAt });
+    assert.deepEqual(f.service.snapshot().workThreads[0]!.completion, { outcome: "completed", note: "", finishedAt: f.service.snapshot().workThreads[0]!.finishedAt });
   });
 }
 
-test("plain archive and legacy snapshots have no inferred Finish outcome", async () => {
+test("Pending does not infer a Finish outcome", async () => {
   const f = await fixture();
-  await f.service.archiveWorkThread(f.threadId);
+  await f.service.pendingWorkThread({ id: f.threadId });
   assert.equal((await new JsonStore(f.statePath).load()).workThreads[0]!.completion, undefined);
 });
 
-test("finish previews checks without mutation, deletes all owned workspaces and archives while preserving Doc/TODO", async () => {
+test("finish previews checks without mutation, deletes all owned workspaces and finishes while preserving Doc/TODO", async () => {
   const f = await fixture();
   const before = f.service.snapshot();
   const preview = await f.service.inspectWorkThreadFinish(f.threadId);
@@ -118,16 +118,16 @@ test("finish previews checks without mutation, deletes all owned workspaces and 
   assert.equal(preview.workspaces[0]!.runningSessionCount, 1);
   await f.service.finishWorkThread(f.input());
   const after = f.service.snapshot();
-  assert.equal(after.workThreads[0]!.status, "archived");
+  assert.equal(after.workThreads[0]!.status, "finished");
   assert.equal(after.workThreads[0]!.document, "Keep my Doc");
   assert.deepEqual(after.workThreads[0]!.projectIds, ["project"]);
   assert.deepEqual(after.workThreads[0]!.todos, before.workThreads[0]!.todos);
-  assert.ok(after.workThreads[0]!.archivedAt);
-  assert.deepEqual(after.workThreads[0]!.completion, { outcome: "completed", note: "", finishedAt: after.workThreads[0]!.archivedAt });
+  assert.ok(after.workThreads[0]!.finishedAt);
+  assert.deepEqual(after.workThreads[0]!.completion, { outcome: "completed", note: "", finishedAt: after.workThreads[0]!.finishedAt });
   assert.equal(after.workspaces.length + after.sessions.length + after.browserTabs.length + after.filePreviewTabs.length, 0);
   assert.deepEqual(f.calls, [{ path: "/work/one", force: false, deviceId: "dev_local" }, { path: "/work/two", force: false, deviceId: "remote" }]);
   assert.deepEqual(f.killed, ["session-one", "session-two", "session-main"]);
-  await f.service.restoreWorkThread(f.threadId);
+  await f.service.reopenWorkThread(f.threadId);
   assert.equal(f.service.snapshot().workspaces.length, 0);
   assert.equal(f.service.snapshot().workThreads[0]!.status, "active");
   assert.deepEqual((await new JsonStore(f.statePath).load()).workThreads[0]!.projectIds, ["project"]);
@@ -182,7 +182,7 @@ for (const submodule of [
     await f.service.finishWorkThread({ ...f.input(), forceWorkspaceIds: ["two"] });
     assert.deepEqual(f.calls.map((call) => call.force), [true, true]);
     assert.equal(f.service.snapshot().workspaces.length, 0);
-    assert.equal(f.service.snapshot().workThreads[0]!.status, "archived");
+    assert.equal(f.service.snapshot().workThreads[0]!.status, "finished");
   });
 }
 
@@ -202,7 +202,7 @@ test("unchanged submodules do not warn or require approval for deletion and Fini
   await f.service.finishWorkThread(f.input());
   // Git still needs --force to remove initialized submodules after the risk checks pass.
   assert.deepEqual(f.calls.map((call) => call.force), [true, true]);
-  assert.equal(f.service.snapshot().workThreads[0]!.status, "archived");
+  assert.equal(f.service.snapshot().workThreads[0]!.status, "finished");
 });
 
 test("only changed submodules appear in deletion warnings", async () => {
@@ -221,7 +221,7 @@ test("only changed submodules appear in deletion warnings", async () => {
 
 test("partial deletion failure keeps thread active and retry touches only remaining workspaces", async () => {
   const f = await fixture(); f.failedDeletes.add("/work/two");
-  await assert.rejects(() => f.service.finishWorkThread({ ...f.input(), outcome: "cancelled", note: "Not saved yet" }), /1 workspace\(s\) deleted.*not archived/);
+  await assert.rejects(() => f.service.finishWorkThread({ ...f.input(), outcome: "cancelled", note: "Not saved yet" }), /1 workspace\(s\) deleted.*not finished/);
   assert.equal(f.service.snapshot().workThreads[0]!.status, "active");
   assert.equal(f.service.snapshot().workThreads[0]!.completion, undefined);
   assert.deepEqual(f.service.snapshot().workspaces.map((item) => item.id), ["two", "main"]);
@@ -231,13 +231,13 @@ test("partial deletion failure keeps thread active and retry touches only remain
   assert.match(records.find((record) => record.workspaceId === "two")?.error ?? "", /deletion failed/);
   f.failedDeletes.clear(); await f.service.finishWorkThread(f.input());
   assert.deepEqual(f.calls.map((item) => item.path), ["/work/one", "/work/two"]);
-  assert.equal(f.service.snapshot().workThreads[0]!.status, "archived");
+  assert.equal(f.service.snapshot().workThreads[0]!.status, "finished");
   const reloaded = await new JsonStore(f.statePath).load();
   assert.equal(reloaded.workThreads[0]!.workspaceChanges?.length, 3);
   assert.ok(reloaded.workThreads[0]!.workspaceChanges!.every((record) => record.outcome === "deleted" && !record.error));
 });
 
-test("deletion retains structured submodule evidence independently of Doc autosaves and archival", async () => {
+test("deletion retains structured submodule evidence independently of Doc autosaves and Finish", async () => {
   const f = await fixture();
   const changes = { baseline: { source: "created" as const, capturedAt: "start", commit: "a".repeat(40) }, submodules: [
     { path: "deps/core", hasUncommittedChanges: false, hasUntrackedFiles: false, unmergedCommitCount: 0, initialized: true, activity: "version" as const,
@@ -251,13 +251,13 @@ test("deletion retains structured submodule evidence independently of Doc autosa
   const deleted = await f.service.deleteWorkspace("one", true);
   assert.equal(deleted.outcome, "deleted");
   assert.deepEqual(deleted.changes, changes);
-  await f.service.saveWorkThreadDocument({ id: f.threadId, content: "An unrelated Doc edit" });
+  await f.service.saveWorkThreadDocument({ id: f.threadId, baseRevision: 0, content: "An unrelated Doc edit" });
   await f.service.finishWorkThread(f.input());
   const loaded = await new JsonStore(f.statePath).load();
   const record = loaded.workThreads[0]!.workspaceChanges!.find((item) => item.workspaceId === "one")!;
   assert.deepEqual(record.changes, changes);
   assert.equal(loaded.workThreads[0]!.document, "An unrelated Doc edit");
-  assert.equal(loaded.workThreads[0]!.status, "archived");
+  assert.equal(loaded.workThreads[0]!.status, "finished");
 });
 
 for (const outcome of ["completed", "cancelled"] as const) {
@@ -278,8 +278,8 @@ for (const outcome of ["completed", "cancelled"] as const) {
     assert.equal(partial.workThreads[0]!.workspaceChanges![1]!.outcome, "failed");
     assert.ok(partial.workThreads[0]!.workspaceChanges!.every((record) => record.changes?.repository?.commits[0]?.subject === "期间工作"));
     f.failedDeletes.clear();
-    await Promise.all([f.service.finishWorkThread({ ...f.input(), outcome }), f.service.saveWorkThreadDocument({ id: f.threadId, content: "Keep this draft" })]);
-    await f.service.restoreWorkThread(f.threadId);
+    await Promise.all([f.service.finishWorkThread({ ...f.input(), outcome }), f.service.saveWorkThreadDocument({ id: f.threadId, baseRevision: 0, content: "Keep this draft" })]);
+    await f.service.reopenWorkThread(f.threadId);
     const loaded = await new JsonStore(f.statePath).load();
     const thread = loaded.workThreads[0]!;
     assert.equal(thread.document, "Keep this draft");
@@ -306,14 +306,14 @@ test("finish rechecks Git risks immediately before deletion", async () => {
   assert.equal(f.calls.length + f.killed.length, 0);
 });
 
-test("running finish excludes competing finish, archive, delete, and workspace/session creation", async () => {
+test("running finish excludes competing finish, Pending, delete, and workspace/session creation", async () => {
   const f = await fixture(); let release!: () => void;
   await f.store.update((draft) => { draft.sessions[0]!.status = "exited"; });
   f.hold(new Promise<void>((resolve) => { release = resolve; }));
   const finishing = f.service.finishWorkThread(f.input());
   try {
     await assert.rejects(() => f.service.finishWorkThread(f.input()), /finish is in progress/);
-    await assert.rejects(() => f.service.archiveWorkThread(f.threadId), /finish is in progress/);
+    await assert.rejects(() => f.service.pendingWorkThread({ id: f.threadId }), /finish is in progress/);
     await assert.rejects(() => f.service.deleteWorkThread(f.threadId), /finish is in progress/);
     await assert.rejects(() => f.service.deleteWorkspace("one"), /finish is in progress/);
     await assert.rejects(() => f.service.createWorkspace({ workThreadId: f.threadId, projectId: "project", deviceId: "dev_local", name: "new", kind: "main" }), /finish is in progress/);
@@ -322,7 +322,7 @@ test("running finish excludes competing finish, archive, delete, and workspace/s
   } finally { release(); await finishing; }
 });
 
-test("empty threads finish; archived threads and creating workspaces cannot finish", async () => {
+test("empty threads finish; finished threads and creating workspaces cannot finish", async () => {
   const f = await fixture();
   await f.store.update((draft) => { draft.workspaces[1]!.status = "creating"; });
   assert.match((await f.service.inspectWorkThreadFinish(f.threadId)).workspaces[1]!.error!, /creation/);
@@ -330,8 +330,8 @@ test("empty threads finish; archived threads and creating workspaces cannot fini
   assert.equal(f.calls.length, 0);
   const id = await f.service.createWorkThread({ name: "Empty" });
   await f.service.finishWorkThread({ id, workspaceIds: [], forceWorkspaceIds: [] });
-  assert.equal(f.service.snapshot().workThreads.find((item) => item.id === id)!.status, "archived");
-  await assert.rejects(() => f.service.finishWorkThread({ id, workspaceIds: [], forceWorkspaceIds: [] }), /Restore/);
+  assert.equal(f.service.snapshot().workThreads.find((item) => item.id === id)!.status, "finished");
+  await assert.rejects(() => f.service.finishWorkThread({ id, workspaceIds: [], forceWorkspaceIds: [] }), /already finished/);
 });
 
 test("legacy failed workspaces and base-directory aliases retain their directories and never run Git delete", async () => {
@@ -342,16 +342,16 @@ test("legacy failed workspaces and base-directory aliases retain their directori
   });
   await f.service.finishWorkThread(f.input());
   assert.equal(f.calls.length, 0);
-  assert.equal(f.service.snapshot().workThreads[0]!.status, "archived");
+  assert.equal(f.service.snapshot().workThreads[0]!.status, "finished");
 });
 
-test("failed archival after successful deletion can retry an empty thread without deleting again", async () => {
+test("failed final persistence after successful deletion can retry an empty thread without deleting again", async () => {
   const f = await fixture();
   const update = f.store.update.bind(f.store);
   let failArchive = true;
   f.store.update = (mutator) => update((draft) => {
     mutator(draft);
-    if (failArchive && draft.workThreads[0]!.status === "archived") throw new Error("archive save failed");
+    if (failArchive && draft.workThreads[0]!.status === "finished") throw new Error("archive save failed");
   });
   await assert.rejects(() => f.service.finishWorkThread(f.input()), /3 workspace\(s\) deleted/);
   assert.equal(f.service.snapshot().workThreads[0]!.status, "active");
@@ -360,7 +360,7 @@ test("failed archival after successful deletion can retry an empty thread withou
   failArchive = false;
   await f.service.finishWorkThread(f.input());
   assert.equal(f.calls.length, 2);
-  assert.equal(f.service.snapshot().workThreads[0]!.status, "archived");
+  assert.equal(f.service.snapshot().workThreads[0]!.status, "finished");
 });
 
 test("finish leaves standalone workspaces and other work threads untouched", async () => {
@@ -385,7 +385,7 @@ test("finish cannot race an already running standalone workspace deletion", asyn
   } finally { release(); await deleting; }
   await f.service.finishWorkThread(f.input());
   assert.deepEqual(f.calls.map((item) => item.path), ["/work/one", "/work/two"]);
-  assert.equal(f.service.snapshot().workThreads[0]!.status, "archived");
+  assert.equal(f.service.snapshot().workThreads[0]!.status, "finished");
 });
 
 

@@ -2,6 +2,8 @@ import { BrowserRuntime } from "./runtime/browser-runtime";
 import { FilePreviewRuntime, FILE_PREVIEW_SCHEME } from "./runtime/file-preview-runtime";
 import { app, BrowserWindow, dialog, nativeTheme, net, powerMonitor, protocol, safeStorage } from "electron";
 import { GitHostingStore } from "./persistence/git-hosting-store";
+import { SshCredentialStore } from "./persistence/ssh-credential-store";
+import { configureSshAuthentication } from "./runtime/ssh-auth";
 import { GitHostingService } from "./application/git-hosting-service";
 import { join } from "node:path";
 import { applicationUserDataPath } from "./application-paths";
@@ -12,6 +14,8 @@ import { JsonStore } from "./persistence/json-store";
 import { createMainWindow } from "./windows/create-main-window";
 import { channels } from "../shared/contract";
 import { DeviceCodexRecordingInstaller } from "./runtime/codex-recording";
+import { TerminalRuntime } from "./runtime/terminal-runtime";
+import planningSkill from "../../skills/plan-superthread-okr/SKILL.md?raw";
 import { terminalCloseOptions } from "./application/terminal-close-confirmation";
 
 let mainWindow: BrowserWindow | null = null;
@@ -28,7 +32,11 @@ app.whenReady().then(async () => {
   }
 
   const hosting = new GitHostingService(new GitHostingStore(join(app.getPath("userData"), "git-hosting.json"), safeStorage), (url, init) => net.fetch(url, init));
-  const service = new WorkspaceService(new JsonStore(join(app.getPath("userData"), "workspace-runtime.json")), undefined, undefined, undefined, undefined, undefined, undefined, new DeviceCodexRecordingInstaller(), hosting);
+  const sshCredentials = new SshCredentialStore(join(app.getPath("userData"), "ssh-credentials.json"), safeStorage);
+  await sshCredentials.initialize();
+  configureSshAuthentication((connection) => sshCredentials.environment(connection));
+  const terminals = new TerminalRuntime(undefined, undefined, undefined, planningSkill);
+  const service = new WorkspaceService(new JsonStore(join(app.getPath("userData"), "workspace-runtime.json")), terminals, undefined, undefined, undefined, undefined, new DeviceCodexRecordingInstaller(planningSkill), hosting, sshCredentials, true);
   await service.initialize();
   const browsers = new BrowserRuntime(service);
   const previews = new FilePreviewRuntime(service);
@@ -38,7 +46,7 @@ app.whenReady().then(async () => {
     else owner.close();
   }, browsers, previews);
   powerMonitor.on("resume", () => service.reconnectTunnels());
-  app.once("will-quit", () => service.shutdown());
+  app.once("will-quit", () => { service.shutdown(); void sshCredentials.close(); });
   let quitConfirmed = false;
   let quitChecking = false;
   app.on("before-quit", (event) => {

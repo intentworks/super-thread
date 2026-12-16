@@ -77,7 +77,7 @@ for (const { provider, baseUrl } of [
     const path = provider === "github" ? "team/repo" : "team/sub/repo";
     const webUrl = `${baseUrl}/${path}/${provider === "github" ? "pull" : "-/merge_requests"}/42`;
     const calls: Array<{ url: URL; init: RequestInit }> = [];
-    const entry = (id: number) => provider === "github" ? { head: { repo: { id }, ref: "work/demo" }, state: "closed", html_url: webUrl }
+    const entry = (id: number) => provider === "github" ? { head: { repo: { id }, ref: "work/demo" }, state: "closed", merged_at: "2026-12-10T08:00:00Z", html_url: webUrl }
       : { source_project_id: id, source_branch: "work/demo", state: "merged", web_url: webUrl };
     const fetcher: HostingFetch = async (input, init) => {
       const url = new URL(input); calls.push({ url, init });
@@ -97,7 +97,7 @@ for (const { provider, baseUrl } of [
     assert.equal(await client.user(), "alice");
     const repository = await client.repository(path);
     await client.checkTarget(repository, "release/stable");
-    assert.equal(await client.existing(repository, "work/demo"), webUrl);
+    assert.deepEqual(await client.findBranchRequests(repository, "work/demo"), { mergedRequestUrl: webUrl });
     const title = "Fix 'quotes' $() 中文", description = "First line\n\nSecond line";
     assert.equal(await client.create(repository, "work/demo", "release/stable", title, description), webUrl);
     const posted = JSON.parse(calls.at(-1)!.init.body as string);
@@ -107,6 +107,19 @@ for (const { provider, baseUrl } of [
     if (provider === "gitlab") assert.match(calls[1]!.url.href, /\/prefix\/api\/v4\/projects\/team%2Fsub%2Frepo/);
   });
 }
+
+test("a same-branch unmerged request on a later page takes precedence over merged history", async () => {
+  const baseUrl = "https://github.com";
+  const path = "team/repo";
+  const entry = { head: { repo: { id: 1 }, ref: "feature" }, state: "closed", merged_at: "2026-12-10T08:00:00Z", html_url: `${baseUrl}/${path}/pull/42` };
+  const existingUrl = `${baseUrl}/${path}/pull/12`;
+  const client = new GitHostingClient({ provider: "github", baseUrl }, "test", async (url) =>
+    Response.json(new URL(url).searchParams.get("page") === "1"
+      ? Array.from({ length: 100 }, () => entry)
+      : [{ ...entry, merged_at: null, html_url: existingUrl }])
+  );
+  assert.deepEqual(await client.findBranchRequests({ id: 1, path }, "feature"), { existingUrl });
+});
 
 test("API errors distinguish authorization, access, rate limits, and network without reflecting secrets", async () => {
   for (const [status, code] of [[401, "authentication"], [403, "permission"], [404, "not-found"], [429, "rate-limit"], [422, "validation"], [503, "network"]] as const) {

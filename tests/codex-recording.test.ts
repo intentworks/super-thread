@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdtemp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -18,6 +18,24 @@ const exec = promisify(execFile);
 const token = "ab".repeat(24);
 const event = { id: "conversation-1", cwd: "/repo", event: "SessionStart" as const };
 const frame = (data: unknown): string => `${CODEX_FRAME_PREFIX}${Buffer.from(JSON.stringify(data)).toString("base64")}\x07`;
+
+test("the bundled OKR skill installs into the device's Codex skill directory and preserves custom content", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "superthread-okr-skill-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const skill = await readFile("skills/plan-superthread-okr/SKILL.md", "utf8");
+  const helper = join(directory, "collector.py");
+  const command = codexRecordingCommand("install", undefined, undefined, undefined, true, skill);
+  const encoded = command.match(/b64decode\([^a-zA-Z0-9+/=]*([a-zA-Z0-9+/=]+)/)?.[1];
+  assert.ok(encoded);
+  await writeFile(helper, Buffer.from(encoded, "base64"));
+  const install = () => exec("python3", ["-c", "import runpy, sys; from pathlib import Path; runpy.run_path(sys.argv[1])['install_planning_skill'](Path(sys.argv[2]))", helper, directory]);
+  await install();
+  const installed = join(directory, "skills", "plan-superthread-okr", "SKILL.md");
+  assert.equal(await readFile(installed, "utf8"), skill);
+  await writeFile(installed, "My own custom skill");
+  await install();
+  assert.equal(await readFile(installed, "utf8"), "My own custom skill");
+});
 
 test("OSC decoder survives every split boundary and preserves ordinary terminal controls", () => {
   const message = `before\x1b]0;title\x07${frame({ ...event, token })}after中文`;
@@ -222,7 +240,7 @@ async function setup(): Promise<{ service: WorkspaceService; store: JsonStore; p
   const terminals = Object.assign(new EventEmitter(), { has: (id: string) => live.has(id) }) as unknown as TerminalRuntime;
   const installs: string[] = [];
   let failInstall = false;
-  const service = new WorkspaceService(store, terminals, undefined, undefined, { sync() {}, reconnectAll() {}, setReconnectEnabled() {}, stop() {} }, undefined, undefined, {
+  const service = new WorkspaceService(store, terminals, undefined, undefined, { sync() {}, reconnectAll() {}, setReconnectEnabled() {}, stop() {} }, undefined, {
     async install(connection) { installs.push(connection.deviceId); if (failInstall) throw new Error("Python 3 missing"); return "Installed"; }
   });
   await service.initialize();
@@ -286,7 +304,7 @@ test("deduplication and first prompt labels use terminal membership rather than 
   assert.equal(store.snapshot().workThreads[1]!.codexSessions![0]!.codexSessionId, "other-thread");
   await store.update((draft) => {
     draft.sessions = []; draft.workspaces = []; draft.projects = []; draft.devices = [];
-    draft.workThreads[0]!.status = "archived";
+    draft.workThreads[0]!.status = "finished";
   });
   const reloaded = await new JsonStore(path).load();
   assert.deepEqual(reloaded.workThreads[0]!.codexSessions, records);
@@ -313,7 +331,7 @@ test("live Codex attachments follow the current invocation and terminal, indepen
   await service.recordCodexSession({ ...start, id: start.runId!, event: "LaunchEnd", cwd: "" });
   assert.deepEqual(service.snapshot().runningCodexSessions?.map((item) => item.codexSessionId).sort(), ["conversation-1", "new-launch"]);
   assert.equal(store.snapshot().workThreads[0]?.codexSessions?.length, 3, "Exit metadata must not create history");
-  await store.update((draft) => { draft.workThreads[0]!.status = "archived"; });
+  await store.update((draft) => { draft.workThreads[0]!.status = "finished"; });
   assert.equal(service.snapshot().runningCodexSessions?.length, 2, "Archiving leaves the running terminal alive");
   live.delete("terminal-a");
   terminals.emit("exit", { sessionId: "terminal-a", exitCode: 0 });

@@ -13,7 +13,7 @@ test("search matches names or saved documents across active and archived threads
   const threads = [
     thread("name", { name: "API rollout", documentUpdatedAt: "2026-11-02T00:00:00Z", pinned: true }),
     thread("document", { document: "Update the api contract", documentUpdatedAt: "2026-11-04T00:00:00Z" }),
-    thread("archived", { status: "archived", document: "API history" }),
+    thread("finished", { status: "finished", document: "API history" }),
     thread("todo", { todos: [{ id: "todo", title: "API todo", date: "2026-11-06", createdAt: "now", updatedAt: "now" }] }),
     thread("empty"),
     thread("both", { name: "API upgrade", document: "API API" })
@@ -21,22 +21,22 @@ test("search matches names or saved documents across active and archived threads
   const result = new WorkThreadSearch().search(threads, " api ");
   assert.equal(result.query, "api");
   assert.deepEqual(result.active.map((item) => item.thread.id), ["document", "name", "both"]);
-  assert.deepEqual(result.archived.map((item) => item.thread.id), ["archived"]);
-  assert.deepEqual(result.all.map((item) => item.thread.id), ["document", "name", "archived", "both"]);
+  assert.deepEqual(result.finished.map((item) => item.thread.id), ["finished"]);
+  assert.deepEqual(result.all.map((item) => item.thread.id), ["document", "name", "both", "finished"]);
   assert.deepEqual(highlighted(result.active[1]!.name), ["API"]);
   assert.equal(result.active[1]!.excerpt, null);
   assert.deepEqual(highlighted(result.active[2]!.excerpt!), ["API", "API"]);
-  assert.deepEqual(threads.map((item) => item.id), ["name", "document", "archived", "todo", "empty", "both"]);
+  assert.deepEqual(threads.map((item) => item.id), ["name", "document", "finished", "todo", "empty", "both"]);
 });
 
 test("empty and whitespace queries restore all results without parsing documents", () => {
   const search = new WorkThreadSearch(() => { throw new Error("Empty searches do not need document text"); });
-  const threads = [thread("active"), thread("archived", { status: "archived" })];
+  const threads = [thread("active"), thread("finished", { status: "finished" })];
   for (const query of ["", " \n\t "]) {
     const result = search.search(threads, query);
     assert.equal(result.query, "");
     assert.equal(result.active.length, 1);
-    assert.equal(result.archived.length, 1);
+    assert.equal(result.finished.length, 1);
     assert.equal(result.all.length, 2);
     assert.deepEqual(result.active[0]!.name, [{ text: "active", highlight: false }]);
     assert.equal(result.active[0]!.excerpt, null);
@@ -99,9 +99,9 @@ test("cache reuses unchanged documents and refreshes after saves, removal, and s
   assert.equal(search.search([original], "old").active.length, 1);
   assert.equal(search.search([{ ...original, name: "Renamed" }], "needle").active.length, 1);
   assert.equal(extractions, 1);
-  const saved = { ...original, document: "New needle", status: "archived" as const };
-  assert.equal(search.search([saved], "old").archived.length, 0);
-  assert.equal(search.search([saved], "new").archived.length, 1);
+  const saved = { ...original, document: "New needle", status: "finished" as const };
+  assert.equal(search.search([saved], "old").finished.length, 0);
+  assert.equal(search.search([saved], "new").finished.length, 1);
   assert.equal(extractions, 2);
   search.search([], "new");
   search.search([saved], "new");

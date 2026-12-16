@@ -36,7 +36,8 @@ export class GitHostingClient {
     await this.request(`${this.repositoryEndpoint(repository)}${this.provider === "github" ? "/branches/" : "/repository/branches/"}${encodeURIComponent(branch)}`);
   }
 
-  async existing(repository: HostingRepository, branch: string): Promise<string | undefined> {
+  async findBranchRequests(repository: HostingRepository, branch: string): Promise<{ existingUrl?: string; mergedRequestUrl?: string }> {
+    let mergedRequestUrl: string | undefined;
     for (let page = 1; ; page++) {
       const query = new URLSearchParams({ state: "all", per_page: "100", page: String(page) });
       if (this.provider === "github") query.set("head", `${repository.path.split("/")[0]}:${branch}`);
@@ -52,9 +53,11 @@ export class GitHostingClient {
           if (typeof entry?.source_project_id !== "number" || typeof entry.source_branch !== "string") throw new GitHostingError("validation", "Could not verify the source repository of an existing request.");
           if (entry.source_project_id !== repository.id || entry.source_branch !== branch) continue;
         }
-        return this.requestUrl(this.provider === "github" ? entry.html_url : entry.web_url, repository);
+        const merged = this.provider === "github" ? typeof entry.merged_at === "string" && Boolean(entry.merged_at) : entry.state === "merged";
+        if (!merged) return { existingUrl: this.requestUrl(this.provider === "github" ? entry.html_url : entry.web_url, repository) };
+        mergedRequestUrl ??= this.requestUrl(this.provider === "github" ? entry.html_url : entry.web_url, repository);
       }
-      if (entries.length < 100) return undefined;
+      if (entries.length < 100) return { mergedRequestUrl };
     }
   }
 

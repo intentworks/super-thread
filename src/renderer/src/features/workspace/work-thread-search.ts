@@ -34,7 +34,9 @@ export interface WorkThreadSearchResults {
   query: string;
   all: WorkThreadSearchResult[];
   active: WorkThreadSearchResult[];
-  archived: WorkThreadSearchResult[];
+  planned: WorkThreadSearchResult[];
+  pending: WorkThreadSearchResult[];
+  finished: WorkThreadSearchResult[];
 }
 
 function segments(text: string, matcher: RegExp, start = 0, end = text.length): SearchSegment[] {
@@ -71,7 +73,7 @@ export class WorkThreadSearch {
 
   search(threads: readonly WorkThread[], input: string): WorkThreadSearchResults {
     const query = normalizeSearchText(input);
-    const results: WorkThreadSearchResults = { query, all: [], active: [], archived: [] };
+    const results: WorkThreadSearchResults = { query, all: [], active: [], planned: [], pending: [], finished: [] };
     const ids = new Set(threads.map((thread) => thread.id));
     for (const id of this.documents.keys()) if (!ids.has(id)) this.documents.delete(id);
     // Escape user input so punctuation is literal, with Unicode-aware case matching.

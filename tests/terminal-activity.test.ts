@@ -108,7 +108,7 @@ test("concurrent Activity refreshes coalesce and an exit during inspection canno
   assert.deepEqual(f.service.snapshot().terminalPrograms, []);
 });
 
-test("Codex rows suppress duplicate terminal rows, and archived running terminals still open their original workspace", async () => {
+test("Codex rows suppress duplicate terminal rows, and Pending terminals open their original workspace", async () => {
   const f = await fixture();
   await f.service.inspectTerminalActivity({ scope: "local" });
   const snapshot = f.service.snapshot();
@@ -116,12 +116,14 @@ test("Codex rows suppress duplicate terminal rows, and archived running terminal
   const entries = activityEntries(snapshot);
   assert.equal(entries.filter((item) => item.terminal.id === "foreground").length, 1);
   assert.equal(entries[0]?.title, "Prompt summary");
-  snapshot.workThreads[0]!.status = "archived";
+  snapshot.workThreads[0]!.status = "pending";
   snapshot.runningCodexSessions = [];
   assert.deepEqual(visibleWorkspaces(snapshot, { type: "all-workspaces" }), []);
-  assert.deepEqual(visibleWorkspaces(snapshot, { type: "work-thread", id: "thread" }).map((item) => item.id), ["local-workspace"]);
+  assert.deepEqual(visibleWorkspaces(snapshot, { type: "work-thread", id: "thread" }).map((item) => item.id), ["local-workspace", "remote-workspace"]);
   snapshot.sessions.forEach((session) => { session.status = "exited"; });
   assert.deepEqual(activityEntries(snapshot), []);
+  assert.deepEqual(visibleWorkspaces(snapshot, { type: "work-thread", id: "thread" }).map((item) => item.id), ["local-workspace", "remote-workspace"]);
+  snapshot.workThreads[0]!.status = "finished";
   assert.deepEqual(visibleWorkspaces(snapshot, { type: "work-thread", id: "thread" }), []);
 });
 

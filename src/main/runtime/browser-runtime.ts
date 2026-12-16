@@ -1,6 +1,7 @@
 import { attachWorkspaceShortcuts } from "../windows/workspace-shortcuts";
 import { captureNativePane } from "./native-pane-snapshot";
-import { BrowserWindow, WebContentsView, session } from "electron";
+import { app, BrowserWindow, WebContentsView, session } from "electron";
+import { useDarkPdfAppearance } from "./pdf-appearance";
 import type { BrowserLayoutInput, BrowserState, BrowserTab } from "../../shared/domain";
 import { isBrowserUrl } from "../../shared/browser-url";
 import { channels } from "../../shared/contract";
@@ -26,6 +27,11 @@ export class BrowserRuntime {
     isolated.setPermissionCheckHandler(() => false);
     isolated.setDevicePermissionHandler(() => false);
     isolated.on("will-download", (event) => event.preventDefault());
+    app.on("web-contents-created", (_event, contents) => {
+      if (contents.getType() !== "remote" || contents.session !== isolated) return;
+      useDarkPdfAppearance(contents);
+      if (this.window && !this.window.isDestroyed()) attachWorkspaceShortcuts(this.window, contents);
+    });
     service.on("changed", () => this.reconcile());
   }
 
@@ -58,8 +64,9 @@ export class BrowserRuntime {
       partition: "persist:workspace-browser", nodeIntegration: false,
       nodeIntegrationInSubFrames: false, nodeIntegrationInWorker: false,
       contextIsolation: true, sandbox: true, webSecurity: true,
-      allowRunningInsecureContent: false, webviewTag: false
+      allowRunningInsecureContent: false, webviewTag: false, plugins: true
     } });
+    view.setBackgroundColor("#181818");
     const page: Page = { view, visible: false, state: { id: tab.id, loading: false, canGoBack: false, canGoForward: false }, savingAddress: false, navigationGeneration: 0 };
     this.pages.set(tab.id, page);
     owner.contentView.addChildView(view);

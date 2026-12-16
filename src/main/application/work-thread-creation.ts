@@ -32,7 +32,7 @@ export class WorkThreadCreationCoordinator {
     if (previous?.status === "running" || previous?.status === "completed") return this.current()!;
     const snapshot = this.services.snapshot();
     const thread = snapshot.workThreads.find((item) => item.id === previous?.threadId);
-    if (previous?.threadId && thread?.status !== "active") throw new Error("The work thread is missing or archived. Restore it or discard this creation.");
+    if (previous?.threadId && thread?.status !== "active") throw new Error("The work thread is missing or inactive. Continue or reopen it or discard this creation.");
     if (!previous?.threadId && snapshot.workThreads.some((item) => item.name.trim().toLowerCase() === input.name.toLowerCase())) throw new Error(`A work thread named ${input.name} already exists.`);
     for (const entry of previous?.entries ?? []) {
       const existing = entry.workspaceId && snapshot.workspaces.find((item) => item.id === entry.workspaceId);
@@ -55,7 +55,6 @@ export class WorkThreadCreationCoordinator {
       ...input,
       // Thread content is captured once; retries never overwrite an independently edited Doc.
       name: previous?.threadId ? previous.name : input.name,
-      type: previous?.threadId ? previous.type : input.type,
       content: previous?.threadId ? previous.content : input.content,
       threadId: previous?.threadId,
       status: "running",
@@ -84,9 +83,9 @@ export class WorkThreadCreationCoordinator {
     try {
       if (!state.threadId) {
         const threadId = `thread_${randomUUID().slice(0, 8)}`;
-        // Reserve identity before the asynchronous write, so archive/delete cannot race it.
+        // Reserve identity before the asynchronous write, so state changes/delete cannot race it.
         state.threadId = threadId;
-        try { await this.services.createWorkThread({ name: state.name, type: state.type, content: state.content }, threadId); }
+        try { await this.services.createWorkThread({ name: state.name, content: state.content }, threadId); }
         catch (error) { state.threadId = undefined; throw error; }
       }
       for (const item of state.workspaces) {

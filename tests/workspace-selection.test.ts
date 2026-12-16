@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { workspaceOverview, formatDocumentUpdate, workThreadArchivedDuration, workThreadDocumentUpdate, workThreadsByDocumentUpdate, resolveSelectionId, sortedWorkThreads, visibleWorkspaces, workspaceProjectName } from "../src/renderer/src/features/workspace/selection";
+import { workspaceOverview, formatDocumentUpdate, workThreadDocumentUpdate, workThreadsByDocumentUpdate, resolveSelectionId, sortedWorkThreads, visibleWorkspaces, workspaceProjectName } from "../src/renderer/src/features/workspace/selection";
 import { emptySnapshot, type Workspace } from "../src/shared/domain";
 
 test("workspace selection adopts the first project added after the dialog mounts", () => {
@@ -45,23 +45,25 @@ const workspace = (id: string, workThreadId: string | undefined, projectId: stri
   updatedAt: "now"
 });
 
-test("a running Codex target in an archived thread opens only in that explicit thread scope", () => {
+test("Pending workspaces open in explicit thread scope regardless of activity, while Finished stays hidden", () => {
   const snapshot = emptySnapshot();
-  snapshot.workThreads.push({ id: "archived", name: "Archived", status: "archived", pinned: false, createdAt: "now", updatedAt: "now" });
-  snapshot.workspaces.push(workspace("live-workspace", "archived", "project"));
+  snapshot.workThreads.push({ id: "pending", name: "Pending", status: "pending", pinned: false, createdAt: "now", updatedAt: "now" });
+  snapshot.workspaces.push(workspace("live-workspace", "pending", "project"));
   snapshot.sessions.push({ id: "live-terminal", workspaceId: "live-workspace", name: "Terminal", status: "running", shell: "zsh", createdAt: "now" });
   snapshot.runningCodexSessions = [{ terminalId: "live-terminal", runId: "ab".repeat(16), codexSessionId: "conversation", cwd: "/tmp", lastSeenAt: "now" }];
   assert.deepEqual(visibleWorkspaces(snapshot, { type: "all-workspaces" }), []);
-  assert.deepEqual(visibleWorkspaces(snapshot, { type: "work-thread", id: "archived" }).map((item) => item.id), ["live-workspace"]);
+  assert.deepEqual(visibleWorkspaces(snapshot, { type: "work-thread", id: "pending" }).map((item) => item.id), ["live-workspace"]);
   snapshot.runningCodexSessions = [];
-  assert.deepEqual(visibleWorkspaces(snapshot, { type: "work-thread", id: "archived" }), []);
+  assert.deepEqual(visibleWorkspaces(snapshot, { type: "work-thread", id: "pending" }).map((item) => item.id), ["live-workspace"]);
+  snapshot.workThreads[0]!.status = "finished";
+  assert.deepEqual(visibleWorkspaces(snapshot, { type: "work-thread", id: "pending" }), []);
 });
 
 test("workspace scopes exclude workspaces in archived work threads", () => {
   const snapshot = emptySnapshot();
   snapshot.workThreads.push(
     { id: "thread-active", name: "Active", status: "active", pinned: false, createdAt: "now", updatedAt: "now" },
-    { id: "thread-archived", name: "Archived", status: "archived", pinned: false, createdAt: "now", updatedAt: "now", archivedAt: "now" }
+    { id: "thread-archived", name: "Archived", status: "finished", pinned: false, createdAt: "now", updatedAt: "now", finishedAt: "now" }
   );
   snapshot.workspaces.push(
     workspace("workspace-a", "thread-active", "project-a"),
@@ -92,11 +94,11 @@ test("all work threads sort by document update, falling back to creation rather 
     { id: "pinned", name: "Pinned", status: "active" as const, pinned: true, createdAt: "2026-10-01T00:00:00Z", updatedAt: "2026-10-10T00:00:00Z", documentUpdatedAt: "2026-10-02T00:00:00Z" },
     { id: "plain", name: "Plain", status: "active" as const, pinned: false, createdAt: "2026-10-01T00:00:00Z", updatedAt: "2026-10-08T00:00:00Z", documentUpdatedAt: "2026-10-08T00:00:00Z" },
     { id: "new", name: "Unedited", status: "active" as const, pinned: false, createdAt: "2026-10-05T00:00:00Z", updatedAt: "2026-10-11T00:00:00Z" },
-    { id: "archived", name: "Archived", status: "archived" as const, pinned: false, createdAt: "2026-10-01T00:00:00Z", updatedAt: "2026-10-12T00:00:00Z", documentUpdatedAt: "2026-10-03T00:00:00Z" }
+    { id: "finished", name: "Archived", status: "finished" as const, pinned: false, createdAt: "2026-10-01T00:00:00Z", updatedAt: "2026-10-12T00:00:00Z", documentUpdatedAt: "2026-10-03T00:00:00Z" }
   ];
-  assert.deepEqual(workThreadsByDocumentUpdate(threads).map((thread) => thread.id), ["plain", "new", "archived", "pinned"]);
+  assert.deepEqual(workThreadsByDocumentUpdate(threads).map((thread) => thread.id), ["plain", "new", "finished", "pinned"]);
   assert.equal(workThreadDocumentUpdate(threads[2]!), "2026-10-05T00:00:00Z");
-  assert.deepEqual(threads.map((thread) => thread.id), ["pinned", "plain", "new", "archived"]);
+  assert.deepEqual(threads.map((thread) => thread.id), ["pinned", "plain", "new", "finished"]);
   threads[0]!.documentUpdatedAt = "2026-10-09T00:00:00Z";
   assert.equal(workThreadsByDocumentUpdate(threads)[0]?.id, "pinned");
 });
@@ -108,24 +110,14 @@ test("document update labels use zero-padded local yyyy-MM-dd HH:mm in 24-hour t
   assert.equal(formatDocumentUpdate("invalid"), "—");
 });
 
-test("archived duration stops at archive and counts elapsed 24-hour days across timezone changes", () => {
-  const thread = { status: "archived" as const, createdAt: "2026-10-31T12:00:00-04:00", archivedAt: "2026-11-01T12:00:00-05:00", updatedAt: "2026-12-01T00:00:00Z" };
-  assert.equal(workThreadArchivedDuration(thread), "1d");
-  assert.equal(workThreadArchivedDuration({ ...thread, archivedAt: "2026-10-31T23:59:59-04:00" }), "<1d");
-  assert.equal(workThreadArchivedDuration({ ...thread, archivedAt: "2026-11-03T12:00:00-05:00" }), "3d");
-  assert.equal(workThreadArchivedDuration({ ...thread, status: "active" }), null);
-  for (const patch of [{ archivedAt: undefined }, { archivedAt: "invalid" }, { createdAt: "invalid" }, { archivedAt: "2026-10-30T00:00:00Z" }]) {
-    assert.equal(workThreadArchivedDuration({ ...thread, ...patch }), null);
-  }
-});
 
 test("workspace overview distinguishes local activity from remote connections and sorts active workspaces without mutating them", () => {
   const snapshot = emptySnapshot();
   snapshot.workThreads = [
     { id: "active", name: "Active", status: "active", pinned: false, createdAt: "now", updatedAt: "now" },
-    { id: "archived", name: "Archived", status: "archived", pinned: false, createdAt: "now", updatedAt: "now" }
+    { id: "finished", name: "Archived", status: "finished", pinned: false, createdAt: "now", updatedAt: "now" }
   ];
-  snapshot.workspaces = [workspace("empty", "active", "project"), workspace("one", "active", "project"), workspace("two", "active", "project"), workspace("tie", "active", "project"), workspace("hidden", "archived", "project")];
+  snapshot.workspaces = [workspace("empty", "active", "project"), workspace("one", "active", "project"), workspace("two", "active", "project"), workspace("tie", "active", "project"), workspace("hidden", "finished", "project")];
   snapshot.sessions = [
     { id: "legacy", workspaceId: "one", status: "running" },
     { id: "shell", workspaceId: "two", kind: "shell", status: "running" },

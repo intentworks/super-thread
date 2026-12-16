@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 
 export interface BinaryCommandOptions {
+  env?: NodeJS.ProcessEnv;
   input?: string;
   maxBytes: number;
   timeoutMs?: number;
@@ -15,7 +16,7 @@ export class BinaryProcessRunner implements BinaryCommandRunner {
   run(program: string, args: string[], options: BinaryCommandOptions): Promise<Buffer> {
     return new Promise((resolve, reject) => {
       if (options.signal?.aborted) { reject(new Error("File request cancelled")); return; }
-      const child = spawn(program, args, { env: process.env, stdio: ["pipe", "pipe", "pipe"] });
+      const child = spawn(program, args, { env: { ...process.env, ...options.env }, stdio: ["pipe", "pipe", "pipe"] });
       const chunks: Buffer[] = [];
       let size = 0, stderr = "", done = false;
       const finish = (error?: Error): void => {
