@@ -55,6 +55,22 @@ test("binary reads preserve every byte and reject limits, special files, and can
   assert.equal(previewFileType("FILE.MarkDown"), "markdown");
 });
 
+test("Markdown editing saves atomically and preserves drafts when the file revision is stale", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "workspace-markdown-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const path = join(root, "draft.md");
+  await writeFile(path, "# First\n");
+  const files = new WorkspaceFileRuntime(root, local);
+  const opened = await files.readMarkdown("draft.md");
+  assert.equal(opened.content, "# First\n");
+  const saved = await files.writeMarkdown("draft.md", "# Revised\n", opened.hash);
+  assert.equal((await files.readMarkdown("draft.md")).content, "# Revised\n");
+  assert.notEqual(saved.hash, opened.hash);
+  await writeFile(path, "# Codex changed this\n");
+  await assert.rejects(files.writeMarkdown("draft.md", "# Keep my draft\n", saved.hash), /changed/);
+  await assert.rejects(files.writeMarkdown("notes.txt", "text", saved.hash), /Markdown/);
+});
+
 test("SSH passes connection settings and filenames through JSON, while Python implements the same boundary", async (t) => {
   const base = await mkdtemp(join(tmpdir(), "workspace-remote-"));
   t.after(() => rm(base, { recursive: true, force: true }));
@@ -77,10 +93,16 @@ test("SSH passes connection settings and filenames through JSON, while Python im
   });
   assert.equal((await remote.inspect("")).entries?.[0]?.name, path);
   assert.deepEqual(await remote.read(path, 5), bytes);
+  await writeFile(join(root, "draft.md"), "# Initial\n");
+  const opened = await remote.readMarkdown("draft.md");
+  await remote.writeMarkdown("draft.md", "# Updated remotely\n", opened.hash);
+  assert.equal((await remote.readMarkdown("draft.md")).content, "# Updated remotely\n");
+  await writeFile(join(root, "draft.md"), "# Concurrent update\n");
+  await assert.rejects(remote.writeMarkdown("draft.md", "# Keep draft\n", opened.hash), /changed on the server/);
   await assert.rejects(remote.read(path, 4), /size limit/);
   await assert.rejects(remote.read("escape.pdf"), /inside this workspace/);
   await assert.rejects(remote.read("../outside.pdf"), /inside this workspace/);
-  assert.equal(calls, 5);
+  assert.equal(calls, 9);
 });
 
 test("binary subprocess enforces timeout, cancellation, stdout limits, and reports missing Python", async () => {

@@ -10,6 +10,7 @@ interface ModalProps {
   busy?: boolean;
   submitDisabled?: boolean;
   submitLabel?: string;
+  className?: string;
   onClose(): void;
   onCloseAutoFocus?(event: Event): void;
   onSubmit?(event: FormEvent<HTMLFormElement>): void;
@@ -17,12 +18,12 @@ interface ModalProps {
   footer?: ReactNode;
 }
 
-export function Modal({ open, title, description, stacked, busy, submitDisabled, submitLabel = "Create", onClose, onCloseAutoFocus, onSubmit, children, footer }: ModalProps): ReactNode {
+export function Modal({ open, title, description, stacked, busy, submitDisabled, submitLabel = "Create", className, onClose, onCloseAutoFocus, onSubmit, children, footer }: ModalProps): ReactNode {
   return (
     <Dialog.Root open={open} onOpenChange={(next) => { if (!next && !busy) onClose(); }}>
       <Dialog.Portal>
         <Dialog.Overlay className="dialog-overlay" data-stacked={stacked || undefined} />
-        <Dialog.Content className="dialog-content no-drag" data-stacked={stacked || undefined} onCloseAutoFocus={onCloseAutoFocus} {...(!description && { "aria-describedby": undefined })}>
+        <Dialog.Content className={`dialog-content no-drag ${className ?? ""}`} data-stacked={stacked || undefined} onCloseAutoFocus={onCloseAutoFocus} {...(!description && { "aria-describedby": undefined })}>
           <form method="post" onSubmit={onSubmit}>
             <div className="dialog-heading">
               <div><Dialog.Title>{title}</Dialog.Title>{description && <Dialog.Description>{description}</Dialog.Description>}</div>

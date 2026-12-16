@@ -1,14 +1,15 @@
-import { ArrowUp, FileText, Folder, LoaderCircle, RotateCw } from "lucide-react";
+import { ArrowUp, FileText, Folder, LoaderCircle, Pencil, RotateCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { FilePreviewTab, Workspace, WorkspaceFileLocation } from "@/shared/domain";
 import { Modal } from "./Modal";
 
-export function FilePreviewDialog({ workspace, previewId, initialDirectory = "", onClose, onOpen }: {
+export function FilePreviewDialog({ workspace, previewId, initialDirectory = "", onClose, onOpen, onEdit }: {
   workspace: Workspace;
   previewId?: string;
   initialDirectory?: string;
   onClose(): void;
   onOpen(tab: FilePreviewTab): void;
+  onEdit(path: string): void;
 }): React.ReactNode {
   const [location, setLocation] = useState<WorkspaceFileLocation>();
   const [busy, setBusy] = useState(false);
@@ -47,7 +48,7 @@ export function FilePreviewDialog({ workspace, previewId, initialDirectory = "",
     {error && <p className="field-error selectable" role="alert">{error}</p>}
     <div className="file-picker-list" aria-busy={busy}>
       {location?.parentPath != null && <button type="button" className="file-picker-entry" disabled={busy} onClick={() => void visit(location.parentPath!)}><ArrowUp size={16} /><span>Parent directory</span></button>}
-      {location?.entries?.map((entry) => <button type="button" className="file-picker-entry" key={`${entry.path}:${entry.name}`} disabled={busy} title={entry.name} onClick={() => void visit(entry.path)}>{entry.kind === "directory" ? <Folder size={16} /> : <FileText size={16} />}<span>{entry.name}</span></button>)}
+      {location?.entries?.map((entry) => <div className="file-picker-entry-row" key={`${entry.path}:${entry.name}`}><button type="button" className="file-picker-entry" disabled={busy} title={entry.name} onClick={() => void visit(entry.path)}>{entry.kind === "directory" ? <Folder size={16} /> : <FileText size={16} />}<span>{entry.name}</span></button>{entry.kind === "file" && entry.fileType === "markdown" && <button type="button" className="icon-button file-picker-edit" aria-label={`Edit ${entry.name}`} title="Edit Markdown" disabled={busy} onClick={() => onEdit(entry.path)}><Pencil size={14} /></button>}</div>)}
       {busy && <div className="file-picker-status"><LoaderCircle size={16} className="spinning" /> Loading files…</div>}
       {!busy && location && !location.entries?.length && <p className="file-picker-status">No supported files in this directory.</p>}
     </div>

@@ -1,8 +1,9 @@
 import { constants } from "node:fs";
 import { sshAuthenticationArgs, sshEnvironment } from "./ssh-auth";
-import { open, realpath, readdir, stat } from "node:fs/promises";
+import { open, realpath, readdir, stat, mkdtemp, writeFile, rename, rm, chmod } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep, dirname } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
 import type { DeviceConnection, WorkspaceFileEntry, WorkspaceFileLocation } from "../../shared/domain";
 import { MAX_PREVIEW_FILE_BYTES, previewFileType } from "../../shared/file-preview";
 import { quoteShellArgument } from "./login-shell";
@@ -10,7 +11,7 @@ import { BinaryProcessRunner, type BinaryCommandRunner } from "./binary-command-
 
 // Sent over SSH, never installed on the device. JSON stdin keeps filenames out of shell syntax.
 export const remoteFileHelper = String.raw`
-import os, sys, json, stat
+import os, sys, json, stat, hashlib, tempfile
 try:
     q = json.load(sys.stdin)
     logical_root = os.path.abspath(os.path.expanduser(q['root']))
@@ -42,6 +43,29 @@ try:
             data = f.read(q['maxBytes'] + 1)
             if len(data) > q['maxBytes']: raise ValueError('File exceeds the size limit')
             sys.stdout.buffer.write(data)
+    elif q['mode'] == 'write':
+        if not path.lower().endswith(('.md', '.markdown')): raise ValueError('Only Markdown files can be edited')
+        if not os.path.isfile(path): raise ValueError('Markdown file no longer exists')
+        with open(path, 'rb') as f: current = f.read(q['maxBytes'] + 1)
+        if len(current) > q['maxBytes']: raise ValueError('File exceeds the size limit')
+        actual = hashlib.sha256(current).hexdigest()
+        if actual != q['expectedHash']:
+            print(json.dumps({'conflict': True, 'hash': actual}))
+            sys.exit(0)
+        content = q['content'].encode('utf-8')
+        if len(content) > q['maxBytes']: raise ValueError('File exceeds the size limit')
+        fd, temporary = tempfile.mkstemp(prefix='.superthread-edit-', dir=os.path.dirname(path))
+        try:
+            with os.fdopen(fd, 'wb') as f:
+                f.write(content); f.flush(); os.fsync(f.fileno())
+            os.chmod(temporary, stat.S_IMODE(os.stat(path).st_mode))
+            with open(path, 'rb') as f:
+                if hashlib.sha256(f.read(q['maxBytes'] + 1)).hexdigest() != actual: raise ValueError('File changed during save; retry')
+            os.replace(temporary, path)
+        finally:
+            try: os.unlink(temporary)
+            except FileNotFoundError: pass
+        print(json.dumps({'conflict': False, 'hash': hashlib.sha256(content).hexdigest()}))
     else:
         result = entry(path, os.path.basename(path))
         if result is None: raise ValueError('Only directories and regular files are supported')
@@ -83,13 +107,13 @@ export class WorkspaceFileRuntime {
     if (isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`)) throw new Error("Path must remain inside this workspace");
   }
 
-  private remote(mode: "inspect" | "read", path: string, maxBytes: number, signal?: AbortSignal): Promise<Buffer> {
+  private remote(mode: "inspect" | "read" | "write", path: string, maxBytes: number, signal?: AbortSignal, extra: Record<string, unknown> = {}): Promise<Buffer> {
     const { host, user, port } = this.connection.config;
     if (!host) throw new Error("SSH host is missing");
     const args = ["-T", ...sshAuthenticationArgs(this.connection), "-o", "ConnectTimeout=5"];
     if (port) args.push("-p", String(port));
     args.push("--", user ? `${user}@${host}` : host, `python3 -c ${quoteShellArgument(remoteFileHelper)}`);
-    return this.runner.run("ssh", args, { input: JSON.stringify({ root: this.root, path, mode, maxBytes }), maxBytes, signal, env: sshEnvironment(this.connection) });
+    return this.runner.run("ssh", args, { input: JSON.stringify({ root: this.root, path, mode, maxBytes, ...extra }), maxBytes, signal, env: sshEnvironment(this.connection) });
   }
 
   async inspect(input: string, signal?: AbortSignal): Promise<WorkspaceFileLocation> {
@@ -141,5 +165,48 @@ export class WorkspaceFileRuntime {
       if (size > maxBytes) throw new Error("File exceeds the size limit");
       return Buffer.concat(chunks, size);
     } finally { await file.close(); }
+  }
+
+  async readMarkdown(input: string, maxBytes = 5 * 1024 * 1024, signal?: AbortSignal): Promise<{ content: string; hash: string }> {
+    if (!/\.(md|markdown)$/i.test(input)) throw new Error("Only Markdown files can be edited");
+    const bytes = await this.read(input, maxBytes, signal);
+    return { content: bytes.toString("utf8"), hash: createHash("sha256").update(bytes).digest("hex") };
+  }
+
+  async writeMarkdown(input: string, content: string, expectedHash: string, maxBytes = 5 * 1024 * 1024, signal?: AbortSignal): Promise<{ hash: string }> {
+    if (!/\.(md|markdown)$/i.test(input)) throw new Error("Only Markdown files can be edited");
+    const bytes = Buffer.from(content, "utf8");
+    if (bytes.length > maxBytes) throw new Error("File exceeds the size limit");
+    if (!/^[a-f0-9]{64}$/.test(expectedHash)) throw new Error("Invalid file revision");
+    const hash = createHash("sha256").update(bytes).digest("hex");
+    if (this.connection.transport === "ssh") {
+      const result = JSON.parse((await this.remote("write", input, 4096, signal, { content, expectedHash })).toString()) as { conflict?: boolean; hash?: string };
+      if (result.conflict) throw new Error("This file changed on the server after you opened it. Your draft is preserved; reload the latest version before saving again.");
+      if (result.hash !== hash) throw new Error("The server did not confirm the saved file. Reopen it and verify before retrying.");
+      return { hash };
+    }
+    const { path } = await this.localPath(input);
+    const current = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+    let mode = 0o600;
+    try {
+      const info = await current.stat();
+      if (!info.isFile()) throw new Error("Only regular Markdown files can be edited");
+      if (info.size > maxBytes) throw new Error("File exceeds the size limit");
+      const parts: Buffer[] = [];
+      for (let chunk = Buffer.alloc(64 * 1024), n = 0; (n = (await current.read(chunk)).bytesRead) > 0;) parts.push(Buffer.from(chunk.subarray(0, n)));
+      const latest = Buffer.concat(parts);
+      if (createHash("sha256").update(latest).digest("hex") !== expectedHash) throw new Error("This file changed after you opened it. Your draft is preserved; reload the latest version before saving again.");
+      mode = info.mode & 0o777;
+    } finally { await current.close(); }
+    const temporaryDir = await mkdtemp(join(dirname(path), ".superthread-edit-"));
+    const temporary = join(temporaryDir, randomUUID());
+    try {
+      await writeFile(temporary, bytes, { flag: "wx", mode });
+      await chmod(temporary, mode);
+      const latest = await this.read(input, maxBytes, signal);
+      if (createHash("sha256").update(latest).digest("hex") !== expectedHash) throw new Error("This file changed during save. Your draft is preserved; reload the latest version before saving again.");
+      await rename(temporary, path);
+      return { hash };
+    } finally { await rm(temporaryDir, { recursive: true, force: true }); }
   }
 }

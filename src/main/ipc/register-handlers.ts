@@ -6,9 +6,13 @@ import { join } from "node:path";
 import { writeFile, rename, rm } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { FilePreviewDownloader } from "../runtime/file-preview-download";
+import { FeishuCliProvider } from "../runtime/feishu-cli-provider";
 import { z } from "zod";
 import {
   workspaceFileInputSchema, navigateFilePreviewSchema, nativePaneSnapshotSchema,
+  workspaceMarkdownInputSchema, saveWorkspaceMarkdownSchema, publishWorkspaceMarkdownSchema, feishuWikiNodesInputSchema,
+  fetchFeishuWikiDocumentSchema, sendFeishuDocumentToCodexSchema,
+  listExperimentResultsSchema, sendExperimentResultsToCodexSchema,
   createTodoSchema, updateTodoSchema, todoTargetSchema,
   createBrowserSchema, navigateBrowserSchema, reorderWorkspaceTabsSchema, browserLayoutSchema, browserCommandSchema,
   addProjectSchema,
@@ -53,6 +57,7 @@ import { terminalCloseOptions } from "../application/terminal-close-confirmation
 const sessionIdSchema = z.string().min(1);
 
 export function registerIpcHandlers(service: WorkspaceService, finishDocumentClose: (window: BrowserWindow) => void, browsers: BrowserRuntime, previews: FilePreviewRuntime): void {
+  const feishu = new FeishuCliProvider();
   const downloads = new FilePreviewDownloader(service);
   const handle = (channel: string, listener: (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown): void => {
     ipcMain.handle(channel, (event, ...args) => {
@@ -99,6 +104,25 @@ export function registerIpcHandlers(service: WorkspaceService, finishDocumentClo
     }
   });
   handle(channels.filePreviewStates, () => previews.states());
+  handle(channels.readWorkspaceMarkdown, async (_event, input) => {
+    const parsed = workspaceMarkdownInputSchema.parse(input);
+    return service.workspaceFiles(parsed.workspaceId).readMarkdown(parsed.path);
+  });
+  handle(channels.saveWorkspaceMarkdown, async (_event, input) => {
+    const parsed = saveWorkspaceMarkdownSchema.parse(input);
+    const saved = await service.workspaceFiles(parsed.workspaceId).writeMarkdown(parsed.path, parsed.content, parsed.expectedHash);
+    return { content: parsed.content, hash: saved.hash };
+  });
+  handle(channels.publishWorkspaceMarkdown, (_event, input) => feishu.publish(publishWorkspaceMarkdownSchema.parse(input)));
+  handle(channels.listFeishuWikiSpaces, () => feishu.listSpaces());
+  handle(channels.listFeishuWikiNodes, (_event, input) => feishu.listNodes(feishuWikiNodesInputSchema.parse(input)));
+  handle(channels.fetchFeishuWikiDocument, (_event, input) => {
+    const parsed = fetchFeishuWikiDocumentSchema.parse(input);
+    return feishu.fetchDocument(parsed.nodeToken, parsed.title);
+  });
+  handle(channels.sendFeishuDocumentToCodex, (_event, input) => service.sendFeishuDocumentToCodex(sendFeishuDocumentToCodexSchema.parse(input)));
+  handle(channels.listExperimentResults, (_event, input) => service.listExperimentResults(listExperimentResultsSchema.parse(input).deviceId));
+  handle(channels.sendExperimentResultsToCodex, (_event, input) => service.sendExperimentResultsToCodex(sendExperimentResultsToCodexSchema.parse(input)));
   handle(channels.nativePaneSnapshot, (_event, input) => {
     const { id, kind } = nativePaneSnapshotSchema.parse(input);
     return (kind === "browser" ? browsers : previews).capture(id);

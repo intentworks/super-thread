@@ -16,6 +16,9 @@ import { MergeRequestRuntime } from "../runtime/merge-request-runtime";
 import { WorkThreadCreationCoordinator } from "./work-thread-creation";
 import { normalizeBrowserUrl } from "../../shared/browser-url";
 import { WorkspaceFileRuntime } from "../runtime/workspace-file-runtime";
+import { ExperimentResultsRuntime } from "../runtime/experiment-results-runtime";
+import type { SendExperimentResultsToCodexInput } from "../../shared/experiment-results";
+import type { SendFeishuDocumentToCodexInput } from "../../shared/workspace-markdown";
 import type { FilePreviewTab, WorkspaceFileInput, WorkspaceFileLocation, NavigateFilePreviewInput } from "../../shared/domain";
 import type { BrowserTab, CreateBrowserInput, NavigateBrowserInput, ReorderWorkspaceTabsInput } from "../../shared/domain";
 import { EventEmitter } from "node:events";
@@ -1440,6 +1443,57 @@ export class WorkspaceService extends EventEmitter {
     const workspace = this.workspace(snapshot, workspaceId);
     if (workspace.status !== "ready") throw new Error("Workspace is not ready");
     return new WorkspaceFileRuntime(workspace.path, this.connection(snapshot, workspace.deviceId));
+  }
+
+  async listExperimentResults(deviceId: string) {
+    const snapshot = this.snapshot();
+    const device = this.device(snapshot, deviceId);
+    if (device.type !== "remote") throw new Error("Select a remote SSH device to read experiment results.");
+    return new ExperimentResultsRuntime(this.connection(snapshot, device.id)).list();
+  }
+
+  async sendExperimentResultsToCodex(input: SendExperimentResultsToCodexInput): Promise<{ recordCount: number; contextPath: string }> {
+    const snapshot = this.snapshot();
+    const workspace = this.workspace(snapshot, input.workspaceId);
+    if (workspace.status !== "ready") throw new Error("Workspace is not ready");
+    const sourceDevice = this.device(snapshot, input.sourceDeviceId);
+    if (sourceDevice.type !== "remote") throw new Error("Select a remote SSH device to read experiment results.");
+    const session = snapshot.sessions.find((item) => item.id === input.terminalId && item.workspaceId === workspace.id && item.status === "running");
+    if (!session || !this.terminals.has(session.id)) throw new Error("Select a running terminal in this workspace.");
+    const source = new ExperimentResultsRuntime(this.connection(snapshot, sourceDevice.id));
+    const selected = await source.select(input.selections);
+    const target = new ExperimentResultsRuntime(this.connection(snapshot, workspace.deviceId));
+    const staged = await target.stage(selected.records, selected.databasePath);
+    const latest = this.snapshot();
+    const stillRunning = latest.sessions.some((item) => item.id === session.id && item.workspaceId === workspace.id && item.status === "running") && this.terminals.has(session.id);
+    if (!stillRunning) throw new Error("The selected terminal ended before the results could be sent. Refresh and retry.");
+    const task = input.request.replace(/[\r\n\t]+/g, " ").trim();
+    const prompt = `${task}\n${JSON.stringify(staged.contextPath)}\r`;
+    this.terminals.write(session.id, prompt);
+    return { recordCount: staged.recordCount, contextPath: staged.contextPath };
+  }
+
+  async sendFeishuDocumentToCodex(input: SendFeishuDocumentToCodexInput): Promise<{ contextPath: string }> {
+    const snapshot = this.snapshot();
+    const workspace = this.workspace(snapshot, input.workspaceId);
+    if (workspace.status !== "ready") throw new Error("Workspace is not ready");
+    const session = snapshot.sessions.find((item) => item.id === input.terminalId && item.workspaceId === workspace.id && item.status === "running");
+    if (!session || !this.terminals.has(session.id)) throw new Error("Select a running terminal in this workspace.");
+    const inspected = await this.inspectTerminalActivity({ scope: this.device(snapshot, workspace.deviceId).type === "local" ? "local" : "remote" });
+    const detectedCodex = inspected.some((item) => item.sessionId === session.id && item.programs.some((program) => /(^|\/)codex(?:\s|$)/i.test(program)));
+    if (!detectedCodex) throw new Error("所选终端没有运行 Codex。请先在该终端运行 codex，等它显示输入提示后再试。");
+    const target = new ExperimentResultsRuntime(this.connection(snapshot, workspace.deviceId));
+    const staged = await target.stageFeishuDocuments(input.documents.map((document) => ({
+      title: document.title, url: document.url, document_id: document.documentId,
+      ...(document.revisionId !== undefined ? { revision_id: document.revisionId } : {}),
+      content: document.content
+    })));
+    const latest = this.snapshot();
+    const stillRunning = latest.sessions.some((item) => item.id === session.id && item.workspaceId === workspace.id && item.status === "running") && this.terminals.has(session.id);
+    if (!stillRunning) throw new Error("The selected terminal ended before the document could be sent. Refresh and retry.");
+    const task = input.request.replace(/[\r\n\t]+/g, " ").trim();
+    this.terminals.write(session.id, `${task}\n${JSON.stringify(staged.contextPath)}\r`);
+    return staged;
   }
 
   browseWorkspaceFiles(input: WorkspaceFileInput, signal?: AbortSignal): Promise<WorkspaceFileLocation> {

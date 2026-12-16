@@ -7,6 +7,11 @@ import type { WorkThreadCreation, WorkThreadCreationInput } from "./work-thread-
 import type { WorkspaceShortcut } from "./workspace-shortcuts";
 import type { CreateWorkspaceMergeRequestInput, WorkspaceMergeRequest, WorkspaceMergeRequestResult, WorkspaceMergeRequestOperation } from "./merge-request";
 import type { GitHostingConnection, SaveGitHostingConnectionInput, BindGitHostingConnectionInput } from "./git-hosting";
+import type { WorkspaceMarkdownInput, SaveWorkspaceMarkdownInput, WorkspaceMarkdownDocument, PublishWorkspaceMarkdownInput, FeishuPublishResult, FeishuWikiNodesInput, FeishuWikiNodesPage, FeishuWikiSpace, FetchFeishuWikiDocumentInput, FeishuDocumentFetchResult, SendFeishuDocumentToCodexInput } from "./workspace-markdown";
+import type { ExperimentResultsSnapshot, ExperimentResultsInput, SendExperimentResultsToCodexInput, ExperimentContextSendResult } from "./experiment-results";
+export { listExperimentResultsSchema, sendExperimentResultsToCodexSchema } from "./experiment-results";
+export { workspaceMarkdownInputSchema, saveWorkspaceMarkdownSchema, publishWorkspaceMarkdownSchema, feishuWikiNodesInputSchema } from "./workspace-markdown";
+export { fetchFeishuWikiDocumentSchema, sendFeishuDocumentToCodexSchema } from "./workspace-markdown";
 export { saveGitHostingConnectionSchema, bindGitHostingConnectionSchema } from "./git-hosting";
 import { z } from "zod";
 import { projectCodeSchema } from "./project-code";
@@ -65,6 +70,15 @@ export const channels = {
   filePreviewStates: "preview:states",
   filePreviewStateChanged: "preview:state-changed",
   filePreviewCreated: "preview:created",
+  readWorkspaceMarkdown: "workspace-markdown:read",
+  saveWorkspaceMarkdown: "workspace-markdown:save",
+  publishWorkspaceMarkdown: "feishu-docs:publish-markdown",
+  listFeishuWikiSpaces: "feishu-wiki:list-spaces",
+  listFeishuWikiNodes: "feishu-wiki:list-nodes",
+  fetchFeishuWikiDocument: "feishu-wiki:fetch-document",
+  sendFeishuDocumentToCodex: "feishu-docs:send-to-codex",
+  listExperimentResults: "experiment-results:list",
+  sendExperimentResultsToCodex: "experiment-results:send-to-codex",
   tunnelStatuses: "device:tunnel-statuses",
   tunnelsChanged: "device:tunnels-changed",
   createTodo: "todo:create",
@@ -531,6 +545,15 @@ export interface DesktopBridge {
   closeFilePreview(id: string): Promise<void>;
   refreshFilePreview(id: string): Promise<void>;
   downloadFilePreview(id: string): Promise<boolean>;
+  readWorkspaceMarkdown(input: WorkspaceMarkdownInput): Promise<WorkspaceMarkdownDocument>;
+  saveWorkspaceMarkdown(input: SaveWorkspaceMarkdownInput): Promise<WorkspaceMarkdownDocument>;
+  publishWorkspaceMarkdown(input: PublishWorkspaceMarkdownInput): Promise<FeishuPublishResult>;
+  listFeishuWikiSpaces(): Promise<FeishuWikiSpace[]>;
+  listFeishuWikiNodes(input: FeishuWikiNodesInput): Promise<FeishuWikiNodesPage>;
+  fetchFeishuWikiDocument(input: FetchFeishuWikiDocumentInput): Promise<FeishuDocumentFetchResult>;
+  sendFeishuDocumentToCodex(input: SendFeishuDocumentToCodexInput): Promise<{ contextPath: string }>;
+  listExperimentResults(input: ExperimentResultsInput): Promise<ExperimentResultsSnapshot>;
+  sendExperimentResultsToCodex(input: SendExperimentResultsToCodexInput): Promise<ExperimentContextSendResult>;
   filePreviewLayout(input: BrowserLayoutInput): Promise<void>;
   filePreviewStates(): Promise<FilePreviewState[]>;
   onFilePreviewStateChanged(listener: (state: FilePreviewState) => void): () => void;
