@@ -58,6 +58,7 @@ export function sshTunnelArgs(connection: DeviceConnection): string[] {
 export class SshTunnelSupervisor {
   private readonly states = new Map<string, TunnelState>();
   private stopped = false;
+  private suspended = false;
   private reconnectEnabled = true;
   private changed: () => void = () => {};
 
@@ -105,6 +106,16 @@ export class SshTunnelSupervisor {
     this.changed();
   }
 
+  setManagedSuspended(suspended: boolean): void {
+    this.suspended = suspended;
+    if (!suspended) return;
+    for (const state of this.states.values()) {
+      if (!state.runtime.managed) continue;
+      this.stopCurrent(state);
+      this.setStatus(state, "paused");
+    }
+  }
+
   reconnectAll(): void {
     if (this.stopped || !this.reconnectEnabled) return;
     for (const [key, state] of this.states) {
@@ -148,9 +159,9 @@ export class SshTunnelSupervisor {
     this.changed();
   }
 
-  private start(key: string): void {
+  private start(key: string, allocateRemotePort = false): void {
     const state = this.states.get(key);
-    if (!state || state.process || this.stopped || !this.reconnectEnabled) return;
+    if (!state || state.process || this.stopped || !this.reconnectEnabled || (this.suspended && state.runtime.managed)) return;
     if (state.retryTimer) {
       this.cancelSchedule(state.retryTimer);
       state.retryTimer = undefined;
@@ -158,13 +169,15 @@ export class SshTunnelSupervisor {
     const generation = ++state.generation;
     this.setStatus(state, "connecting");
     try {
-      const child = this.spawnSsh(sshTunnelArgs(state.connection), sshEnvironment(state.connection));
+      const connection = structuredClone(state.connection);
+      const tunnel = connection.config.tunnels![0]!;
+      if (allocateRemotePort) tunnel.sourcePort = 0;
+      const child = this.spawnSsh(sshTunnelArgs(connection), sshEnvironment(connection));
       state.process = child;
       state.startedAt = this.clock();
       let output = "";
       let diagnostic = "";
       let stderrLine = "";
-      const tunnel = state.runtime.tunnel;
       const isCurrent = (): boolean => this.states.get(key) === state && state.generation === generation && state.process === child;
       child.stdout?.on("data", (chunk: Buffer) => {
         if (!isCurrent()) return;
@@ -177,7 +190,17 @@ export class SshTunnelSupervisor {
         stderrLine = lines.pop()!.slice(-2048);
         for (const line of lines) {
           // Reverse forwards are confirmed asynchronously, after LocalCommand.
-          if (tunnel.direction === "remote-to-local" && line.includes(`remote forward success for: listen 127.0.0.1:${tunnel.sourcePort},`)) this.setStatus(state, "active");
+          if (allocateRemotePort) {
+            // The success line for port zero precedes the actual listener assignment.
+            const match = /^Allocated port (\d+) for remote forward to (.+)$/.exec(line);
+            const port = Number(match?.[1]);
+            if (match?.[2] === `${tunnel.destinationHost}:${tunnel.destinationPort}` && port > 0 && port <= 65535) {
+              state.connection.config.tunnels![0]!.sourcePort = port;
+              state.signature = JSON.stringify(state.connection.config);
+              state.runtime.tunnel.sourcePort = port;
+              this.setStatus(state, "active");
+            }
+          } else if (tunnel.direction === "remote-to-local" && line.includes(`remote forward success for: listen 127.0.0.1:${tunnel.sourcePort},`)) this.setStatus(state, "active");
           if (line && !/^debug\d*:/.test(line)) diagnostic = (diagnostic + line + "\n").slice(-2048);
         }
       });
@@ -186,6 +209,11 @@ export class SshTunnelSupervisor {
         state.process = undefined;
         if (this.clock() - state.startedAt >= STABLE_CONNECTION_MS) state.attempt = 0;
         const message = error?.message || diagnostic.trim() || stderrLine.trim() || "SSH connection closed";
+        if (state.runtime.managed && !allocateRemotePort && this.reconnectEnabled &&
+          message.includes(`remote port forwarding failed for listen port ${tunnel.sourcePort}`)) {
+          this.start(key, true);
+          return;
+        }
         this.retry(key, state, message.replace(/[\x00-\x1f\x7f]/g, " ").slice(-600));
       };
       child.once("error", exited);

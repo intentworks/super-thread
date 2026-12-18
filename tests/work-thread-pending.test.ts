@@ -256,14 +256,27 @@ test("partial cleanup failure from Pending stays frozen and retry only cleans re
   const elapsed = f.service.snapshot().workThreads[0]!.elapsedMs;
   const kill = f.terminals.kill;
   f.terminals.kill = (id) => { if (id === "second-session") throw new Error("simulated close failure"); kill(id); };
-  await assert.rejects(() => f.service.finishWorkThread({ id: "thread", workspaceIds: ["workspace", "second"], forceWorkspaceIds: [] }), /1 workspace\(s\) deleted/);
+  const progress: import("../src/shared/work-thread-finish").WorkThreadFinishProgress[] = [];
+  const report = (event: typeof progress[number]) => { progress.push(event); };
+  await f.service.inspectWorkThreadFinish("thread", report);
+  assert.deepEqual(progress[1], { step: "inspect", name: "Second", position: 2, total: 2 });
+  await assert.rejects(() => f.service.finishWorkThread({ id: "thread", workspaceIds: ["workspace", "second"], forceWorkspaceIds: [] }, report), /1 workspace\(s\) deleted/);
+  assert.deepEqual(progress.map(event => event.step), [
+    "inspect", "inspect", "validate", "validate",
+    "recheck", "summary", "terminals", "metadata",
+    "recheck", "summary", "terminals"
+  ]);
+  assert.deepEqual(progress.at(-1), { step: "terminals", name: "Second", position: 2, total: 2 });
   const remaining = f.service.snapshot();
   assert.equal(remaining.workThreads[0]!.status, "pending");
   assert.equal(remaining.workThreads[0]!.elapsedMs, elapsed);
   assert.equal(remaining.workThreads[0]!.completion, undefined);
   assert.deepEqual(remaining.workspaces.map((item) => item.id), ["second"]);
   f.terminals.kill = kill;
-  await f.service.finishWorkThread({ id: "thread", workspaceIds: ["second"], forceWorkspaceIds: [] });
+  progress.length = 0;
+  await f.service.finishWorkThread({ id: "thread", workspaceIds: ["second"], forceWorkspaceIds: [] }, report);
+  assert.deepEqual(progress[0], { step: "validate", name: "Second", position: 1, total: 1 });
+  assert.deepEqual(progress.at(-1), { step: "finish" });
   assert.equal(f.service.snapshot().workThreads[0]!.status, "finished");
   assert.equal(f.service.snapshot().workThreads[0]!.elapsedMs, elapsed);
   assert.deepEqual(f.killed, ["session", "second-session"]);

@@ -4,6 +4,12 @@ import type { GitMergeRequestPreparation } from "../../shared/merge-request";
 import type { CommandRunner } from "./command-runner";
 import { GitHostingError } from "./git-hosting-client";
 
+export async function mergeTargetBranch(baseBranch: string, originHead: () => Promise<string>): Promise<string> {
+  let targetBranch = baseBranch.replace(/^refs\/heads\//, "").replace(/^(?:refs\/remotes\/)?origin\//, "");
+  if (targetBranch === "HEAD") targetBranch = (await originHead()).replace(/^origin\//, "");
+  return targetBranch;
+}
+
 /** Git runs on the workspace device; provider API calls never do. */
 export class MergeRequestRuntime {
   constructor(private readonly runner: CommandRunner) {}
@@ -13,8 +19,7 @@ export class MergeRequestRuntime {
     if (!branch) return { state: "unavailable", reason: "Check out a development branch before creating an MR." };
     const remotes = (await this.git(workspace.path, ["remote"])).split("\n");
     if (!remotes.includes("origin")) return { state: "unavailable", reason: "This repository has no origin remote." };
-    let targetBranch = workspace.baseBranch.replace(/^refs\/heads\//, "").replace(/^(?:refs\/remotes\/)?origin\//, "");
-    if (targetBranch === "HEAD") targetBranch = (await this.git(workspace.path, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])).replace(/^origin\//, "");
+    const targetBranch = await mergeTargetBranch(workspace.baseBranch, () => this.git(workspace.path, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]));
     if (!targetBranch || branch === targetBranch) return { state: "unavailable", reason: "Switch to a development branch to create an MR." };
     await this.git(workspace.path, ["check-ref-format", "--branch", targetBranch]);
     const remoteUrl = await this.git(workspace.path, ["remote", "get-url", "--push", "--all", "origin"]);

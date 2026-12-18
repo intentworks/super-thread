@@ -1,12 +1,35 @@
+import { LoaderCircle } from "lucide-react";
 import { waitingThreads } from "@/shared/work-thread-plan";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 import type { AppSnapshot } from "@/shared/domain";
-import { MAX_WORK_THREAD_FINISH_NOTE_LENGTH, type WorkThreadFinishOutcome } from "@/shared/work-thread-finish";
+import { MAX_WORK_THREAD_FINISH_NOTE_LENGTH, type WorkThreadFinishProgress, type WorkThreadFinishOutcome } from "@/shared/work-thread-finish";
 import { useWorkbenchStore } from "../../../state/workbench-store";
 import { Modal } from "./Modal";
 import { WorkspaceChangeDetails } from "./WorkspaceChangeDetails";
+
+const steps = {
+  inspect: "Checking workspace",
+  validate: "Verifying cleanup risks",
+  recheck: "Rechecking before cleanup",
+  summary: "Saving change summary",
+  terminals: "Stopping terminals",
+  worktree: "Cleaning up Git worktree",
+  metadata: "Removing workspace from thread",
+  finish: "Saving thread outcome"
+};
+
+function FinishProgress({ progress, checking }: { progress: WorkThreadFinishProgress | null; checking: boolean }): ReactNode {
+  return <div className="finish-progress" role="status" aria-atomic="true">
+    <LoaderCircle className="spinning" size={14} aria-hidden="true" />
+    <span>{progress ? steps[progress.step] : checking ? "Checking workspaces" : "Preparing to finish"}…</span>
+    {progress && progress.step !== "finish" && <>
+      <span>{progress.position} of {progress.total}</span>
+      <span title={progress.name}>{progress.name}</span>
+    </>}
+  </div>;
+}
 
 const message = (error: unknown): string => error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': /, "") : String(error);
 
@@ -22,7 +45,15 @@ export function FinishWorkThreadDialog({ snapshot }: { snapshot: AppSnapshot }):
   const [selected, setSelected] = useState<string[]>([]);
   const [note, setNote] = useState("");
   const fieldId = useId();
-  const inspection = useQuery({ queryKey: ["finish-work-thread", finishThreadId], queryFn: () => window.desktop.inspectWorkThreadFinish(finishThreadId!), enabled: Boolean(thread), retry: false, refetchOnWindowFocus: false, refetchOnMount: "always" });
+  const [progress, setProgress] = useState<WorkThreadFinishProgress | null>(null);
+  const inspection = useQuery({
+    queryKey: ["finish-work-thread", finishThreadId],
+    queryFn: () => {
+      setProgress(null);
+      return window.desktop.inspectWorkThreadFinish(finishThreadId!, setProgress);
+    },
+    enabled: Boolean(thread), retry: false, refetchOnWindowFocus: false, refetchOnMount: "always"
+  });
   const workspaces = inspection.data?.workspaces ?? [];
   const valid = Boolean(thread && (thread.status === "active" || thread.status === "pending") && inspection.data && !inspection.isFetching && !inspection.error && workspaces.every((item) => !item.error && (item.risks.length === 0 || approved.includes(item.workspaceId))));
   const refresh = async (): Promise<void> => {
@@ -32,9 +63,9 @@ export function FinishWorkThreadDialog({ snapshot }: { snapshot: AppSnapshot }):
   const submit = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
     if (busy || !valid || !finishThreadId) return;
-    setBusy(true); setError("");
+    setBusy(true); setError(""); setProgress(null);
     try {
-      await window.desktop.finishWorkThread({ id: finishThreadId, workspaceIds: workspaces.map((item) => item.workspaceId), forceWorkspaceIds: approved, startThreadIds: outcome === "completed" ? selected : [], outcome, note });
+      await window.desktop.finishWorkThread({ id: finishThreadId, workspaceIds: workspaces.map((item) => item.workspaceId), forceWorkspaceIds: approved, startThreadIds: outcome === "completed" ? selected : [], outcome, note }, setProgress);
       for (const workspace of workspaces) useWorkbenchStore.getState().setActiveSession(workspace.workspaceId, null);
       await client.invalidateQueries({ queryKey: ["snapshot"] });
       const state = useWorkbenchStore.getState();
@@ -49,6 +80,7 @@ export function FinishWorkThreadDialog({ snapshot }: { snapshot: AppSnapshot }):
     } finally { setBusy(false); }
   };
   return <Modal open title="Finish work thread" description={inspection.data && !workspaces.length ? `Finish “${thread?.name}”. Its document and TODOs are kept.` : `Delete all workspaces in “${thread?.name ?? "this work thread"}”, then finish it. Its document and TODOs are kept.`} busy={busy} onClose={closeDialog} onSubmit={submit} footer={<>
+    {(busy || inspection.isFetching) && <FinishProgress progress={progress} checking={inspection.isFetching} />}
     <button type="button" className="button" disabled={busy} onClick={closeDialog}>Go back</button>
     <button type="button" className="button" disabled={busy || inspection.isFetching || !thread} onClick={() => void refresh()}>Refresh checks</button>
     <button type="submit" className="button primary" disabled={busy || !valid}>{busy ? "Finishing…" : "Finish Work Thread"}</button>
@@ -81,7 +113,6 @@ export function FinishWorkThreadDialog({ snapshot }: { snapshot: AppSnapshot }):
     </div>
     {workspaces.length > 0 && <div className="callout"><span>All workspace terminals will stop and their tabs will be removed. Review the Git cleanup listed for each workspace. Project directories are kept. Deleted worktrees cannot be restored by restoring the work thread.</span></div>}
     {!thread && <p className="field-error" role="alert">This work thread no longer exists.</p>}
-    {inspection.isFetching && <p role="status">Checking workspaces…</p>}
     {inspection.error && <p className="field-error" role="alert">{message(inspection.error)}</p>}
     {workspaces.map((item) => <section className="creation-workspace" key={item.workspaceId}>
       <div className="creation-workspace-heading"><strong>{item.name}</strong><span>{item.keepsDirectory ? "Keep directory" : item.recovery === "missing" || item.recovery === "missing-with-changed-registration" ? "Worktree directory missing" : "Delete worktree"}</span></div>
@@ -89,7 +120,9 @@ export function FinishWorkThreadDialog({ snapshot }: { snapshot: AppSnapshot }):
       <p className="selectable">{item.path || "No working directory"}</p>
       {item.recovery === "missing-with-changed-registration" ? <p>Git keeps the changed registration and branches.</p> : !item.keepsDirectory && <p>Delete branch: {item.branch}</p>}
       {item.runningSessionCount > 0 && <p>{item.runningSessionCount} running terminal session(s) will stop.</p>}
-      <WorkspaceChangeDetails inspection={item} busy={busy} />
+      <WorkspaceChangeDetails inspection={item} collapseSubmodules />
+      {!busy && inspection.isSuccess && !inspection.isFetching && !item.error && item.risks.length === 0 &&
+        <p className="finish-workspace-safe">Safe to delete this workspace.</p>}
       {item.error && <p className="field-error" role="alert">Checks failed: {item.error}</p>}
       {item.risks.length > 0 && <>
         <ul className="finish-workspace-risks">{item.risks.map((risk) => <li key={risk}>{risk}</li>)}</ul>

@@ -18,6 +18,8 @@ class FakeRunner implements CommandRunner {
     if (command.includes("get-url")) return { stdout: "git@example.com:team/demo.git", stderr: "", exitCode: 0 };
     if (command.includes("symbolic-ref")) return { stdout: "origin/main", stderr: "", exitCode: 0 };
     if (command.includes("rev-parse --symbolic-full-name")) return { stdout: "refs/heads/main", stderr: "", exitCode: 0 };
+    if (command.includes("branch --show-current")) return { stdout: "work/feature-x", stderr: "", exitCode: 0 };
+    if (command.includes("refs/heads/main^{commit}")) return { stdout: "b".repeat(40), stderr: "", exitCode: 0 };
     if (command.includes("status --porcelain")) return { stdout: " M src/main.ts\n?? scratch.txt", stderr: "", exitCode: 0 };
     if (command.includes("rev-list --count")) return { stdout: "2", stderr: "", exitCode: 0 };
     if (command.includes("for-each-ref --format=%(refname) refs/heads/work/")) return { stdout: args.at(-1)!, stderr: "", exitCode: 0 };
@@ -109,7 +111,7 @@ test("GitRuntime reports workspace deletion risk and removes worktree plus branc
   assert.equal(risk.hasUncommittedChanges, true);
   assert.equal(risk.hasUntrackedFiles, true);
   assert.equal(risk.unmergedCommitCount, 2);
-  assert.deepEqual(risk.changes?.repository, { currentCommit: "a".repeat(40), commits: [] });
+  assert.deepEqual(risk.changes?.repository, { comparison: { branch: "work/feature-x", base: "main", baseCommit: "b".repeat(40) }, currentCommit: "a".repeat(40), commits: [] });
   assert.equal(runner.calls.some((call) => call.args.includes("fetch")), false);
   assert.ok(runner.calls.some((call) => call.args.join(" ").includes("worktree remove --force /work/demo")));
   assert.ok(runner.calls.some((call) => call.args.join(" ").includes("branch -D -- work/feature-x")));
@@ -290,7 +292,9 @@ test("removed submodules and uncertain historical starting versions are explicit
   const unknown = await f.runtime.inspectWorkspaceDeleteRisk(f.repo, f.work, "work/test", "main", { ...baseline, source: "unknown", commit: "1".repeat(40), submodules: [] });
   assert.equal(unknown.submodules?.[0]?.activity, "unknown");
   assert.match(unknown.changes?.baseline.warning ?? "", /unavailable/);
-  await assert.rejects(() => f.runtime.inspectWorkspaceDeleteRisk(f.repo, f.work, "work/test", "main", { ...baseline, commit: "1".repeat(40), submodules: [] }), /Could not collect repository commits/);
+  const missing = await f.runtime.inspectWorkspaceDeleteRisk(f.repo, f.work, "work/test", "main", { ...baseline, commit: "1".repeat(40), submodules: [] });
+  assert.match(missing.changes?.baseline.warning ?? "", /unavailable/);
+  assert.deepEqual(missing.changes?.repository, risk.changes?.repository);
 });
 
 test("staged submodule version updates remain visible when its checked-out HEAD has not changed", async (t) => {
@@ -414,3 +418,17 @@ for (const [device, deviceConnection] of [[local, connection], [remote, remoteCo
     assert.deepEqual(runner.calls, []);
   });
 }
+
+test("project metadata probe distinguishes plain folders, Git files, and inaccessible directories", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "superthread-project-probe-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const runtime = new GitRuntime(local, connection);
+  await mkdir(join(root, ".git"));
+  assert.equal(await runtime.hasGitMetadata(root), true);
+  const child = join(root, "plain folder");
+  await mkdir(child);
+  assert.equal(await runtime.hasGitMetadata(child), false);
+  await writeFile(join(child, ".git"), "gitdir: missing");
+  assert.equal(await runtime.hasGitMetadata(child), true);
+  await assert.rejects(runtime.hasGitMetadata(join(root, "missing")));
+});

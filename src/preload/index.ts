@@ -1,8 +1,25 @@
 import type { WorkspaceShortcut } from "../shared/workspace-shortcuts";
 import { contextBridge, ipcRenderer } from "electron";
 import { channels, type DesktopBridge, type MenuAction, type WorkspaceFileDownloadProgress } from "../shared/contract";
-import type { BrowserState, BrowserTab, TerminalOutput } from "../shared/domain";
+import type { BrowserDownload, BrowserState, BrowserTab, TerminalOutput } from "../shared/domain";
 import { plugins } from "./plugins";
+
+import type { ReportFinishProgress, WorkThreadFinishProgress } from "../shared/work-thread-finish";
+
+let finishRequestId = 0;
+
+async function withFinishProgress<T>(report: ReportFinishProgress | undefined, invoke: (id: number) => Promise<T>): Promise<T> {
+  const id = ++finishRequestId;
+  const receive = (_event: Electron.IpcRendererEvent, requestId: number, progress: WorkThreadFinishProgress): void => {
+    if (requestId === id) report?.(progress);
+  };
+  ipcRenderer.on(channels.workThreadFinishProgress, receive);
+  try {
+    return await invoke(id);
+  } finally {
+    ipcRenderer.removeListener(channels.workThreadFinishProgress, receive);
+  }
+}
 
 const bridge: DesktopBridge = {
   plugins,
@@ -38,6 +55,13 @@ const bridge: DesktopBridge = {
   reorderWorkspaceTabs: (input) => ipcRenderer.invoke(channels.reorderWorkspaceTabs, input),
   browserCommand: (input) => ipcRenderer.invoke(channels.browserCommand, input),
   browserLayout: (input) => ipcRenderer.invoke(channels.browserLayout, input),
+  browserDownloads: () => ipcRenderer.invoke(channels.browserDownloads),
+  revealBrowserDownload: (id) => ipcRenderer.invoke(channels.revealBrowserDownload, id),
+  onBrowserDownloadsChanged: (listener) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, downloads: BrowserDownload[]): void => listener(downloads);
+    ipcRenderer.on(channels.browserDownloadsChanged, wrapped);
+    return () => ipcRenderer.removeListener(channels.browserDownloadsChanged, wrapped);
+  },
   browserStates: () => ipcRenderer.invoke(channels.browserStates),
   onBrowserStateChanged: (listener) => {
     const wrapped = (_event: Electron.IpcRendererEvent, state: BrowserState): void => listener(state);
@@ -80,8 +104,9 @@ const bridge: DesktopBridge = {
   reorderWorkThreads: (input) => ipcRenderer.invoke(channels.reorderWorkThreads, input),
   setWorkspacePinned: (input) => ipcRenderer.invoke(channels.setWorkspacePinned, input),
   setWorkThreadPinned: (input) => ipcRenderer.invoke(channels.setWorkThreadPinned, input),
-  inspectWorkThreadFinish: (id) => ipcRenderer.invoke(channels.inspectWorkThreadFinish, id),
-  finishWorkThread: (input) => ipcRenderer.invoke(channels.finishWorkThread, input),
+  inspectBranchCommits: (id, refresh, previous) => ipcRenderer.invoke(channels.inspectBranchCommits, id, refresh, previous),
+  inspectWorkThreadFinish: (id, report) => withFinishProgress(report, request => ipcRenderer.invoke(channels.inspectWorkThreadFinish, id, request)),
+  finishWorkThread: (input, report) => withFinishProgress(report, request => ipcRenderer.invoke(channels.finishWorkThread, input, request)),
   configureThread: (input) => ipcRenderer.invoke(channels.configureThread, input),
   startWorkThread: (id) => ipcRenderer.invoke(channels.startWorkThread, id),
   setWorkThreadPlan: (input) => ipcRenderer.invoke(channels.setWorkThreadPlan, input),
@@ -96,7 +121,6 @@ const bridge: DesktopBridge = {
   renameWorkspace: (input) => ipcRenderer.invoke(channels.renameWorkspace, input),
   deleteWorkspace: (id, force) => ipcRenderer.invoke(channels.deleteWorkspace, id, force),
   inspectWorkspaceDeletion: (id) => ipcRenderer.invoke(channels.inspectWorkspaceDeletion, id),
-  exportWorkspaceChanges: (markdown) => ipcRenderer.invoke(channels.exportWorkspaceChanges, markdown),
   openWorkspaceInVSCode: (id) => ipcRenderer.invoke(channels.openWorkspaceInVSCode, id),
   inspectWorkspaceMergeRequest: (id) => ipcRenderer.invoke(channels.inspectWorkspaceMergeRequest, id),
   createWorkspaceMergeRequest: (input) => ipcRenderer.invoke(channels.createWorkspaceMergeRequest, input),

@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SuperThread — 让你在多个项目间切换的 macOS 开发工作台</title>
+  <meta name="description" content="在 Mac 上用一条工作线程，把本地和 SSH 工作区里的终端、浏览器、Codex 会话、笔记和待办放在一起。">
+  <meta name="theme-color" content="#101112">
+  <link rel="canonical" href="https://intentworks.github.io/super-thread/zh-CN/">
+  <link rel="alternate" hreflang="en" href="https://intentworks.github.io/super-thread/">
+  <link rel="alternate" hreflang="zh-CN" href="https://intentworks.github.io/super-thread/zh-CN/">
+  <link rel="alternate" hreflang="x-default" href="https://intentworks.github.io/super-thread/">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:title" content="SuperThread — 让你在多个项目间切换的 macOS 开发工作台">
+  <meta property="og:description" content="在 Mac 上用一条工作线程，把本地和 SSH 工作区里的终端、浏览器、Codex 会话、笔记和待办放在一起。">
+  <meta property="og:url" content="https://intentworks.github.io/super-thread/zh-CN/">
+  <meta property="og:image" content="https://intentworks.github.io/super-thread/assets/icon.png">
+  <link rel="icon" href="../assets/icon.png">
+  <link rel="stylesheet" href="../assets/styles.css">
+  <script src="../assets/demo.js" defer></script>
+</head>
+<body id="top">
+  <header>
+    <nav class="wrap" aria-label="主导航">
+      <a class="brand" href="#top"><img src="../assets/icon.png" width="36" height="36" alt="">SuperThread</a>
+      <a href="#why">缘起</a>
+      <a href="https://github.com/intentworks/super-thread/blob/main/docs/product.md">文档</a>
+      <a class="github" href="https://github.com/intentworks/super-thread" aria-label="GitHub"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#github"/></svg><span>GitHub</span></a>
+      <a href="../" lang="en" hreflang="en"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#globe"/></svg>English</a>
+    </nav>
+  </header>
+  <main>
+    <section class="hero wrap" aria-labelledby="headline">
+      <h1 id="headline">切回来，<span>接着想。</span></h1>
+      <p>SuperThread 是一个 macOS 开发工作台。围绕你正在做的一件事，把分散在本地和远程机器上的终端、浏览器、Codex 会话、笔记和待办放在一起。</p>
+      <div class="actions">
+        <a class="action primary" href="https://github.com/intentworks/super-thread/releases"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#download"/></svg>下载 macOS 版</a>
+        <a class="action" href="https://github.com/intentworks/super-thread"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#github"/></svg>在 GitHub 查看</a>
+      </div>
+      <small>Apple Silicon · Intel</small>
+    </section>
+
+    <figure class="wrap demo">
+      <div class="window">
+        <div class="sidebar">
+          <div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
+          <div class="threads">
+            <div class="kicker">工作线程</div>
+            <button type="button" data-thread="ttft" aria-pressed="true" disabled><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#chevron"/></svg><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#thread"/></svg>缩短首字等待时间</button>
+            <div class="workspaces" id="ttft">
+              <button type="button" data-workspace="analysis" aria-pressed="false" disabled>
+                <svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#mac"/></svg><span>analysis<small>MacBook · 本地</small></span>
+              </button>
+              <button type="button" data-workspace="inference" aria-pressed="true" disabled>
+                <svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#server"/></svg><span>inference<small>gpu-01 · SSH</small></span>
+              </button>
+              <button type="button" data-workspace="load-test" aria-pressed="false" disabled>
+                <svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#server"/></svg><span>load-test<small>gpu-01 · SSH</small></span>
+              </button>
+            </div>
+            <button type="button" data-thread="auth" aria-pressed="false" disabled><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#chevron"/></svg><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#thread"/></svg>修复登录超时</button>
+            <div class="workspaces" id="auth" hidden>
+              <button type="button" data-workspace="auth-api" aria-pressed="false" disabled>
+                <svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#mac"/></svg><span>auth-api<small>MacBook · 本地</small></span>
+              </button>
+            </div>
+          </div>
+        </div>
+        <section class="terminal" aria-label="终端示例" aria-live="polite" aria-atomic="true">
+          <div class="bar"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#terminal"/></svg>终端<span class="branch"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#branch"/></svg><span id="branch">feat/batching</span></span></div>
+          <div class="screen" id="inference" data-branch="feat/batching">
+            <p><b>gpu-01</b> <em>~/inference</em></p>
+            <p><b>❯</b> python benchmark.py --batch 8</p>
+            <p class="muted">Replaying 1,000 requests… <b>done</b></p>
+            <div class="results">
+              <div>Throughput <em>124 req/s</em> <b>↑ 24%</b></div>
+              <div>TTFT p95 <em>186 ms</em> <strong>↑ 38 ms</strong></div>
+            </div>
+            <p><span class="spark" aria-hidden="true">▁▂▃▃▅▄▃▂▃▅▆▅▄▆▇█▆▄▃▃▅▆▇▅▄▃▂</span></p>
+            <p class="reply"><em>✦ Codex</em> 吞吐量提高了。再看看低流量下的排队时间。</p>
+          </div>
+          <div class="screen" id="analysis" data-branch="main" hidden>
+            <p><b>macbook</b> <em>~/analysis</em></p>
+            <p><b>❯</b> python compare.py --metric ttft</p>
+            <p class="muted">First token latency · p95</p>
+            <div class="results">
+              <div>Queue <em>14 → 56 ms</em> <strong>+42 ms</strong></div>
+              <div>Compute <em>134 → 130 ms</em> <b>−4 ms</b></div>
+              <div>Total <em>148 → 186 ms</em> <strong>+38 ms</strong></div>
+            </div>
+            <p class="reply"><b>❯</b> <span class="caret"></span></p>
+          </div>
+          <div class="screen" id="load-test" data-branch="bench/replay" hidden>
+            <p><b>gpu-01</b> <em>~/load-test</em></p>
+            <p><b>❯</b> ./replay --traffic sparse</p>
+            <p class="muted">Replaying trace · batch size 8</p>
+            <div class="results">
+              <div>Requests <em>720 / 1,000</em></div>
+              <div>TTFT p95 <em>213 ms</em></div>
+              <div>Errors <b>0</b></div>
+            </div>
+            <p><em>█████████████░░░░░</em> 72%</p>
+          </div>
+          <div class="screen" id="auth-api" data-branch="fix/auth-timeout" hidden>
+            <p><b>macbook</b> <em>~/auth-api</em></p>
+            <p><b>❯</b> npm test -- auth</p>
+            <p class="muted">Running auth.test.ts</p>
+            <p class="reply"><b>✓</b> refresh token</p>
+            <p><b>✓</b> retry after timeout</p>
+            <p class="reply"><b>2 passed</b> in 0.42s</p>
+            <p><b>❯</b> <span class="caret"></span></p>
+          </div>
+        </section>
+        <section class="doc" aria-label="线程共享文档">
+          <div class="bar"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#doc"/></svg>文档</div>
+          <div id="ttft-doc">
+            <h2>缩短首字等待时间</h2>
+            <p>吞吐上去了。上次那张图没算排队时间，先别拿它下结论。</p>
+            <h3>待办</h3>
+            <ul>
+              <li class="done">回放同一批请求</li>
+              <li>看看凌晨请求少的时候会不会等得更久</li>
+            </ul>
+          </div>
+          <div id="auth-doc" hidden>
+            <h2>修复登录超时</h2>
+            <p>刷新令牌时登录请求可能超时。先试一次重试。</p>
+            <h3>待办</h3>
+            <ul>
+              <li class="done">补一条回归测试</li>
+              <li>模拟慢速网络验证</li>
+            </ul>
+          </div>
+        </section>
+      </div>
+      <figcaption><span>演示 · 示例数据</span><span id="hint" hidden><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#cursor"/></svg>试着切换工作区，看看什么留了下来。</span></figcaption>
+    </figure>
+
+    <section id="why" class="wrap">
+      <div class="kicker">01 / 为什么做 SuperThread</div>
+      <div class="story">
+        <h2>Agent 有上下文，<br>我的上下文放在哪儿？</h2>
+        <p>以前我用 tmux 管理几个项目，让 Codex 在不同的终端里同时干活。</p>
+        <p>切回来的时候，终端还在，输出也还在。</p>
+        <p>可看着满屏的结果，我得先想想。<strong>当时让它跑这个实验，我究竟想验证什么？</strong></p>
+        <p>于是，我给自己做了一个工作台。</p>
+      </div>
+    </section>
+
+    <section class="wrap workflow" aria-label="使用场景">
+      <div class="kicker">02 / 一条工作线程</div>
+      <article>
+        <div>
+          <h2>一个目标，多个工作区。</h2>
+          <p>怎么让用户更快看到第一个字？围绕这个问题建一条工作线程。通过 SSH 在 GPU 机器上运行推理服务和压测工具，在 Mac 上分析结果。每个工作区都有自己的终端和浏览器标签页。</p>
+        </div>
+        <div class="snippet tree">
+          <b><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#thread"/></svg>缩短首字等待时间</b>
+          <ul>
+            <li>analysis <span>MacBook</span></li>
+            <li>inference <span>SSH / gpu-01</span></li>
+            <li>load-test <span>SSH / gpu-01</span></li>
+          </ul>
+        </div>
+      </article>
+      <article>
+        <div>
+          <h2>给下次切回来的自己，留一句话。</h2>
+          <p>在终端旁边写 Markdown 和待办，切到同一线程的另一个工作区也能看见。点开 Activity，回到正在运行的程序。开启 Codex 会话记录后，在线程活跃、原工作区就绪时，就能回到当时的机器和目录，接着聊。</p>
+        </div>
+        <div class="snippet">
+          <b># 缩短首字等待时间</b>
+          <p>吞吐量上去了，但请求稀疏时，用户反而等得更久。</p>
+          <span>- [x] 单独测量排队时间</span><br>
+          - [ ] 试试给凑批设一个等待上限
+        </div>
+      </article>
+      <article>
+        <div>
+          <h2>留下你弄明白的事。</h2>
+          <p>临时要修一个 bug？用 Git worktree 另开一个目录，实验可以接着跑。结束线程时，SuperThread 会先检查再清理工作区。以后还能搜索笔记，翻看待办和提交摘要。</p>
+        </div>
+        <div class="snippet">
+          <b><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#branch"/></svg>fix/auth-timeout</b>
+          <p><span>$</span> git worktree list</p>
+          <div class="branches">~/inference <span>[feat/batching]</span></div>
+          <div class="branches">~/hotfix <span>[fix/auth-timeout]</span></div>
+        </div>
+      </article>
+      <p class="takeaway">哪怕最后一行优化代码都没合并，也有了一个值得留下的结果。</p>
+    </section>
+
+    <section class="wrap start">
+      <div class="kicker">03 / 开始使用</div>
+      <div class="columns">
+        <div>
+          <h2>从上次停下的地方，接着往下走。</h2>
+          <div class="actions">
+            <a class="action primary" href="https://github.com/intentworks/super-thread/releases"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#download"/></svg>下载 macOS 版</a>
+            <a href="https://github.com/intentworks/super-thread#quick-start">快速开始 ↗</a>
+          </div>
+          <small><a href="https://github.com/intentworks/super-thread#quick-start">安装说明与 macOS 签名提示</a></small>
+        </div>
+        <div class="source">
+          <div class="bar"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#terminal"/></svg>从源码运行
+            <button hidden type="button" id="copy"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#copy"/></svg><span aria-live="polite" data-done="已复制" data-failed="请手动复制">复制</span></button>
+          </div>
+          <pre><code>git clone https://github.com/intentworks/super-thread.git
+cd super-thread
+npm install
+npm run dev</code></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">
+    <a class="brand" href="#top"><img src="../assets/icon.png" width="36" height="36" alt="">SuperThread</a>
+    <a href="https://github.com/intentworks/super-thread">GitHub</a>
+    <a href="https://github.com/intentworks/super-thread/releases">版本发布</a>
+    <a href="https://github.com/intentworks/super-thread/blob/main/docs/product.md">产品指南</a>
+    <a href="https://github.com/intentworks/super-thread/blob/main/docs/plugin-development.md">插件开发</a>
+    <a href="../" lang="en" hreflang="en"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#globe"/></svg>English</a>
+  </footer>
+</body>
+</html>

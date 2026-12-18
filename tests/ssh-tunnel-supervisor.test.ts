@@ -269,3 +269,42 @@ test("SuperThread MCP tunnels start by default alongside custom mappings and ret
     supervisor.stop();
   }
 });
+
+test("managed forwards release on sleep and recover a stale listener on wake via SSH port allocation", () => {
+  const children: FakeChild[] = [];
+  const args: string[][] = [];
+  const supervisor = new SshTunnelSupervisor(sshArgs => {
+    args.push(sshArgs);
+    const child = new FakeChild();
+    children.push(child);
+    return child as unknown as ChildProcess;
+  });
+  const tunnel = { direction: "remote-to-local" as const, sourcePort: 47000, destinationHost: "127.0.0.1", destinationPort: 50001 };
+  const sync = () => supervisor.sync([singleConnection], new Map([[connection.deviceId, tunnel]]));
+  const managed = () => supervisor.statuses().find(item => item.managed)!;
+  try {
+    sync();
+    supervisor.setManagedSuspended(true);
+    assert.equal(children[0]!.killedWith, undefined);
+    assert.equal(children[1]!.killedWith, "SIGTERM");
+    supervisor.retryManaged(connection.deviceId);
+    assert.equal(children.length, 2);
+    supervisor.setManagedSuspended(false);
+    supervisor.reconnectAll();
+    children[3]!.stderr.emit("data", Buffer.from("Authenticated to host.\nError: remote port forwarding failed for listen port 47000\n"));
+    children[3]!.emit("close", 255);
+    assert.ok(args[4]!.includes("127.0.0.1:0:127.0.0.1:50001"));
+    children[4]!.stderr.emit("data", Buffer.from("debug1: remote forward success for: listen 127.0.0.1:0, connect 127.0.0.1:50001\nAllocated port 37"));
+    assert.equal(managed().status, "connecting");
+    children[4]!.stderr.emit("data", Buffer.from("929 for remote forward to 127.0.0.1:50001\n"));
+    assert.equal(managed().status, "active");
+    assert.equal(managed().tunnel.sourcePort, 37929);
+    tunnel.sourcePort = 37929;
+    sync();
+    assert.equal(children.length, 5);
+    supervisor.reconnectAll();
+    assert.ok(args[6]!.includes("127.0.0.1:37929:127.0.0.1:50001"));
+  } finally {
+    supervisor.stop();
+  }
+});

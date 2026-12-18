@@ -1,18 +1,8 @@
 import { z } from "zod";
 import { workspaceFileInputSchema } from "../contract";
 import type { BrowserLayoutInput, PluginTab, PreviewFileType, WorkspaceFileInput } from "../domain";
-import type { BundledPluginManifest } from "./contract";
 
 export const FILE_PREVIEW_PLUGIN_ID = "superthread.file-preview";
-
-export const filePreviewManifest = {
-  id: FILE_PREVIEW_PLUGIN_ID,
-  name: "File Preview",
-  description: "Preview Markdown, HTML, and PDF files in your workspace.",
-  version: "1.0.0",
-  apiVersion: "native",
-  display: "tab"
-} as const satisfies BundledPluginManifest;
 
 export interface FilePreviewTab extends PluginTab {
   pluginId: typeof FILE_PREVIEW_PLUGIN_ID;

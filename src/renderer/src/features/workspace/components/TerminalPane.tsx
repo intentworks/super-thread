@@ -3,7 +3,7 @@ import { PluginPage } from "../../plugins/PluginPage";
 import { pluginPasteModes } from "../../plugins/PluginPrompts";
 import { usePlugins } from "../../plugins/use-plugins";
 import { BrowserPane } from "./BrowserPane";
-import { FilePreviewPane } from "../../plugins/file-preview/FilePreviewPane";
+import { FilePreviewPane } from "../../../../../../plugins/official/file-preview/renderer/FilePreviewPane";
 import { WorkspaceFilesDialog } from "./WorkspaceFilesDialog";
 import { FitAddon } from "@xterm/addon-fit";
 import { useQueryClient } from "@tanstack/react-query";

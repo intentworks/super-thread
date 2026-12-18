@@ -1,33 +1,62 @@
 # SuperThread
 
-**SuperThread is a macOS development workbench for organizing local and remote environments around a feature or issue.**
+**Switch projects. Keep your train of thought.**
 
-Keep the terminals, browser tabs, notes, and todos for related projects in one Work Thread. When you switch back after an interruption, you can pick up where you left off without hunting for windows, checking branches, or piecing together your progress.
+SuperThread is a macOS development workbench. Create a **Work Thread** for a goal and keep its terminals, browser tabs, Codex sessions, notes, and todos together across local projects and remote machines over SSH.
 
-## Need to fix a bug in the middle of a feature?
+[Download for macOS](https://github.com/intentworks/super-thread/releases) · [Quick start](#quick-start) · [Interactive demo](https://intentworks.github.io/super-thread/) · [中文介绍](https://intentworks.github.io/super-thread/zh-CN/)
 
-Suppose you are redesigning sign-in. Your frontend runs on your Mac and your backend runs on an SSH server. Both projects can share a Sign-in Redesign thread while keeping separate workspaces.
+## Your agents have context. What about you?
 
-- **To fix the bug**, create a thread and use a Git worktree to check out the fix branch in a separate directory. Your redesign changes stay in place and your dev servers can keep running.
-- **Back in Sign-in Redesign**, use the notes and todos next to your terminal to resume integration work. With Codex session recording enabled, you can continue your last conversation in the original workspace.
-- **When the work is finished**, you can still search notes and review the thread's todos and Git commit summaries after cleaning up its workspaces.
+*Which project is still running Codex?*
+
+I used to flip through tmux sessions to find out. When I got back to the right terminal, the results were waiting for me. Then came the harder question. *What was I trying to find out when I started this experiment?*
+
+I built SuperThread so I could write down the question right beside the terminal and see it again when I came back.
+
+## One goal, three workspaces
+
+Suppose you're trying to get the first token of a model's response to users faster. You give the thread a name and open three **workspaces**, each with its own terminals and browser tabs.
+
+```text
+Reduce time to first token
+├── analysis     MacBook        Compare latency across runs
+├── inference    gpu-01 · SSH   Try a new batching strategy
+└── load-test    gpu-01 · SSH   Replay the same requests
+```
+
+The benchmark finishes. Throughput is up. Before you switch projects, you open the thread's Markdown document next to the terminal and jot down a note.
+
+> The chart leaves out queue time. How long did the first request wait for the rest of the batch?
+
+That note and your todos follow you across all three workspaces. When you come back, you replay the same requests and measure queue time separately. Now you can see why users wait longer for the first token when traffic is light, even as throughput improves.
+
+- **Handle an interruption.** Open a separate thread and Git worktree for an urgent fix. Your edits stay in place and the experiment can keep running.
+- **Find the right terminal.** Open **Activity** to jump to a running program or Codex session. With session recording enabled, you can also resume a linked conversation when the thread is active and its original workspace is ready. The conversation stays in Codex.
+- **Keep the result.** When you finish the thread, SuperThread checks its workspaces before cleanup. Even after a temporary worktree is gone, you can search your notes and review todos, commit summaries, and your final conclusion.
 
 ## Quick start
 
-Download the DMG for your Mac from [GitHub Releases](https://github.com/intentworks/super-thread/releases). Choose `arm64` for Apple Silicon or `x64` for Intel. Open the DMG and drag Super Thread to Applications. This build is ad-hoc signed, so macOS may say it cannot verify the developer. Confirm that you downloaded the installer from the project's GitHub Releases, then follow the macOS prompts. [Apple's guide to opening apps safely](https://support.apple.com/en-us/102445)
+1. Download the DMG from [GitHub Releases](https://github.com/intentworks/super-thread/releases). Choose `arm64` for Apple Silicon or `x64` for Intel.
+2. Open the DMG and drag **Super Thread** to Applications.
+3. Launch Super Thread, choose **Use This Mac**, and add a folder or Git repository. Follow the guide to create a thread and workspace, then click **Open Terminal**.
+
+The app is ad-hoc signed. If macOS says it cannot verify the developer, confirm that you downloaded the installer from this project's GitHub Releases and follow [Apple's guide to opening apps safely](https://support.apple.com/en-us/102445).
+
+You can also connect over SSH. Remote terminals require Python 3 on the remote machine.
+
+Closing the window keeps terminals running. Quitting the app ends terminal sessions. Reconnecting after an SSH disconnect starts a new shell.
 
 ### Run from source
 
-Install Node.js and npm on your Mac, download the source, and run the following commands from the repository root.
+Install Git, Node.js, and npm on your Mac, then run the following commands.
 
 ```bash
+git clone https://github.com/intentworks/super-thread.git
+cd super-thread
 npm install
 npm run dev
 ```
-
-On first launch, choose **Use This Mac**, add a regular folder or Git repository, and follow the guide to create a work thread and workspace. Then click **Open Terminal**. You can also connect to a remote machine over SSH. Remote terminals require Python 3.
-
-Terminals keep running when you close the window. Quitting the app ends terminal sessions. Reconnecting after an SSH disconnect starts a new shell.
 
 ### Check for updates
 

@@ -90,7 +90,9 @@ test("deletion follows the base branch's configured remote and differently named
   await f.git(f.checkout, "remote", "add", "origin", join(f.root, "unavailable.git"));
   await f.git(f.publisher, "merge", "--ff-only", "source/work/test");
   await f.publish();
-  assert.equal((await f.inspect()).unmergedCommitCount, 0);
+  const risk = await f.inspect();
+  assert.equal(risk.unmergedCommitCount, 0);
+  assert.equal(risk.changes?.repository?.comparison?.unavailable, "MR target unavailable");
   assert.equal(await f.git(f.checkout, "rev-parse", "master"), f.initial);
 });
 

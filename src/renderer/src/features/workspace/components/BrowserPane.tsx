@@ -1,5 +1,6 @@
 import { ArrowLeft, ArrowRight, Globe, LoaderCircle, RotateCw } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { BrowserDownloads } from "./BrowserDownloads";
 import { useNativePaneLayout } from "../use-native-pane-layout";
 import type { BrowserState, BrowserTab } from "@/shared/domain";
 
@@ -43,6 +44,7 @@ export function BrowserPane({ tab, shortcutsEnabled }: { tab: BrowserTab; shortc
       <input aria-label="Browser address" placeholder="Enter a URL or localhost:3000" value={address} onChange={(event) => setAddress(event.target.value)} onFocus={(event) => event.target.select()} spellCheck={false} />
       <button className="button" type="submit">Go</button>
     </form>
+    <BrowserDownloads />
     <div className="browser-content" ref={host}>
       {(state.error || error) ? <div className="browser-message" role="alert"><Globe size={28} /><h3>Page unavailable</h3><p className="selectable">{error || state.error}</p><button className="button" onClick={() => void command("reload")}>Retry</button></div> : !tab.url && <div className="browser-message"><Globe size={28} /><h3>Browse in this workspace</h3><p>Enter an address above. Localhost refers to this Mac, including in remote workspaces.</p></div>}
     </div>

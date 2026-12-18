@@ -1,9 +1,9 @@
 import { Download, FileText, FolderOpen, LoaderCircle, RotateCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FilePreviewState, FilePreviewTab } from "@/shared/plugins/file-preview";
-import { useNativePaneLayout } from "../../workspace/use-native-pane-layout";
-import { FileDownloadProgress, useWorkspaceFileDownload } from "../../workspace/components/FileDownload";
-import { Modal } from "../../workspace/components/Modal";
+import { useNativePaneLayout } from "@/renderer/src/features/workspace/use-native-pane-layout";
+import { FileDownloadProgress, useWorkspaceFileDownload } from "@/renderer/src/features/workspace/components/FileDownload";
+import { Modal } from "@/renderer/src/features/workspace/components/Modal";
 
 export function FilePreviewPane({ tab, onChooseFile, shortcutsEnabled }: { tab: FilePreviewTab; onChooseFile(): void; shortcutsEnabled: boolean }): React.ReactNode {
   const [state, setState] = useState<FilePreviewState>({ id: tab.id, loading: true });

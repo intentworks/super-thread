@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SuperThread — A macOS workbench for parallel development</title>
+  <meta name="description" content="Keep terminals, browser tabs, Codex sessions, notes, and todos together across local and SSH workspaces on your Mac.">
+  <meta name="theme-color" content="#101112">
+  <link rel="canonical" href="https://intentworks.github.io/super-thread/">
+  <link rel="alternate" hreflang="en" href="https://intentworks.github.io/super-thread/">
+  <link rel="alternate" hreflang="zh-CN" href="https://intentworks.github.io/super-thread/zh-CN/">
+  <link rel="alternate" hreflang="x-default" href="https://intentworks.github.io/super-thread/">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:title" content="SuperThread — A macOS workbench for parallel development">
+  <meta property="og:description" content="Keep terminals, browser tabs, Codex sessions, notes, and todos together across local and SSH workspaces on your Mac.">
+  <meta property="og:url" content="https://intentworks.github.io/super-thread/">
+  <meta property="og:image" content="https://intentworks.github.io/super-thread/assets/icon.png">
+  <link rel="icon" href="assets/icon.png">
+  <link rel="stylesheet" href="assets/styles.css">
+  <script src="assets/demo.js" defer></script>
+</head>
+<body id="top">
+  <header>
+    <nav class="wrap" aria-label="Main">
+      <a class="brand" href="#top"><img src="assets/icon.png" width="36" height="36" alt="">SuperThread</a>
+      <a href="#why">Why</a>
+      <a href="https://github.com/intentworks/super-thread/blob/main/docs/product.md">Docs</a>
+      <a class="github" href="https://github.com/intentworks/super-thread" aria-label="GitHub"><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#github"/></svg><span>GitHub</span></a>
+      <a href="zh-CN/" lang="zh-CN" hreflang="zh-CN"><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#globe"/></svg>中文</a>
+    </nav>
+  </header>
+  <main>
+    <section class="hero wrap" aria-labelledby="headline">
+      <h1 id="headline">Switch projects.<br><span>Keep your train of thought.</span></h1>
+      <p>SuperThread is a macOS workbench that keeps your terminals, browser tabs, Codex sessions, notes, and todos together across your Mac and remote machines.</p>
+      <div class="actions">
+        <a class="action primary" href="https://github.com/intentworks/super-thread/releases"><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#download"/></svg>Download for macOS</a>
+        <a class="action" href="https://github.com/intentworks/super-thread"><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#github"/></svg>View on GitHub</a>
+      </div>
+      <small>Apple Silicon · Intel</small>
+    </section>
+
+    <figure class="wrap demo">
+      <div class="window">
+        <div class="sidebar">
+          <div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
+          <div class="threads">
+            <div class="kicker">Threads</div>
+            <button type="button" data-thread="ttft" aria-pressed="true" disabled><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#chevron"/></svg><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#thread"/></svg>Reduce TTFT</button>
+            <div class="workspaces" id="ttft">
+              <button type="button" data-workspace="analysis" aria-pressed="false" disabled>
+                <svg aria-hidden="true" class="icon"><use href="assets/icons.svg#mac"/></svg><span>analysis<small>MacBook · Local</small></span>
+              </button>
+              <button type="button" data-workspace="inference" aria-pressed="true" disabled>
+                <svg aria-hidden="true" class="icon"><use href="assets/icons.svg#server"/></svg><span>inference<small>gpu-01 · SSH</small></span>
+              </button>
+              <button type="button" data-workspace="load-test" aria-pressed="false" disabled>
+                <svg aria-hidden="true" class="icon"><use href="assets/icons.svg#server"/></svg><span>load-test<small>gpu-01 · SSH</small></span>
+              </button>
+            </div>
+            <button type="button" data-thread="auth" aria-pressed="false" disabled><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#chevron"/></svg><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#thread"/></svg>Fix auth timeout</button>
+            <div class="workspaces" id="auth" hidden>
+              <button type="button" data-workspace="auth-api" aria-pressed="false" disabled>
+                <svg aria-hidden="true" class="icon"><use href="assets/icons.svg#mac"/></svg><span>auth-api<small>MacBook · Local</small></span>
+              </button>
+            </div>
+          </div>
+        </div>
+        <section class="terminal" aria-label="Sample terminal" aria-live="polite" aria-atomic="true">
+          <div class="bar"><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#terminal"/></svg>Terminal<span class="branch"><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#branch"/></svg><span id="branch">feat/batching</span></span></div>
+          <div class="screen" id="inference" data-branch="feat/batching">
+            <p><b>gpu-01</b> <em>~/inference</em></p>
+            <p><b>❯</b> python benchmark.py --batch 8</p>
+            <p class="muted">Replaying 1,000 requests… <b>done</b></p>
+            <div class="results">
+              <div>Throughput <em>124 req/s</em> <b>↑ 24%</b></div>
+              <div>TTFT p95 <em>186 ms</em> <strong>↑ 38 ms</strong></div>
+            </div>
+            <p><span class="spark" aria-hidden="true">▁▂▃▃▅▄▃▂▃▅▆▅▄▆▇█▆▄▃▃▅▆▇▅▄▃▂</span></p>
+            <p class="reply"><em>✦ Codex</em> Check queue time when traffic is light.</p>
+          </div>
+          <div class="screen" id="analysis" data-branch="main" hidden>
+            <p><b>macbook</b> <em>~/analysis</em></p>
+            <p><b>❯</b> python compare.py --metric ttft</p>
+            <p class="muted">First token latency · p95</p>
+            <div class="results">
+              <div>Queue <em>14 → 56 ms</em> <strong>+42 ms</strong></div>
+              <div>Compute <em>134 → 130 ms</em> <b>−4 ms</b></div>
+              <div>Total <em>148 → 186 ms</em> <strong>+38 ms</strong></div>
+            </div>
+            <p class="reply"><b>❯</b> <span class="caret"></span></p>
+          </div>
+          <div class="screen" id="load-test" data-branch="bench/replay" hidden>
+            <p><b>gpu-01</b> <em>~/load-test</em></p>
+            <p><b>❯</b> ./replay --traffic sparse</p>
+            <p class="muted">Replaying trace · batch size 8</p>
+            <div class="results">
+              <div>Requests <em>720 / 1,000</em></div>
+              <div>TTFT p95 <em>213 ms</em></div>
+              <div>Errors <b>0</b></div>
+            </div>
+            <p><em>█████████████░░░░░</em> 72%</p>
+          </div>
+          <div class="screen" id="auth-api" data-branch="fix/auth-timeout" hidden>
+            <p><b>macbook</b> <em>~/auth-api</em></p>
+            <p><b>❯</b> npm test -- auth</p>
+            <p class="muted">Running auth.test.ts</p>
+            <p class="reply"><b>✓</b> refresh token</p>
+            <p><b>✓</b> retry after timeout</p>
+            <p class="reply"><b>2 passed</b> in 0.42s</p>
+            <p><b>❯</b> <span class="caret"></span></p>
+          </div>
+        </section>
+        <section class="doc" aria-label="Shared thread document">
+          <div class="bar"><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#doc"/></svg>Doc</div>
+          <div id="ttft-doc">
+            <h2>Reduce time to first token</h2>
+            <p>Throughput is up. The last chart left out queue time. Check that before drawing conclusions.</p>
+            <h3>Todos</h3>
+            <ul>
+              <li class="done">Replay the same requests</li>
+              <li>Test with low traffic</li>
+            </ul>
+          </div>
+          <div id="auth-doc" hidden>
+            <h2>Fix auth timeout</h2>
+            <p>The login request can time out while the token is being refreshed. Retry once.</p>
+            <h3>Todos</h3>
+            <ul>
+              <li class="done">Add a regression test</li>
+              <li>Verify on a slow connection</li>
+            </ul>
+          </div>
+        </section>
+      </div>
+      <figcaption><span>Demo · Sample data</span><span id="hint" hidden><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#cursor"/></svg>Try switching workspaces. Notice what stays.</span></figcaption>
+    </figure>
+
+    <section id="why" class="wrap">
+      <div class="kicker">01 / Why SuperThread</div>
+      <div class="story">
+        <h2>Your agents have context.<br>What about you?</h2>
+        <p>I used to switch between tmux sessions while Codex worked on a few different projects.</p>
+        <p>The terminal was still there. So was the output.</p>
+        <p>But looking at a screen full of results, I sometimes had to stop and think. <strong>What was I trying to find out?</strong></p>
+        <p>That's why I built SuperThread.</p>
+      </div>
+    </section>
+
+    <section class="wrap workflow" aria-label="How it works">
+      <div class="kicker">02 / Inside a work thread</div>
+      <article>
+        <div>
+          <h2>One goal. Multiple workspaces.</h2>
+          <p>Can we get the first token to users faster? Start a Work Thread for that question. Run the inference server and load tests over SSH. Analyze the results on your Mac. Each workspace has its own terminals and browser tabs.</p>
+        </div>
+        <div class="snippet tree">
+          <b><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#thread"/></svg>Reduce time to first token</b>
+          <ul>
+            <li>analysis <span>MacBook</span></li>
+            <li>inference <span>SSH / gpu-01</span></li>
+            <li>load-test <span>SSH / gpu-01</span></li>
+          </ul>
+        </div>
+      </article>
+      <article>
+        <div>
+          <h2>Leave yourself a note.</h2>
+          <p>Write Markdown and todos beside the terminal. They follow you across the thread. Activity takes you back to running programs. With Codex session recording on, you can resume a linked conversation in its original workspace when the thread is active and the workspace is ready.</p>
+        </div>
+        <div class="snippet">
+          <b># Reduce time to first token</b>
+          <p>Throughput improved, but users waited longer when traffic was low.</p>
+          <span>- [x] Measure queue time separately</span><br>
+          - [ ] Try a maximum batching delay
+        </div>
+      </article>
+      <article>
+        <div>
+          <h2>Keep what you learned.</h2>
+          <p>An urgent fix? Open a separate Git worktree and leave the experiment running. When you finish the thread, SuperThread checks the workspaces before cleanup. You can still search your notes and look back at todos and commit summaries.</p>
+        </div>
+        <div class="snippet">
+          <b><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#branch"/></svg>fix/auth-timeout</b>
+          <p><span>$</span> git worktree list</p>
+          <div class="branches">~/inference <span>[feat/batching]</span></div>
+          <div class="branches">~/hotfix <span>[fix/auth-timeout]</span></div>
+        </div>
+      </article>
+      <p class="takeaway">Even if no code gets merged, you've learned something worth keeping.</p>
+    </section>
+
+    <section class="wrap start">
+      <div class="kicker">03 / Get started</div>
+      <div class="columns">
+        <div>
+          <h2>Pick up where you left off.</h2>
+          <div class="actions">
+            <a class="action primary" href="https://github.com/intentworks/super-thread/releases"><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#download"/></svg>Download for macOS</a>
+            <a href="https://github.com/intentworks/super-thread#quick-start">Quick start ↗</a>
+          </div>
+          <small><a href="https://github.com/intentworks/super-thread#quick-start">Installation notes for ad-hoc signed builds</a></small>
+        </div>
+        <div class="source">
+          <div class="bar"><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#terminal"/></svg>Run from source
+            <button hidden type="button" id="copy"><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#copy"/></svg><span aria-live="polite" data-done="Copied" data-failed="Select to copy">Copy</span></button>
+          </div>
+          <pre><code>git clone https://github.com/intentworks/super-thread.git
+cd super-thread
+npm install
+npm run dev</code></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">
+    <a class="brand" href="#top"><img src="assets/icon.png" width="36" height="36" alt="">SuperThread</a>
+    <a href="https://github.com/intentworks/super-thread">GitHub</a>
+    <a href="https://github.com/intentworks/super-thread/releases">Releases</a>
+    <a href="https://github.com/intentworks/super-thread/blob/main/docs/product.md">Product guide</a>
+    <a href="https://github.com/intentworks/super-thread/blob/main/docs/plugin-development.md">Plugin development</a>
+    <a href="zh-CN/" lang="zh-CN" hreflang="zh-CN"><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#globe"/></svg>中文</a>
+  </footer>
+</body>
+</html>

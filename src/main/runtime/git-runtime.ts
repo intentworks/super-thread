@@ -1,3 +1,4 @@
+import { mergeTargetBranch } from "./merge-request-runtime";
 import os from "node:os";
 import { lstat, realpath } from "node:fs/promises";
 import { basename, join, posix } from "node:path";
@@ -7,7 +8,9 @@ import { projectCodeSchema } from "../../shared/project-code";
 import { DeviceCommandRunner, type CommandRunner } from "./command-runner";
 import { DirectoryRuntime } from "./directory-runtime";
 import { SubmoduleChanges } from "./submodule-changes";
-import type { SubmoduleChange, WorkspaceChangeInspection, WorkspaceDeletionRecovery, WorkspaceGitBaseline } from "../../shared/workspace-changes";
+import { comparisonKey, type RepositoryCommits, type SubmoduleChange, type WorkspaceChangeInspection, type WorkspaceDeletionRecovery, type WorkspaceGitBaseline } from "../../shared/workspace-changes";
+
+interface RefreshedBase { commit: string; ref?: string; }
 
 export type WorktreeRemovalState = "intact" | WorkspaceDeletionRecovery;
 
@@ -109,12 +112,13 @@ ln -s "$source_path" "$target_path"
   }
 
   async inspectWorkspaceDeleteRisk(checkoutPath: string, workspacePath: string, branch: string, baseBranch: string, baseline?: WorkspaceGitBaseline): Promise<WorkspaceDeleteRisk> {
-    const base = await this.refreshDeletionBase(checkoutPath, baseBranch);
+    const refreshed = await this.refreshDeletionBase(checkoutPath, baseBranch);
+    const base = refreshed.commit;
     const [status, unmergedCommitCount, changes] = await Promise.all([
       // Inspect submodule worktrees separately so a broken submodule cannot turn its warning into a hard failure here.
       this.git(workspacePath, ["status", "--porcelain", "--ignore-submodules=all"]),
       this.countUnmergedCommits(checkoutPath, branch, base),
-      this.inspectWorkspaceChanges(workspacePath, base, baseline)
+      this.inspectWorkspaceChanges(workspacePath, baseBranch, baseline, refreshed)
     ]);
     const lines = status.split("\n").filter(Boolean);
     return {
@@ -129,7 +133,7 @@ ln -s "$source_path" "$target_path"
     const ref = `refs/heads/${branch}`;
     if (!await this.hasLocalBranch(checkoutPath, ref)) return 0;
     const base = await this.refreshDeletionBase(checkoutPath, baseBranch);
-    return this.countUnmergedCommits(checkoutPath, ref, base);
+    return this.countUnmergedCommits(checkoutPath, ref, base.commit);
   }
 
   private async countUnmergedCommits(checkoutPath: string, branch: string, base: string): Promise<number> {
@@ -137,9 +141,9 @@ ln -s "$source_path" "$target_path"
     return count > 0 && await this.isMergeAlreadyIncluded(checkoutPath, branch, base) ? 0 : count;
   }
 
-  private async refreshDeletionBase(checkoutPath: string, baseBranch: string): Promise<string> {
+  private async refreshDeletionBase(checkoutPath: string, baseBranch: string): Promise<RefreshedBase> {
     const ref = await this.git(checkoutPath, ["rev-parse", "--symbolic-full-name", baseBranch]);
-    if (!ref.startsWith("refs/heads/") && !ref.startsWith("refs/remotes/")) return baseBranch;
+    if (!ref.startsWith("refs/heads/") && !ref.startsWith("refs/remotes/")) return { commit: baseBranch };
     let remote: string | undefined;
     let source: string | undefined;
     let target: string | undefined;
@@ -149,7 +153,7 @@ ln -s "$source_path" "$target_path"
       if (upstream?.[1]) {
         [, remote, source, target] = upstream;
         // A local upstream has no remote to refresh.
-        if (remote === ".") return baseBranch;
+        if (remote === ".") return { commit: baseBranch };
       }
     }
     if (!remote) {
@@ -164,17 +168,30 @@ ln -s "$source_path" "$target_path"
         remote = "origin";
         source = ref;
         target = `refs/remotes/origin/${ref.slice("refs/heads/".length)}`;
-      } else return baseBranch;
+      } else return { commit: baseBranch };
     }
     if (!source || !target?.startsWith("refs/remotes/")) throw new Error(`Cannot resolve the remote base branch "${baseBranch}"`);
+    return this.fetchBase(checkoutPath, baseBranch, remote, source, target);
+  }
+
+  private async fetchBase(checkoutPath: string, baseBranch: string, remote: string, source: string, target: string): Promise<RefreshedBase> {
     try {
       // Fetch refs only: never pull into the checkout or change either index.
       // Pin one commit so concurrent inspections cannot change this comparison's base.
       await this.git(checkoutPath, ["fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--", remote, `+${source}:${target}`], 30_000);
-      return await this.git(checkoutPath, ["rev-parse", "--verify", `${target}^{commit}`]);
+      return { ref: target, commit: await this.git(checkoutPath, ["rev-parse", "--verify", `${target}^{commit}`]) };
     } catch (error) {
       throw new Error(`Unable to refresh base branch "${baseBranch}" from "${remote}": ${error instanceof Error ? error.message : String(error)}`);
     }
+  }
+
+  async hasGitMetadata(path: string): Promise<boolean> {
+    // Check the directory itself, without discovering a repository in a parent directory.
+    const { stdout } = await this.runner.run("sh", ["-c",
+      'if [ -e .git ] || [ -L .git ]; then echo git; else echo plain; fi'
+    ], { cwd: path });
+    if (stdout !== "git" && stdout !== "plain") throw new Error("Could not check project directory");
+    return stdout === "git";
   }
 
   async captureWorkspaceBaseline(workspacePath: string): Promise<WorkspaceGitBaseline> {
@@ -193,25 +210,48 @@ ln -s "$source_path" "$target_path"
     }
   }
 
-  async inspectWorkspaceChanges(workspacePath: string, baseBranch: string, baseline?: WorkspaceGitBaseline): Promise<WorkspaceChangeInspection> {
-    // Pin HEAD before reading history so the saved range describes one specific endpoint.
-    const currentCommit = await this.workspaceHead(workspacePath);
-    if (!currentCommit && baseline?.unborn) return { baseline: { ...baseline }, repository: { commits: [] }, submodules: [] };
-    const changes = await new SubmoduleChanges(this.runner).inspect(workspacePath, baseBranch, baseline, (path, branch, base) => this.isMergeAlreadyIncluded(path, branch, base));
-    const repository: NonNullable<WorkspaceChangeInspection["repository"]> = { currentCommit, commits: [] };
-    changes.repository = repository;
-    if ((!changes.baseline.commit && !changes.baseline.unborn) || changes.baseline.source === "unknown") {
-      repository.warning = "The starting commit is unknown; commits from this workspace's lifetime cannot be determined.";
-      return changes;
+  async inspectWorkspaceChanges(workspacePath: string, baseBranch: string, baseline?: WorkspaceGitBaseline, refreshed?: RefreshedBase): Promise<WorkspaceChangeInspection> {
+    const repository = await this.inspectBranchCommits(workspacePath, baseBranch, true, undefined, refreshed);
+    if (!repository) throw new Error("Missing branch comparison");
+    if (!repository.currentCommit && baseline?.unborn) return { baseline: { ...baseline }, repository, submodules: [] };
+    const changes = await new SubmoduleChanges(this.runner).inspect(workspacePath, refreshed?.commit ?? baseBranch, baseline, (path, branch, base) => this.isMergeAlreadyIncluded(path, branch, base));
+    return { ...changes, repository };
+  }
+
+  // A matching key lets live queries reuse the previous list without reading or transferring the log.
+  async inspectBranchCommits(workspacePath: string, baseBranch: string, refresh: boolean, previous?: string, refreshed?: RefreshedBase): Promise<RepositoryCommits | null> {
+    const [branch, currentCommit, remotes] = await Promise.all([
+      this.git(workspacePath, ["branch", "--show-current"]),
+      this.workspaceHead(workspacePath),
+      this.git(workspacePath, ["remote"])
+    ]);
+    const origin = remotes.split("\n").includes("origin");
+    const target = await mergeTargetBranch(baseBranch, () => origin
+      ? this.git(workspacePath, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
+      : Promise.resolve("HEAD"));
+    const base = origin ? `origin/${target}` : target;
+    if (target === "HEAD" && !origin && currentCommit) throw new Error("Cannot determine the local base branch");
+    const unavailable = !branch ? "Detached HEAD" : !currentCommit ? "No commits yet" : branch === target ? "On base branch" : undefined;
+    if (unavailable) return { currentCommit, comparison: { branch, base, unavailable }, commits: [] };
+    const ref = origin ? `refs/remotes/${base}` : `refs/heads/${target}`;
+    let baseCommit: string;
+    if (refreshed?.ref === ref) baseCommit = refreshed.commit;
+    else if (origin && refresh) {
+      await this.git(workspacePath, ["check-ref-format", "--branch", target]);
+      try {
+        baseCommit = (await this.fetchBase(workspacePath, target, "origin", `refs/heads/${target}`, ref)).commit;
+      } catch (error) {
+        // A different configured upstream has already passed the mandatory deletion check.
+        if (!refreshed?.ref) throw error;
+        return { currentCommit, comparison: { branch, base, unavailable: "MR target unavailable" }, commits: [], warning: `Could not refresh ${base}. The deletion check used a different upstream.` };
+      }
+    } else {
+      baseCommit = await this.git(workspacePath, ["rev-parse", "--verify", `${ref}^{commit}`]);
     }
-    if (!currentCommit) {
-      if (changes.baseline.commit) throw new Error("Could not collect repository commits: HEAD no longer has a commit.");
-      return changes;
-    }
+    const repository: RepositoryCommits = { currentCommit, comparison: { branch, base, baseCommit }, commits: [] };
+    if (previous === comparisonKey(repository)) return null;
     try {
-      // Keep the full list independently of today's merge/deletion risks. Missing objects or
-      // failed history reads must block cleanup rather than save a misleading empty list.
-      const range = changes.baseline.unborn ? currentCommit : `${changes.baseline.commit}..${currentCommit}`;
+      const range = `${baseCommit}..${currentCommit}`;
       const { stdout } = await this.runner.run("git", ["-C", workspacePath, "log", "--no-color", "--no-decorate", "--no-show-signature", "--no-notes", "--encoding=UTF-8", "--format=%H%x00%s", "-z", range, "--"], { preserveOutput: true });
       const fields = stdout.split("\0");
       if (fields.at(-1) === "") fields.pop();
@@ -220,11 +260,7 @@ ln -s "$source_path" "$target_path"
     } catch (error) {
       throw new Error(`Could not collect repository commits: ${error instanceof Error ? error.message : String(error)}`);
     }
-    if (changes.baseline.commit) {
-      try { await this.git(workspacePath, ["merge-base", "--is-ancestor", changes.baseline.commit, currentCommit]); }
-      catch { repository.warning = "Current history no longer descends from the starting commit. Rebased or switched history may include earlier work; commits no longer reachable from HEAD are excluded."; }
-    }
-    return changes;
+    return repository;
   }
 
   private async isMergeAlreadyIncluded(checkoutPath: string, branch: string, baseBranch: string): Promise<boolean> {

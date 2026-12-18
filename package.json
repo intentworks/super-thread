@@ -1,6 +1,6 @@
 {
   "name": "super-thread",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "author": "SuperThread",
   "description": "A macOS-native workspace and persistent terminal manager",

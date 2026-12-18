@@ -164,7 +164,18 @@ jobs:
           fi
 
           if ! release=$(gh release view "$TAG" --json apiUrl,isDraft); then
-            gh release create "$TAG" --verify-tag --draft --generate-notes --title "Super Thread $VERSION"
+            commit_message=$(gh api "repos/$GH_REPO/git/commits/$COMMIT" --jq .message)
+            publication_footer=$'\n\nSuperThread-Publication: 2'
+            if [[ "$commit_message" == *"$publication_footer" ]]; then
+              notes="${commit_message#*$'\n\n'}"
+              notes="${notes%"$publication_footer"}"
+              printf '%s\n' "$notes" > release-notes.md
+              note_args=(--notes-file release-notes.md)
+            else
+              # Existing tags created before summary support can still be rebuilt.
+              note_args=(--generate-notes)
+            fi
+            gh release create "$TAG" --verify-tag --draft --title "Super Thread $VERSION" "${note_args[@]}"
             release=$(gh release view "$TAG" --json apiUrl,isDraft)
           fi
           if [[ "$(jq -r .isDraft <<< "$release")" != true ]]; then

@@ -21,7 +21,7 @@ Click a thread name in the sidebar to view its document or click a workspace to 
 
 Choose **⋯ → Files…** in the upper-right corner to browse your local or SSH workspace. Select a single regular file and click **Download…** to save the original file to your Mac. Downloads are available from existing ready workspaces while the thread is pending.
 
-The **File Preview** plugin ships enabled. Open it from **＋** in the workspace tab bar or select Markdown, HTML, or PDF in **Files…** and click **Preview**. **Files…** defaults to **All files**. The preview entry point and the toolbar folder button open the picker in **Previewable files**. While the plugin is enabled, you can switch views without leaving the current directory. The preview toolbar can also download the current file.
+The official **File Preview** plugin ships enabled. Open it from **＋** in the workspace tab bar or select Markdown, HTML, or PDF in **Files…** and click **Preview**. **Files…** defaults to **All files**. The preview entry point and the toolbar folder button open the picker in **Previewable files**. While the plugin is enabled, you can switch views without leaving the current directory. The preview toolbar can also download the current file.
 
 You can disable or remove **File Preview** in **Settings → Plugins**. Disabling it keeps its tabs available when you re-enable it. Removing it closes its existing tabs and persists across restarts. Click **Restore File Preview** to enable it again. **Files…** continues to support browsing and downloads.
 
@@ -42,6 +42,8 @@ On first use, follow the guide to create a thread and workspace. The sidebar's *
 
 The terminal accepts Chinese and English punctuation according to the current macOS input method settings. Remote terminals require Python 3 on the target device. On first connection or after an app update, SuperThread installs terminal helper scripts under the SSH user's `~/.superthread/`, which must be writable. File and Git operations run on that device. The built-in browser runs on the Mac and can reach remote services through SSH port forwarding.
 
+Browser downloads save automatically to the Mac’s Downloads folder (`~/Downloads`), including in SSH workspaces. Duplicate names receive a number before the extension. The download list opens below the address bar when a transfer starts. Use **Downloads** in any Browser tab to view progress and the 20 most recent finished transfers during this app session. Choose **Show in Finder** to select a completed file.
+
 ### Which workspace directory should I choose?
 
 | Use case | Choice | Effect on files |
@@ -51,7 +53,7 @@ The terminal accepts Chinese and English punctuation according to the current ma
 
 Worktrees require a Git repository root. Creating one uses the current local base branch without pulling remote changes. Files manually linked into the worktree stay shared with the main directory, so editing them affects the source files.
 
-If the workspace's device still needs setup, **Initializing device…** shows the current step. For a remote device, setup checks SSH connectivity, prepares the terminal environment, checks the built-in Skill, and ensures SuperThread MCP is available. The workbench pauses interaction during initialization and opens the workspace when it completes. On failure, you can retry or return to the workspace list.
+If the workspace's device still needs setup, **Initializing device…** shows the current step. For a remote device, setup checks SSH connectivity, prepares the terminal environment, checks the built-in Skill, and ensures SuperThread MCP is available. The workbench pauses interaction during initialization and opens the workspace when it completes. Close the dialog or press Escape to return to the workspace list while shared setup continues in the background. Before sleep, SuperThread closes its managed MCP tunnels and reconnects on wake when a window is open. If a remote MCP port is busy during setup or reconnection, SuperThread asks SSH to assign an available port. Your configured port mappings stay unchanged. On failure, you can retry or return to the workspace list.
 
 ## Plan, pause, and continue
 
@@ -112,6 +114,11 @@ flowchart TD
     W --> F
 ```
 
+- **Changes** shows commits on each workspace’s current branch that are absent from the merge request target, including local commits you haven’t pushed. It compares against the target on `origin` when available, otherwise the local base. Opening **Changes** checks each workspace once. Leave and reopen the tab to see newer commits. If a check fails, **Retry** checks only that workspace. The tab count sums the latest results across active workspaces. Current and saved commit lists appear in full. Click a commit hash to copy it.
+- **Finish checks** show a green message for each workspace that passes deletion checks without warnings. Submodules start collapsed. When changes are detected, expand the summary to review them. Deletion risks remain visible even when the summary is collapsed.
+- **Finish progress** stays visible at the bottom of the dialog while checks and cleanup run. It shows the current operation, workspace name and position in each pass, then indicates when the thread outcome is being saved.
+- **Finish and Delete** save the branch comparison in **Changes → History**. A normal merge into the target removes those commits from the comparison. Squash merges can leave the original commits listed even when the deletion check finds no remaining code to merge. Older summaries and submodule changes keep their original starting point.
+- **Non-Git project directories** skip Git checks in Finish and Delete. SuperThread marks the workspace safe to remove and keeps the directory and its files.
 - **Before deleting a worktree**, SuperThread checks for uncommitted changes, untracked files, and unmerged commits. A remote base is refreshed first when available, and a failed refresh blocks forced cleanup. If cleanup fails partway through, the thread keeps its original status and a retry handles only the remaining workspaces.
 - **If a worktree directory was deleted outside the app**, you can still delete the workspace or finish the thread. If the Git registration matches the workspace, SuperThread removes the stale registration and branch. A leftover branch with unmerged commits still requires explicit confirmation. If the registration points to another branch or a detached HEAD, SuperThread removes the workspace record and preserves the Git registration and branch.
 - **After finishing**, you can review the document, todos, finish note, Codex records, and commit and submodule summaries in **Changes**. **Reopen** resumes time tracking. Recreate any workspaces you need.

@@ -10,7 +10,7 @@ import type {
 import { batchWorkspaceError, workspaceConfigurationError } from "../../shared/work-thread-creation";
 import { threadCheckouts, type ConfigureThread, type ThreadEnvironment } from "../../shared/thread-environment";
 import { predecessorCompleted, validatePredecessor, waitingThreads, type SetWorkThreadPlanInput, type WorkThreadPlan } from "../../shared/work-thread-plan";
-import type { FinishWorkThreadInput, WorkThreadFinishInspection, WorkspaceDeleteInspection } from "../../shared/work-thread-finish";
+import type { FinishWorkThreadInput, ReportFinishProgress, WorkspaceCleanupStep, WorkThreadFinishInspection, WorkspaceDeleteInspection } from "../../shared/work-thread-finish";
 import { settleWorkThreadTime } from "../../shared/work-thread-age";
 import { sortedWorkThreads } from "../../shared/work-thread-order";
 import type { CommandRunner } from "../runtime/command-runner";
@@ -23,7 +23,7 @@ interface LifecycleDependencies {
   isDeletingWorkspace(workspaceId: string): boolean;
   assertWorkspaceNotPublishing(workspace: Workspace): void;
   inspectWorkspaceDelete(snapshot: AppSnapshot, workspace: Workspace): Promise<WorkspaceDeleteInspection>;
-  deleteWorkspaceForFinish(workspaceId: string, force: boolean): Promise<void>;
+  deleteWorkspaceForFinish(workspaceId: string, force: boolean, report: (step: WorkspaceCleanupStep) => void): Promise<void>;
   createWorkspace(input: CreateWorkspaceInput, workspaceId: string): Promise<string>;
   runner(connection: DeviceConnection): CommandRunner;
   changed(): void;
@@ -329,19 +329,21 @@ export class WorkThreadLifecycleService {
     if (thread.plan) this.assertThreadNotFinishing(thread.plan.predecessorId);
   }
 
-  async inspectWorkThreadFinish(workThreadId: string): Promise<WorkThreadFinishInspection> {
+  async inspectWorkThreadFinish(workThreadId: string, report?: ReportFinishProgress): Promise<WorkThreadFinishInspection> {
     this.assertThreadNotFinishing(workThreadId);
     this.assertThreadNotCreating(workThreadId);
     const snapshot = this.store.snapshot();
     this.assertFinishable(requireWorkThread(snapshot, workThreadId));
     const workspaces: WorkspaceDeleteInspection[] = [];
-    for (const workspace of snapshot.workspaces.filter((item) => item.workThreadId === workThreadId)) {
+    const targets = snapshot.workspaces.filter((item) => item.workThreadId === workThreadId);
+    for (const workspace of targets) {
+      report?.({ step: "inspect", name: workspace.name, position: workspaces.length + 1, total: targets.length });
       workspaces.push(await this.deps.inspectWorkspaceDelete(snapshot, workspace));
     }
     return { threadId: workThreadId, workspaces };
   }
 
-  async finishWorkThread(raw: FinishWorkThreadInput): Promise<void> {
+  async finishWorkThread(raw: FinishWorkThreadInput, report?: ReportFinishProgress): Promise<void> {
     const input = finishWorkThreadSchema.parse(raw);
     this.assertThreadNotFinishing(input.id);
     this.assertThreadNotCreating(input.id);
@@ -364,7 +366,8 @@ export class WorkThreadLifecycleService {
       const confirmedIds = new Set(input.workspaceIds);
       if (workspaces.length !== confirmedIds.size || workspaces.some((item) => !confirmedIds.has(item.id))) throw new Error("Workspaces changed. Refresh the checks and confirm the current list before finishing.");
       // Check the entire group before deleting anything, then recheck each workspace at deletion.
-      for (const workspace of workspaces) {
+      for (const [index, workspace] of workspaces.entries()) {
+        report?.({ step: "validate", name: workspace.name, position: index + 1, total: workspaces.length });
         if (this.deps.isDeletingWorkspace(workspace.id)) throw new Error(`Deletion of ${workspace.name} is already in progress.`);
         this.deps.assertWorkspaceNotPublishing(workspace);
         const inspection = await this.deps.inspectWorkspaceDelete(snapshot, workspace);
@@ -373,10 +376,13 @@ export class WorkThreadLifecycleService {
       }
       for (const workspace of workspaces) {
         deletingName = workspace.name;
-        await this.deps.deleteWorkspaceForFinish(workspace.id, input.forceWorkspaceIds.includes(workspace.id));
+        await this.deps.deleteWorkspaceForFinish(workspace.id, input.forceWorkspaceIds.includes(workspace.id), step => {
+          report?.({ step, name: workspace.name, position: deleted + 1, total: workspaces.length });
+        });
         deleted += 1;
       }
       deletingName = undefined;
+      report?.({ step: "finish" });
       await this.store.update((draft) => {
         if (draft.workspaces.some((item) => item.workThreadId === input.id)) throw new Error("Workspaces remain. Finish again after reviewing the current list.");
         const thread = requireWorkThread(draft, input.id);

@@ -2825,9 +2825,29 @@ input, textarea, [contenteditable="true"], .selectable {
 .creation-definition pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; line-height: 1.5; }
 .creation-error { color: var(--danger); font-size: var(--text-control); overflow-wrap: anywhere; line-height: 1.5; }
 .creation-error p { margin: 8px 0 0; }
+.finish-workspace-safe { color: var(--success); }
+.finish-submodules > summary { cursor: pointer; }
 .finish-workspace-risks { color: var(--danger); padding-left: 20px; font-size: var(--text-control); }
 .finish-force-confirmation { display: flex; align-items: flex-start; gap: 8px; font-size: var(--text-control); line-height: 1.5; }
 .finish-force-confirmation input { flex-shrink: 0; margin-top: 4px; }
+.finish-progress {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 0 0 100%;
+  min-width: 0;
+  font-size: var(--text-control);
+  white-space: nowrap;
+}
+
+.finish-progress > svg { flex: none; }
+
+.finish-progress span[title] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted-foreground);
+}
+
 .finish-outcome { min-width: 0; margin: 0; padding: 0; border: 0; font-size: var(--text-control); }
 .finish-outcome legend { margin-bottom: 8px; font-weight: var(--weight-medium); }
 .finish-outcome-options { display: flex; flex-wrap: wrap; gap: 8px 24px; margin-bottom: 8px; }
@@ -2861,8 +2881,12 @@ input, textarea, [contenteditable="true"], .selectable {
 .workspace-changes { min-width: 0; margin: 12px 0; font-size: var(--text-control); }
 .workspace-repository-commits { margin: 12px 0; overflow-wrap: anywhere; }
 .workspace-repository-commits summary { cursor: pointer; }
-.workspace-repository-commits ul { padding-left: 18px; }
-.workspace-change-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.workspace-repository-commits ul { padding: 0; list-style: none; }
+.workspace-repository-commits li { margin: 6px 0; line-height: 1.5; }
+.commit-hash { background: transparent; color: var(--muted-foreground); padding: 0; border: 0; font-family: monospace; cursor: pointer; }
+.commit-hash:hover { color: var(--foreground); text-decoration: underline; }
+.live-comparison { margin: 0; overflow-wrap: anywhere; }
+.live-comparison .creation-workspace-heading { flex-wrap: wrap; }
 .workspace-change-warning { color: var(--warning); overflow-wrap: anywhere; }
 .workspace-change-table { overflow-x: auto; margin: 12px 0; }
 .workspace-change-table table { width: 100%; border-collapse: collapse; text-align: left; table-layout: fixed; }
@@ -4723,6 +4747,72 @@ input, textarea, [contenteditable="true"], .selectable {
   background: var(--control-background);
   color: var(--foreground);
   font-size: var(--text-control);
+}
+
+.browser-pane:has(.browser-download-toggle) .browser-toolbar {
+  padding-right: calc(var(--chrome-control-height) + 12px);
+}
+
+.browser-download-toggle.icon-button {
+  position: absolute;
+  top: calc((var(--workspace-toolbar-height) - var(--chrome-control-height)) / 2);
+  right: var(--space-2);
+  width: var(--chrome-control-height);
+  height: var(--chrome-control-height);
+}
+
+.browser-download-toggle[data-active="true"] {
+  color: var(--ring);
+}
+
+.browser-downloads {
+  max-height: min(120px, 35%);
+  overflow: auto;
+  border-bottom: 1px solid var(--border);
+}
+
+.browser-download {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  min-height: 32px;
+  font-size: var(--text-control);
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.browser-download bdi {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--foreground);
+}
+
+.browser-download progress {
+  width: min(28%, 160px);
+  height: 6px;
+  appearance: none;
+  border-radius: var(--radius-control);
+  overflow: hidden;
+}
+
+.browser-download progress::-webkit-progress-bar {
+  background: var(--border);
+}
+
+.browser-download progress::-webkit-progress-value {
+  background: var(--ring);
+}
+
+.browser-download progress:indeterminate {
+  appearance: auto;
+}
+
+.browser-download .button {
+  min-height: var(--chrome-control-height);
+  padding: 0 var(--space-2);
 }
 
 .browser-content {

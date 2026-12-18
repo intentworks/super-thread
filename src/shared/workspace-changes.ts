@@ -24,15 +24,29 @@ export interface SubmoduleChange {
   detailsTruncated?: boolean;
 }
 
+export interface BranchComparison {
+  branch: string;
+  base: string;
+  baseCommit?: string;
+  unavailable?: string;
+}
+
 export interface WorkspaceChangeInspection {
   baseline: WorkspaceGitBaseline;
   /** Absent on summaries saved before repository commit collection was supported. */
   repository?: {
+    comparison?: BranchComparison;
     currentCommit?: string;
     commits: Array<{ hash: string; subject: string }>;
     warning?: string;
   };
   submodules: SubmoduleChange[];
+}
+
+export type RepositoryCommits = NonNullable<WorkspaceChangeInspection["repository"]>;
+
+export function comparisonKey(repository: RepositoryCommits): string {
+  return JSON.stringify([repository.comparison?.branch, repository.comparison?.base, repository.comparison?.baseCommit, repository.currentCommit]);
 }
 
 export type WorkspaceDeletionRecovery = "directory" | "missing" | "missing-with-changed-registration";
@@ -46,6 +60,7 @@ export interface WorkspaceChangeRecord {
   branch: string;
   checkedAt: string;
   keepsDirectory: boolean;
+  gitSkipped?: boolean;
   risks: string[];
   changes?: WorkspaceChangeInspection;
   outcome: "pending" | "deleted" | "failed";
@@ -72,6 +87,20 @@ export function submoduleStateLabel(change: SubmoduleChange): string {
 
 const plain = (text: string): string => text.replace(/[\r\n]/g, " ").replace(/[\\`*_{}\[\]<>#|]/g, "\\$&");
 
+export function repositoryMarkdown(repository: RepositoryCommits): string {
+  const { comparison, currentCommit, commits, warning } = repository;
+  const lines = ["### Repository commits"];
+  if (comparison) {
+    lines.push(`- Comparison: ${plain(comparison.branch || "HEAD")} → ${plain(comparison.base)}`);
+    if (comparison.baseCommit) lines.push(`- Base commit: ${comparison.baseCommit}`);
+  } else lines.push("Commits reachable from the current commit, excluding the starting history; includes merged commits and may include work by others.");
+  lines.push(`- Current commit: ${currentCommit ?? "No commits yet"}`);
+  if (warning) lines.push(`- Warning: ${plain(warning)}`);
+  if (commits.length) lines.push("", ...commits.map((commit) => `- ${commit.hash} ${plain(commit.subject)}`));
+  else lines.push(comparison?.unavailable ?? (comparison ? "No commits ahead of base." : warning ? "No commits could be identified for this range." : "No commits since starting point."));
+  return lines.join("\n");
+}
+
 export function workspaceChangesMarkdown(record: Omit<WorkspaceChangeRecord, "outcome" | "updatedAt" | "checkedAt"> & { checkedAt?: string; outcome?: WorkspaceChangeRecord["outcome"] }): string {
   const missing = record.recovery === "missing" || record.recovery === "missing-with-changed-registration";
   const directory = record.keepsDirectory ? "Kept" : missing ? "Already missing" : "Removed on successful deletion";
@@ -85,18 +114,11 @@ export function workspaceChangesMarkdown(record: Omit<WorkspaceChangeRecord, "ou
   if (record.error) lines.push(`- Error: ${plain(record.error)}`);
   const changes = record.changes;
   if (changes) {
-    lines.push(`- Starting point: ${changes.baseline.source} · ${changes.baseline.commit ?? (changes.baseline.unborn ? "Empty repository" : "unknown")}`);
+    if (!changes.repository?.comparison || changes.submodules.length) lines.push(`- Starting point: ${changes.baseline.source} · ${changes.baseline.commit ?? (changes.baseline.unborn ? "Empty repository" : "unknown")}`);
     if (changes.baseline.warning) lines.push(`- Starting point warning: ${plain(changes.baseline.warning)}`);
     lines.push("", "This is a change summary, not a complete history of edits that were later reverted.");
     const repository = changes.repository;
-    lines.push("", "### Repository commits");
-    if (repository) {
-      lines.push(`- Current commit: ${repository.currentCommit ?? "No commits yet"}`);
-      if (repository.warning) lines.push(`- Warning: ${plain(repository.warning)}`);
-      lines.push("", "Commits reachable from the current commit, excluding the starting history; includes merged commits and may include work by others.");
-      if (repository.commits.length) lines.push(...repository.commits.map((commit) => `- ${commit.hash} ${plain(commit.subject)}`));
-      else lines.push(repository.warning ? "No commits could be identified for this range." : "No commits since starting point.");
-    } else lines.push("Repository commits were not collected in this saved summary.");
+    lines.push("", repository ? repositoryMarkdown(repository) : "Repository commits were not collected in this saved summary.");
     for (const sub of changes.submodules) {
       lines.push("", `### ${plain(sub.path)} — ${submoduleActivityLabel(sub.activity)}`,
         `- State: ${submoduleStateLabel(sub)}`,

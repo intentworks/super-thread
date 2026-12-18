@@ -49,17 +49,18 @@ export function DeleteWorkspaceDialog(): React.ReactNode {
     } finally { setBusy(false); }
   };
   const changedRegistration = item?.recovery === "missing-with-changed-registration";
-  return <Modal open title={result ? "Workspace deleted" : "Delete workspace"} description={result ? "Keep a copy of this summary for your development records. Work Thread summaries remain in its Changes tab." : changedRegistration ? "Review what will be removed from SuperThread." : "Review submodule changes before deleting this workspace. Project directories are kept."} busy={busy} onClose={closeDialog} onSubmit={(event) => { event.preventDefault(); if (result) closeDialog(); else void remove(); }} footer={result ? <button className="button primary" type="button" onClick={closeDialog}>Done</button> : <>
+  return <Modal open title={result ? "Workspace deleted" : "Delete workspace"} description={result ? "For workspaces in a Work Thread, this summary remains in Changes." : changedRegistration || item?.gitSkipped ? "Review what will be removed from SuperThread." : "Review submodule changes before deleting this workspace. Project directories are kept."} busy={busy} onClose={closeDialog} onSubmit={(event) => { event.preventDefault(); if (result) closeDialog(); else void remove(); }} footer={result ? <button className="button primary" type="button" onClick={closeDialog}>Done</button> : <>
     <button type="button" className="button" disabled={busy} onClick={closeDialog}>Cancel</button>
     <button type="button" className="button" disabled={busy || inspection.isFetching} onClick={() => void refresh()}>Refresh checks</button>
     <button className="button primary" disabled={busy || !valid}>{busy ? "Deleting…" : "Delete Workspace"}</button>
   </>}>
     {inspection.isFetching && <p role="status">Checking workspace…</p>}
     {inspection.error && <p className="field-error" role="alert">{message(inspection.error)}</p>}
-    {item && <><strong>{item.name}</strong><p className="creation-note">{item.projectName} · {item.deviceName} · {item.branch}</p>
+    {item && <><strong>{item.name}</strong><p className="creation-note">{item.projectName} · {item.deviceName}{!item.gitSkipped && item.branch && ` · ${item.branch}`}</p>
       <div className="callout"><span>{changedRegistration ? "The worktree directory is already gone and its Git registration has changed. Deleting the workspace removes its tabs and terminal sessions. Git keeps the registration and branches." : item.keepsDirectory ? "The project directory and its files are kept. Only workspace tabs and terminal sessions are removed." : item.recovery === "missing" ? "The worktree directory is already gone. Deleting this workspace removes any remaining Git registration and branch." : "The worktree directory, its submodule contents and its branch will be removed. These files cannot be restored from the summary."}</span></div>
       {failedResult && <p className="creation-note">The summary below describes the failed attempt. Refresh the checks to review the latest state before retrying.</p>}
-      <WorkspaceChangeDetails inspection={failedResult ?? item} busy={busy} />
+      {item.gitSkipped && valid && !busy && !error && !result && <p className="finish-workspace-safe">Safe to delete this workspace.</p>}
+      <WorkspaceChangeDetails inspection={failedResult ?? item} />
       {!result && <>
         {item.error && <p className="field-error" role="alert">{item.error}</p>}
         {item.risks.length > 0 && <><ul className="finish-workspace-risks">{item.risks.map((risk) => <li key={risk}>{risk}</li>)}</ul>

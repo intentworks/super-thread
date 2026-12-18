@@ -41,7 +41,7 @@ export function DeviceInitializationDialog({ workspace, device, step, error, ret
   back(): void;
 }) {
   const task = step ? stepLabels[step] : "Checking device readiness";
-  return <Modal open busy={!error} title={error ? "Device initialization failed" : "Initializing device…"}
+  return <Modal open title={error ? "Device initialization failed" : "Initializing device…"}
     description={device ? `${workspace} · ${device}` : workspace} onClose={back}
     footer={error ? <>
       <button type="button" className="button" onClick={back}>Back to Workspaces</button>

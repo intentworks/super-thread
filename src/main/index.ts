@@ -1,7 +1,5 @@
 import { BrowserRuntime } from "./runtime/browser-runtime";
-import { FilePreviewRuntime, FILE_PREVIEW_SCHEME } from "./plugins/file-preview/file-preview-runtime";
-import { FilePreviewTabs } from "./plugins/file-preview/file-preview-tabs";
-import { registerFilePreviewHandlers } from "./plugins/file-preview/file-preview-ipc";
+import { createFilePreviewPlugin, filePreviewProtocol } from "../../plugins/official/file-preview/main";
 import { app, BrowserWindow, dialog, nativeTheme, net, powerMonitor, protocol, safeStorage } from "electron";
 import { GitHostingStore } from "./persistence/git-hosting-store";
 import { SshCredentialStore } from "./persistence/ssh-credential-store";
@@ -30,7 +28,7 @@ import { PluginData } from "./plugins/plugin-data";
 import { pluginChannels } from "../shared/plugins/contract";
 
 let mainWindow: BrowserWindow | null = null;
-protocol.registerSchemesAsPrivileged([{ scheme: FILE_PREVIEW_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
+protocol.registerSchemesAsPrivileged([filePreviewProtocol,
   { scheme: PLUGIN_SCHEME, privileges: { standard: true, secure: true } }]);
 
 // Keep development and packaged builds on the same persistent application data.
@@ -52,8 +50,7 @@ app.whenReady().then(async () => {
   const service = new WorkspaceService(workspaceStore, terminals, undefined, undefined, undefined, undefined, new DeviceCodexInstaller(planningSkill), hosting, sshCredentials, true);
   await service.initialize();
   const browsers = new BrowserRuntime(service);
-  const previewTabs = new FilePreviewTabs(workspaceStore, service);
-  const previews = new FilePreviewRuntime(service, previewTabs);
+  const filePreview = createFilePreviewPlugin(workspaceStore, service);
   const pluginRuntime = new PluginRuntime(startPluginWorker);
   const pluginData = new PluginData(join(app.getPath("userData"), "plugin-data"), safeStorage);
   let pluginPages: PluginPages;
@@ -65,7 +62,7 @@ app.whenReady().then(async () => {
       scope: id => pluginWorkspaceScope(service.snapshot(), id),
       readMarkdown: (id, path, maxBytes, signal) => service.workspaceFiles(id).read(path, maxBytes, signal, "markdown")
     },
-    [previewTabs]
+    [filePreview.installation]
   );
   pluginPages = new PluginPages(plugins, pluginData, service, terminals);
   service.on("changed", () => { plugins.reconcileWorkspaces(); pluginPages.reconcile(); });
@@ -74,8 +71,9 @@ app.whenReady().then(async () => {
   const handle = registerIpcHandlers(service, (owner) => {
     if (quitRequested) app.quit();
     else owner.close();
-  }, browsers, plugins, pluginPages, pluginData, id => previewTabs.get(id));
-  registerFilePreviewHandlers(handle, previewTabs, previews);
+  }, browsers, plugins, pluginPages, pluginData, filePreview.fileForDownload);
+  filePreview.registerHandlers(handle);
+  powerMonitor.on("suspend", () => service.suspendTunnels());
   powerMonitor.on("resume", () => service.reconnectTunnels());
   app.once("will-quit", () => { service.shutdown(); void sshCredentials.close(); });
   let quitConfirmed = false;
@@ -106,7 +104,7 @@ app.whenReady().then(async () => {
     mainWindow = createMainWindow();
     browsers.attach(mainWindow);
     pluginPages.attach(mainWindow);
-    previews.attach(mainWindow);
+    filePreview.attach(mainWindow);
     service.setWindowOpen(true);
     mainWindow.on("closed", () => {
       mainWindow = null;

@@ -1,9 +1,10 @@
-import type { AppSnapshot, WorkspaceFileInput } from "../../../shared/domain";
-import type { BundledPluginStatus } from "../../../shared/plugins/contract";
-import { FILE_PREVIEW_PLUGIN_ID, filePreviewManifest, isFilePreviewTab, type FilePreviewTab, type NavigateFilePreviewInput } from "../../../shared/plugins/file-preview";
-import { id, now, requireWorkspace, type RecordStore } from "../../application/records";
-import { nextTabOrder } from "../../application/workspace-tab-service";
-import type { WorkspaceService } from "../../application/workspace-service";
+import { filePreviewManifest } from "../manifest";
+import type { AppSnapshot, WorkspaceFileInput } from "@/shared/domain";
+import type { BundledPluginStatus } from "@/shared/plugins/contract";
+import { FILE_PREVIEW_PLUGIN_ID, isFilePreviewTab, type FilePreviewTab, type NavigateFilePreviewInput } from "@/shared/plugins/file-preview";
+import { id, now, requireWorkspace, type RecordStore } from "@/main/application/records";
+import { nextTabOrder } from "@/main/application/workspace-tab-service";
+import type { WorkspaceService } from "@/main/application/workspace-service";
 
 export class FilePreviewTabs {
   readonly manifest = filePreviewManifest;

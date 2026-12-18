@@ -1,3 +1,4 @@
+import { BrowserDownloads } from "./browser-downloads";
 import { attachWorkspaceShortcuts } from "../windows/workspace-shortcuts";
 import { captureNativePane } from "./native-pane-snapshot";
 import { app, BrowserWindow, WebContentsView, session } from "electron";
@@ -21,12 +22,16 @@ export class BrowserRuntime {
   private pages = new Map<string, Page>();
   private layout: BrowserLayoutInput | null = null;
 
+  readonly downloads = new BrowserDownloads(app.getPath("downloads"), entries => {
+    if (this.window && !this.window.isDestroyed()) this.window.webContents.send(channels.browserDownloadsChanged, entries);
+  });
+
   constructor(private readonly service: BrowserBackend) {
     const isolated = session.fromPartition("persist:workspace-browser");
     isolated.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
     isolated.setPermissionCheckHandler(() => false);
     isolated.setDevicePermissionHandler(() => false);
-    isolated.on("will-download", (event) => event.preventDefault());
+    isolated.on("will-download", (event, item) => this.downloads.start(event, item));
     app.on("web-contents-created", (_event, contents) => {
       if (contents.getType() !== "remote" || contents.session !== isolated) return;
       useDarkPdfAppearance(contents);

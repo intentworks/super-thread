@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 420" fill="none">
+  <defs>
+    <linearGradient id="blue">
+      <stop stop-color="#5f92ed" stop-opacity="0"/>
+      <stop offset=".25" stop-color="#588bf7"/>
+      <stop offset=".54" stop-color="#a3d6ff"/>
+      <stop offset=".72" stop-color="#619fff"/>
+      <stop offset="1" stop-color="#3362bc" stop-opacity=".35"/>
+    </linearGradient>
+    <path id="wave" d="M-50 234C122 457 213 380 330 210S515 22 650 169S820 380 947 200"/>
+    <g id="bundle" stroke="url(#blue)" stroke-width=".95">
+      <use href="#wave" transform="rotate(-8 360 210)"/>
+      <use href="#wave" transform="rotate(-6 360 210)"/>
+      <use href="#wave" transform="rotate(-4 360 210)"/>
+      <use href="#wave" transform="rotate(-2 360 210)"/>
+      <use href="#wave"/>
+      <use href="#wave" transform="rotate(2 360 210)"/>
+      <use href="#wave" transform="rotate(4 360 210)"/>
+      <use href="#wave" transform="rotate(6 360 210)"/>
+      <use href="#wave" transform="rotate(8 360 210)"/>
+    </g>
+    <g id="strand">
+      <use href="#bundle" transform="rotate(-9 310 180)" opacity=".46"/>
+      <use href="#bundle" transform="rotate(-8 310 180)" opacity=".62"/>
+      <use href="#bundle" transform="rotate(9 310 180)" opacity=".85"/>
+      <use href="#bundle" transform="rotate(10 310 180)" opacity=".7"/>
+    </g>
+  </defs>
+  <use href="#strand" transform="translate(22 406) scale(1.04 -.82)" opacity=".45"/>
+  <use href="#strand" transform="translate(64 14) scale(1 .94)"/>
+  <use href="#strand" transform="translate(-130 367) scale(1.1 -.53)" opacity=".55"/>
+</svg>

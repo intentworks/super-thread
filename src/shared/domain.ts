@@ -265,6 +265,14 @@ export interface BrowserTab {
   updatedAt: string;
 }
 
+export interface BrowserDownload {
+  id: string;
+  name: string;
+  status: "downloading" | "completed" | "failed" | "cancelled";
+  received: number;
+  total: number;
+}
+
 export interface BrowserState {
   id: string;
   loading: boolean;

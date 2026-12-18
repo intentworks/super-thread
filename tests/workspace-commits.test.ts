@@ -1,3 +1,4 @@
+import { comparisonKey, repositoryMarkdown } from "../src/shared/workspace-changes";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -24,7 +25,7 @@ async function fixture(t: TestContext) {
 }
 
 for (const merge of ["ordinary", "squash"]) {
-  test(`fixed creation history retains all commits after ${merge} merge, without a 20-commit limit`, async (t) => {
+  test(`branch comparison after ${merge} merge, without a 20-commit limit`, async (t) => {
     const f = await fixture(t);
     await f.commit(f.repo, "Before workspace");
     const work = join(f.root, "work");
@@ -36,6 +37,8 @@ for (const merge of ["ordinary", "squash"]) {
     const risk = await f.runtime.inspectWorkspaceDeleteRisk(f.repo, work, "work/test", "main", baseline);
     assert.equal(risk.unmergedCommitCount, 0);
     const repository = risk.changes!.repository!;
+    assert.deepEqual(repository, await f.runtime.inspectBranchCommits(work, "main", false));
+    if (merge === "ordinary") return assert.deepEqual(repository.commits, []);
     assert.equal(repository.commits.length, 23);
     assert.equal(repository.commits[0]!.hash, repository.currentCommit);
     assert.equal(repository.commits[0]!.subject, "期间提交 22 <tag> [link]");
@@ -49,17 +52,17 @@ test("main-directory history handles empty repositories, first commits, detached
   const f = await fixture(t);
   const empty = await f.runtime.captureWorkspaceBaseline(f.repo);
   assert.equal(empty.unborn, true);
-  assert.deepEqual((await f.runtime.inspectWorkspaceChanges(f.repo, "main", empty)).repository, { commits: [] });
+  assert.equal((await f.runtime.inspectWorkspaceChanges(f.repo, "main", empty)).repository?.comparison?.unavailable, "No commits yet");
   await f.commit(f.repo, "First commit");
-  assert.equal((await f.runtime.inspectWorkspaceChanges(f.repo, "main", empty)).repository!.commits[0]!.subject, "First commit");
+  assert.equal((await f.runtime.inspectWorkspaceChanges(f.repo, "main", empty)).repository?.comparison?.unavailable, "On base branch");
   const baseline = await f.runtime.captureWorkspaceBaseline(f.repo);
   assert.deepEqual((await f.runtime.inspectWorkspaceChanges(f.repo, "main", baseline)).repository!.commits, []);
   await f.git(f.repo, "checkout", "--detach");
   await f.commit(f.repo, "Detached work");
-  assert.deepEqual((await f.runtime.inspectWorkspaceChanges(f.repo, "main", baseline)).repository!.commits.map((commit) => commit.subject), ["Detached work"]);
+  assert.deepEqual((await f.runtime.inspectWorkspaceChanges(f.repo, "main", baseline)).repository?.comparison?.unavailable, "Detached HEAD");
 });
 
-test("inferred, unknown and rewritten starting histories remain explicitly distinguishable", async (t) => {
+test("branch comparison is independent of inferred, unknown and rewritten starting histories", async (t) => {
   const f = await fixture(t);
   await f.commit(f.repo, "Original");
   const baseline = await f.runtime.captureWorkspaceBaseline(f.repo);
@@ -69,19 +72,20 @@ test("inferred, unknown and rewritten starting histories remain explicitly disti
   assert.equal(inferred.baseline.source, "inferred");
   assert.deepEqual(inferred.repository!.commits.map((commit) => commit.subject), ["Work"]);
   const unknown = await f.runtime.inspectWorkspaceChanges(f.repo, "main", { source: "unknown", capturedAt: "then" });
-  assert.match(unknown.repository!.warning!, /starting commit is unknown/);
+  assert.deepEqual(unknown.repository, inferred.repository);
   await f.git(f.repo, "checkout", "--orphan", "rewritten");
   await f.commit(f.repo, "Rewritten");
   const rewritten = await f.runtime.inspectWorkspaceChanges(f.repo, "main", baseline);
-  assert.match(rewritten.repository!.warning!, /no longer descends/);
+
   assert.deepEqual(rewritten.repository!.commits.map((commit) => commit.subject), ["Rewritten"]);
 });
 
-test("missing objects and failed log reads block cleanup instead of returning an empty history", async (t) => {
+test("missing bases and failed log reads block cleanup instead of returning an empty history", async (t) => {
   const f = await fixture(t);
   await f.commit(f.repo, "Initial");
   const baseline = await f.runtime.captureWorkspaceBaseline(f.repo);
-  await assert.rejects(() => f.runtime.inspectWorkspaceChanges(f.repo, "main", { ...baseline, commit: "1".repeat(40) }), /Could not collect repository commits/);
+  await f.git(f.repo, "checkout", "-b", "feature");
+  await assert.rejects(() => f.runtime.inspectWorkspaceChanges(f.repo, "missing", baseline));
   const runner: CommandRunner = { run: (program, args, options) => {
     if (args.includes("log")) throw new Error("SSH disconnected");
     return f.runner.run(program, args, options);
@@ -103,9 +107,35 @@ test("commit history uses the SSH device runner with quoted paths and preserves 
       assert.equal(options?.preserveOutput, true);
       return { stdout: `${end}\0远程提交 中文\0`, stderr: "", exitCode: 0 };
     }
+    if (command.includes("'--show-current'")) return { stdout: "feature", stderr: "", exitCode: 0 };
+    if (command.includes("refs/heads/main^{commit}")) return { stdout: start, stderr: "", exitCode: 0 };
     return { stdout: command.includes("'rev-parse'") ? end : "", stderr: "", exitCode: 0 };
   } });
   const changes = await new GitRuntime({ ...local, type: "remote" }, connection, runner).inspectWorkspaceChanges("/srv/repo ' 中文", "main", { commit: start, source: "created", capturedAt: "then" });
   assert.equal(readLog, true);
   assert.deepEqual(changes.repository!.commits, [{ hash: end, subject: "远程提交 中文" }]);
+});
+
+test("live comparisons follow origin, omit merged base history and reuse unchanged ranges", async (t) => {
+  const f = await fixture(t);
+  await f.commit(f.repo, "Start");
+  const remote = join(f.root, "origin.git");
+  await f.git(f.repo, "clone", "--bare", f.repo, remote);
+  await f.git(f.repo, "remote", "add", "origin", remote);
+  await f.git(f.repo, "switch", "-c", "feature");
+  await f.commit(f.repo, "Local only");
+  const read = (previous?: string) => f.runtime.inspectBranchCommits(f.repo, "main", true, previous);
+  const first = (await read())!;
+  assert.equal(first.comparison?.base, "origin/main");
+  assert.match(repositoryMarkdown(first), /feature → origin\/main/);
+  assert.equal(await read(comparisonKey(first)), null);
+  await f.git(f.repo, "switch", "main");
+  await f.commit(f.repo, "Base only");
+  await f.git(f.repo, "push", "origin", "main");
+  await f.git(f.repo, "switch", "feature");
+  await f.git(f.repo, "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgSign=false", "merge", "main", "-m", "Sync");
+  const merged = (await read(comparisonKey(first)))!;
+  assert.deepEqual(merged.commits.map((c) => c.subject), ["Sync", "Local only"]);
+  await f.git(f.repo, "push", "origin", "feature:main");
+  assert.deepEqual((await read(comparisonKey(merged)))?.commits, []);
 });

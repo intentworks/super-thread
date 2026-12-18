@@ -1,13 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { captureNativePane } from "../../runtime/native-pane-snapshot";
+import { captureNativePane } from "@/main/runtime/native-pane-snapshot";
 import { app, BrowserWindow, WebContentsView, session, type Session, type WebContents } from "electron";
-import { channels } from "../../../shared/contract";
-import type { BrowserLayoutInput } from "../../../shared/domain";
-import { MAX_PREVIEW_FILE_BYTES, MAX_PREVIEW_TEXT_BYTES, previewFileType } from "../../../shared/file-preview";
-import type { WorkspaceService } from "../../application/workspace-service";
-import { filePreviewChannels, type FilePreviewState, type FilePreviewTab, type NavigateFilePreviewInput } from "../../../shared/plugins/file-preview";
+import { channels } from "@/shared/contract";
+import type { BrowserLayoutInput } from "@/shared/domain";
+import { MAX_PREVIEW_FILE_BYTES, MAX_PREVIEW_TEXT_BYTES, previewFileType } from "@/shared/file-preview";
+import type { WorkspaceService } from "@/main/application/workspace-service";
+import { filePreviewChannels, type FilePreviewState, type FilePreviewTab, type NavigateFilePreviewInput } from "@/shared/plugins/file-preview";
 import type { FilePreviewTabs } from "./file-preview-tabs";
-import { attachWorkspaceShortcuts } from "../../windows/workspace-shortcuts";
+import { attachWorkspaceShortcuts } from "@/main/windows/workspace-shortcuts";
 import { previewByteResponse, previewMimeType, renderPreviewMarkdown } from "./file-preview-content";
 
 export const FILE_PREVIEW_SCHEME = "workspace-preview";

@@ -12,7 +12,7 @@ import { finishWorkThreadSchema } from "../src/shared/contract";
 import { MAX_WORK_THREAD_FINISH_NOTE_LENGTH } from "../src/shared/work-thread-finish";
 import type { WorkspaceChangeInspection } from "../src/shared/workspace-changes";
 
-async function fixture() {
+async function fixture(overrides: Partial<WorkspaceGitRuntime> = {}) {
   const statePath = join(await mkdtemp(join(tmpdir(), "superthread-finish-")), "state.json");
   const store = new JsonStore(statePath);
   const killed: string[] = [];
@@ -42,7 +42,8 @@ async function fixture() {
       if (evidence) assert.deepEqual((await new JsonStore(statePath).load()).workThreads[0]!.workspaceChanges!.find((record) => record.path === path)?.changes, evidence);
       if (failedDeletes.has(path)) throw new Error("deletion failed");
       calls.push({ path, force, deviceId });
-    }
+    },
+    ...overrides
   });
   const service = new WorkspaceService(store, terminals, (device) => runtime(device.id));
   await service.initialize();
@@ -397,4 +398,32 @@ test("deletion stops a live PTY even if its session metadata has not reconciled 
   f.terminals.has = (id) => id === "session-one";
   await f.service.finishWorkThread(f.input());
   assert.ok(f.killed.includes("session-one"));
+});
+
+test("Finish and Delete skip Git for plain project directories, including stale remote checkout metadata", async () => {
+  const probes: string[] = [];
+  const f = await fixture({
+    hasGitMetadata: async (path: string) => { probes.push(path); return false; },
+    inspectWorkspaceChanges: async () => { throw new Error("unexpected Git check"); },
+    deleteWorktree: async () => { throw new Error("unexpected worktree deletion"); }
+  });
+  const { service } = f;
+  await f.store.update((draft) => {
+    draft.checkouts[0]!.isGit = false;
+    draft.workspaces = draft.workspaces.filter((w) => w.id !== "one");
+    const remote = draft.workspaces.find((w) => w.id === "two")!;
+    Object.assign(remote, { kind: "main", path: "/remote/project" });
+  });
+  const preview = await service.inspectWorkThreadFinish(f.threadId);
+  for (const item of preview.workspaces) {
+    assert.equal(item.keepsDirectory, true);
+    assert.equal(item.gitSkipped, true);
+    assert.equal(item.error, undefined);
+    assert.deepEqual(item.risks, []);
+  }
+  assert.deepEqual(probes, ["/remote/project"]);
+  assert.equal((await service.inspectWorkspaceDeletion("main")).gitSkipped, true);
+  await service.finishWorkThread(f.input());
+  assert.equal(service.snapshot().workThreads[0]!.status, "finished");
+  assert.ok(service.snapshot().workThreads[0]!.workspaceChanges!.every(record => record.gitSkipped));
 });

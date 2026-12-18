@@ -18,6 +18,7 @@ export interface DeviceTunnelRuntime {
   statuses?(): SshTunnelRuntime[];
   onChanged?(listener: () => void): void;
   sync(connections: DeviceConnection[], managed?: ReadonlyMap<string, SshTunnelConfig>): void;
+  setManagedSuspended?(suspended: boolean): void;
   reconnectAll(): void;
   retryManaged?(deviceId: string): void;
   setReconnectEnabled(enabled: boolean): void;
@@ -58,6 +59,11 @@ export class DeviceService {
 
   constructor(private readonly store: RecordStore, private readonly deps: DeviceDependencies) {
     deps.tunnels.onChanged?.(() => {
+      for (const runtime of deps.tunnels.statuses?.() ?? []) {
+        if (runtime.managed && runtime.status === "active" && this.documentTunnels.has(runtime.deviceId)) {
+          this.documentTunnels.set(runtime.deviceId, runtime.tunnel);
+        }
+      }
       deps.tunnelsChanged();
       if (!deps.codexInstaller) return;
       const active = new Set(deps.tunnels.statuses?.().filter(tunnel => tunnel.status === "active").map(tunnel => tunnel.deviceId));
@@ -204,7 +210,7 @@ export class DeviceService {
       let nextPort = 47_000;
       for (const deviceId of remoteIds) {
         if (this.documentTunnels.has(deviceId)) continue;
-        while (occupied.has(nextPort) && nextPort <= 65_535) nextPort++;
+        while (nextPort <= 65_535 && occupied.has(nextPort)) nextPort++;
         if (nextPort > 65_535) break;
         this.documentTunnels.set(deviceId, { direction: "remote-to-local", sourcePort: nextPort, destinationHost: "127.0.0.1", destinationPort: port });
         occupied.add(nextPort);
@@ -454,7 +460,12 @@ export class DeviceService {
     this.deps.tunnels.setReconnectEnabled(open);
   }
 
+  suspendTunnels(): void {
+    this.deps.tunnels.setManagedSuspended?.(true);
+  }
+
   reconnectTunnels(): void {
+    this.deps.tunnels.setManagedSuspended?.(false);
     if (this.windowOpen) this.deps.tunnels.reconnectAll();
   }
 }

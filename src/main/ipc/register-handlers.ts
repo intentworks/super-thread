@@ -3,8 +3,6 @@ import type { BrowserRuntime } from "../runtime/browser-runtime";
 import type { WorkspaceFileInput } from "../../shared/domain";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell } from "electron";
 import { join } from "node:path";
-import { writeFile, rename, rm } from "node:fs/promises";
-import { randomUUID } from "node:crypto";
 import { WorkspaceFileDownloader } from "../runtime/workspace-file-download";
 import { z } from "zod";
 import {
@@ -56,6 +54,14 @@ import { configurationSchema, pageOpenSchema, pluginPageChannels as pages, works
 import type { PluginManager } from "../plugins/plugin-manager";
 import { pluginChannels } from "../../shared/plugins/contract";
 import { pluginId, pluginRequestIdSchema, runActionSchema } from "../../shared/plugins/manifest";
+
+function finishReporter(event: Electron.IpcMainInvokeEvent, request: unknown): import("../../shared/work-thread-finish").ReportFinishProgress {
+  const requestId = z.number().int().positive().parse(request);
+  return progress => {
+    // Closing the initiating window must never interrupt cleanup.
+    if (!event.sender.isDestroyed()) event.sender.send(channels.workThreadFinishProgress, requestId, progress);
+  };
+}
 
 const sessionIdSchema = z.string().min(1);
 
@@ -202,6 +208,10 @@ export function registerIpcHandlers(service: WorkspaceService, finishDocumentClo
   handle(channels.closeBrowser, (_event, id) => service.closeBrowser(sessionIdSchema.parse(id)));
   handle(channels.reorderWorkspaceTabs, (_event, input) => service.reorderWorkspaceTabs(reorderWorkspaceTabsSchema.parse(input)));
   handle(channels.browserLayout, (_event, input) => browsers.setLayout(browserLayoutSchema.parse(input)));
+  handle(channels.browserDownloads, () => browsers.downloads.snapshot());
+  handle(channels.revealBrowserDownload, async (_event, id) => {
+    shell.showItemInFolder(await browsers.downloads.completedPath(z.string().uuid().parse(id)));
+  });
   handle(channels.browserStates, () => browsers.states());
   handle(channels.tunnelStatuses, () => service.tunnelStatuses());
   handle(channels.browserCommand, (_event, input) => { const parsed = browserCommandSchema.parse(input); browsers.command(parsed.id, parsed.command); });
@@ -248,8 +258,10 @@ export function registerIpcHandlers(service: WorkspaceService, finishDocumentClo
   handle(channels.reorderWorkThreads, (_event, input) => service.reorderWorkThreads(reorderWorkThreadsSchema.parse(input)));
   handle(channels.setWorkspacePinned, (_event, input) => service.setWorkspacePinned(setWorkspacePinnedSchema.parse(input)));
   handle(channels.setWorkThreadPinned, (_event, input) => service.setWorkThreadPinned(setWorkThreadPinnedSchema.parse(input)));
-  handle(channels.inspectWorkThreadFinish, (_event, id) => service.inspectWorkThreadFinish(sessionIdSchema.parse(id)));
-  handle(channels.finishWorkThread, (_event, input) => service.finishWorkThread(finishWorkThreadSchema.parse(input)));
+  handle(channels.inspectBranchCommits, (_event, id, refresh, previous) =>
+    service.inspectBranchCommits(sessionIdSchema.parse(id), z.boolean().parse(refresh), z.string().max(4096).optional().parse(previous)));
+  handle(channels.inspectWorkThreadFinish, (event, id, request) => service.inspectWorkThreadFinish(sessionIdSchema.parse(id), finishReporter(event, request)));
+  handle(channels.finishWorkThread, (event, input, request) => service.finishWorkThread(finishWorkThreadSchema.parse(input), finishReporter(event, request)));
   handle(channels.configureThread, (_event, input) => service.configureThread(configureThreadSchema.parse(input)));
   handle(channels.startWorkThread, (_event, id) => service.startWorkThread(sessionIdSchema.parse(id)));
   handle(channels.setWorkThreadPlan, (_event, input) => service.setWorkThreadPlan(setWorkThreadPlanSchema.parse(input)));
@@ -264,19 +276,6 @@ export function registerIpcHandlers(service: WorkspaceService, finishDocumentClo
   handle(channels.renameWorkspace, (_event, input) => service.renameWorkspace(renameWorkspaceSchema.parse(input)));
   handle(channels.deleteWorkspace, (_event, workspaceId, force) => service.deleteWorkspace(sessionIdSchema.parse(workspaceId), Boolean(force)));
   handle(channels.inspectWorkspaceDeletion, (_event, workspaceId) => service.inspectWorkspaceDeletion(sessionIdSchema.parse(workspaceId)));
-  handle(channels.exportWorkspaceChanges, async (event, input) => {
-    const markdown = z.string().max(2_000_000).parse(input);
-    const owner = BrowserWindow.fromWebContents(event.sender);
-    const options = { defaultPath: "workspace-changes.md", filters: [{ name: "Markdown", extensions: ["md"] }] };
-    const result = await (owner ? dialog.showSaveDialog(owner, options) : dialog.showSaveDialog(options));
-    if (result.canceled || !result.filePath) return false;
-    const temporary = `${result.filePath}.${randomUUID()}.tmp`;
-    try {
-      await writeFile(temporary, markdown, { encoding: "utf8", flag: "wx", mode: 0o600 });
-      await rename(temporary, result.filePath);
-    } finally { await rm(temporary, { force: true }); }
-    return true;
-  });
   handle(channels.openWorkspaceInVSCode, async (_event, workspaceId) => {
     const url = vscodeWorkspaceUrl(service.snapshot(), sessionIdSchema.parse(workspaceId));
     await shell.openExternal(url);

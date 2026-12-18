@@ -17,6 +17,7 @@ import { threadDocumentAutosave } from "../document-autosave";
 import { documentBrowserWorkspaces } from "../document-browser";
 import { SidebarReopenButton } from "../../../workbench/WorkbenchFrame";
 import { Field, Modal } from "./Modal";
+import { useBranchChanges } from "./BranchChanges";
 import { WorkspaceChangeDetails } from "./WorkspaceChangeDetails";
 import { workspaceChangesMarkdown, type WorkspaceChangeRecord } from "@/shared/workspace-changes";
 import { MAX_WORK_THREAD_DOCUMENT_LENGTH } from "@/shared/contract";
@@ -53,10 +54,11 @@ export function WorkThreadDocument({ thread, snapshot, onClose, backToList = fal
   const [linkError, setLinkError] = useState("");
   const opening = useRef(false);
   const client = useQueryClient();
+  const live = useBranchChanges(snapshot, thread.id, tab === "changes");
   const tabCounts = {
     document: undefined,
     todos: (thread.todos ?? []).filter((todo) => !todo.completedAt).length,
-    changes: thread.workspaceChanges?.length ?? 0,
+    changes: live.count,
     codex: thread.codexSessions?.length ?? 0
   };
   const successors = waitingThreads(snapshot.workThreads, thread.id);
@@ -67,7 +69,7 @@ export function WorkThreadDocument({ thread, snapshot, onClose, backToList = fal
   const state = useSyncExternalStore(document.subscribe, document.getSnapshot);
   const appendSummary = (record: WorkspaceChangeRecord): void => {
     const content = `${document.getSnapshot().content.trimEnd()}\n\n${workspaceChangesMarkdown(record)}`;
-    if (content.length > MAX_WORK_THREAD_DOCUMENT_LENGTH) { toast.error("Document is too large to add this summary. Copy or export it instead."); return; }
+    if (content.length > MAX_WORK_THREAD_DOCUMENT_LENGTH) { toast.error("Document is too large to add this summary."); return; }
     document.edit(content);
     setTab("document");
     void document.flush();
@@ -207,12 +209,13 @@ export function WorkThreadDocument({ thread, snapshot, onClose, backToList = fal
         <TodoList thread={thread} showHistory={showTodoHistory} />
       </div>}
       {tab === "changes" && <div className="thread-changes-panel no-drag" role="tabpanel" id={`changes-panel-${thread.id}`} aria-labelledby={`changes-tab-${thread.id}`}>
-        {!thread.workspaceChanges?.length && <p className="creation-note">Workspace deletion summaries will appear here. They remain available after Finish.</p>}
+        {live.panel}
+        {thread.workspaceChanges?.length ? <strong>History</strong> : !live.panel && <p className="creation-note">No workspace changes yet.</p>}
         {[...(thread.workspaceChanges ?? [])].reverse().map((record) => <section key={record.workspaceId} className="creation-workspace">
           <div className="creation-workspace-heading"><strong>{record.name}</strong><span>{record.outcome === "deleted" ? "Deleted" : record.outcome === "failed" ? "Deletion failed" : "Result unconfirmed"}</span></div>
           <p>{record.projectName} · {record.deviceName}</p>
           {record.error && <p className="creation-error">{record.error}</p>}
-          <WorkspaceChangeDetails inspection={record} />
+          <WorkspaceChangeDetails inspection={record} inline />
           <button type="button" className="button" onClick={() => appendSummary(record)}>Add summary to Doc</button>
         </section>)}
       </div>}

@@ -1,8 +1,8 @@
 import type { ConfigureThread } from "./thread-environment";
 import type { SetWorkThreadPlanInput, WorkThreadPlan } from "./work-thread-plan";
-import type { FinishWorkThreadInput, WorkThreadFinishInspection, WorkspaceDeleteInspection } from "./work-thread-finish";
+import type { FinishWorkThreadInput, ReportFinishProgress, WorkThreadFinishInspection, WorkspaceDeleteInspection } from "./work-thread-finish";
 import { MAX_WORK_THREAD_FINISH_NOTE_LENGTH } from "./work-thread-finish";
-import type { WorkspaceChangeRecord } from "./workspace-changes";
+import type { RepositoryCommits, WorkspaceChangeRecord } from "./workspace-changes";
 import type { WorkThreadCreation, WorkThreadCreationInput } from "./work-thread-creation";
 import type { WorkspaceShortcut } from "./workspace-shortcuts";
 import type { CreateWorkspaceMergeRequestInput, WorkspaceMergeRequest, WorkspaceMergeRequestResult, WorkspaceMergeRequestOperation } from "./merge-request";
@@ -18,7 +18,7 @@ import type {
   BrowseWorkspaceFilesInput, WorkspaceFileLocation,
   SshTunnelRuntime,
   CreateTodoInput, UpdateTodoInput, TodoTarget,
-  BrowserTab, BrowserState, CreateBrowserInput, NavigateBrowserInput, ReorderWorkspaceTabsInput, BrowserLayoutInput,
+  BrowserTab, BrowserDownload, BrowserState, CreateBrowserInput, NavigateBrowserInput, ReorderWorkspaceTabsInput, BrowserLayoutInput,
   AddProjectInput,
   AddRemoteDeviceInput,
   SetDeviceCodexRecordingInput,
@@ -72,6 +72,9 @@ export const channels = {
   closeBrowser: "browser:close",
   browserCommand: "browser:command",
   browserLayout: "browser:layout",
+  browserDownloads: "browser:downloads",
+  browserDownloadsChanged: "browser:downloads-changed",
+  revealBrowserDownload: "browser:reveal-download",
   browserStates: "browser:states",
   browserStateChanged: "browser:state-changed",
   browserCreated: "browser:created",
@@ -108,7 +111,9 @@ export const channels = {
   pendingWorkThread: "work-thread:pending",
   continueWorkThread: "work-thread:continue",
   updateWorkThreadPendingNote: "work-thread:pending-note",
+  inspectBranchCommits: "workspace:branch-commits",
   inspectWorkThreadFinish: "work-thread:finish-inspect",
+  workThreadFinishProgress: "work-thread:finish-progress",
   finishWorkThread: "work-thread:finish",
   reopenWorkThread: "work-thread:reopen",
   deleteWorkThread: "work-thread:delete",
@@ -118,7 +123,6 @@ export const channels = {
   renameWorkspace: "workspace:rename",
   deleteWorkspace: "workspace:delete",
   inspectWorkspaceDeletion: "workspace:inspect-deletion",
-  exportWorkspaceChanges: "workspace:export-changes",
   openWorkspaceInVSCode: "workspace:open-in-vscode",
   inspectWorkspaceMergeRequest: "workspace:merge-request-inspect",
   createWorkspaceMergeRequest: "workspace:merge-request-create",
@@ -557,6 +561,9 @@ export interface DesktopBridge {
   reorderWorkspaceTabs(input: ReorderWorkspaceTabsInput): Promise<void>;
   browserCommand(input: { id: string; command: "back" | "forward" | "reload" }): Promise<void>;
   browserLayout(input: BrowserLayoutInput): Promise<void>;
+  browserDownloads(): Promise<BrowserDownload[]>;
+  onBrowserDownloadsChanged(listener: (downloads: BrowserDownload[]) => void): () => void;
+  revealBrowserDownload(id: string): Promise<void>;
   browserStates(): Promise<BrowserState[]>;
   onBrowserStateChanged(listener: (state: BrowserState) => void): () => void;
   onBrowserCreated(listener: (tab: BrowserTab) => void): () => void;
@@ -586,8 +593,9 @@ export interface DesktopBridge {
   setWorkThreadPinned(input: SetWorkThreadPinnedInput): Promise<void>;
   setWorkspacePinned(input: SetWorkspacePinnedInput): Promise<void>;
   reorderWorkThreads(input: ReorderWorkThreadsInput): Promise<void>;
-  inspectWorkThreadFinish(id: string): Promise<WorkThreadFinishInspection>;
-  finishWorkThread(input: FinishWorkThreadInput): Promise<void>;
+  inspectBranchCommits(id: string, refresh: boolean, previous?: string): Promise<RepositoryCommits | null>;
+  inspectWorkThreadFinish(id: string, report?: ReportFinishProgress): Promise<WorkThreadFinishInspection>;
+  finishWorkThread(input: FinishWorkThreadInput, report?: ReportFinishProgress): Promise<void>;
   configureThread(input: ConfigureThread): Promise<void>;
   startWorkThread(id: string): Promise<void>;
   setWorkThreadPlan(input: SetWorkThreadPlanInput): Promise<void>;
@@ -602,7 +610,6 @@ export interface DesktopBridge {
   renameWorkspace(input: RenameWorkspaceInput): Promise<void>;
   inspectWorkspaceDeletion(id: string): Promise<WorkspaceDeleteInspection>;
   deleteWorkspace(id: string, force?: boolean): Promise<WorkspaceChangeRecord>;
-  exportWorkspaceChanges(markdown: string): Promise<boolean>;
   openWorkspaceInVSCode(id: string): Promise<void>;
   inspectWorkspaceMergeRequest(id: string): Promise<WorkspaceMergeRequest>;
   createWorkspaceMergeRequest(input: CreateWorkspaceMergeRequestInput): Promise<WorkspaceMergeRequestResult>;

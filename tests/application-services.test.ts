@@ -11,7 +11,7 @@ import { WorkThreadLifecycleService } from "../src/main/application/work-thread-
 import type { RecordStore } from "../src/main/application/records";
 import { ProjectService } from "../src/main/application/project-service";
 import { ThreadContentService } from "../src/main/application/thread-content-service";
-import { FilePreviewTabs } from "../src/main/plugins/file-preview/file-preview-tabs";
+import { FilePreviewTabs } from "../plugins/official/file-preview/main/file-preview-tabs";
 import { WorkspaceTabService, nextTabOrder, removeWorkspaceTabs } from "../src/main/application/workspace-tab-service";
 import { WorkspacePublishingService } from "../src/main/application/workspace-publishing-service";
 import { JsonStore } from "../src/main/persistence/json-store";
@@ -146,8 +146,12 @@ test("devices reserve managed document ports outside saved tunnels and reconnect
   const store = await fixture(t);
   let managed = new Map<string, SshTunnelConfig>();
   let reconnects = 0;
+  let notify!: () => void;
+  let statuses: SshTunnelRuntime[] = [];
   const devices = new DeviceService(store, {
     tunnels: {
+      onChanged(callback) { notify = callback; },
+      statuses: () => statuses,
       sync(_connections, tunnels) { managed = new Map(tunnels); },
       reconnectAll() { reconnects++; }, setReconnectEnabled() {}, stop() {}
     },
@@ -161,6 +165,11 @@ test("devices reserve managed document ports outside saved tunnels and reconnect
   const remote = store.snapshot().devices.find(device => device.id === id)!;
   assert.equal(devices.documentPort(remote), 47001);
   assert.equal(managed.get(id)?.destinationPort, 38900);
+  statuses = [{ deviceId: id, managed: "codex-document", status: "active", tunnel: { ...managed.get(id)!, sourcePort: 37929 } }];
+  notify();
+  assert.equal(devices.documentPort(remote), 37929);
+  await devices.start();
+  assert.equal(managed.get(id)?.sourcePort, 37929);
   assert.deepEqual(store.snapshot().connections.find(item => item.deviceId === id)?.config.tunnels, [tunnel]);
   devices.setWindowOpen(false);
   devices.reconnectTunnels();

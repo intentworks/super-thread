@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { FolderPlus, Puzzle } from "lucide-react";
 import type { BundledPluginManifest, ImportPreview } from "@/shared/plugins/contract";
-import { filePreviewManifest } from "@/shared/plugins/file-preview";
+import { FILE_PREVIEW_PLUGIN_ID } from "@/shared/plugins/file-preview";
 import { actionPermissions, type PageManifest, type PluginManifest, type PluginPermission } from "@/shared/plugins/manifest";
 import { Modal } from "../workspace/components/Modal";
 import { pluginError, usePlugins } from "./use-plugins";
@@ -85,9 +85,9 @@ export function PluginSettings() {
       {notice && <div role="status" className="settings-hint">{notice}</div>}
       {(failure || error) && <div className="field-error selectable" role="alert">{failure || pluginError(error)}</div>}
       {isLoading && <span role="status">Loading plugins…</span>}
-      {data && !data.some(item => item.manifest.id === filePreviewManifest.id) && <button type="button" className="button" disabled={busy || !!error}
+      {data && !data.some(item => item.manifest.id === FILE_PREVIEW_PLUGIN_ID) && <button type="button" className="button" disabled={busy || !!error}
         onClick={() => void perform(async () => {
-          await plugins.restoreBundled(filePreviewManifest.id);
+          await plugins.restoreBundled(FILE_PREVIEW_PLUGIN_ID);
           setNotice("File Preview restored");
         })}>Restore File Preview</button>}
       {data?.length === 0 && <div className="settings-hint">No plugins installed. Choose a local plugin folder containing manifest.json.</div>}
