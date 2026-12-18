@@ -1,0 +1,513 @@
+import { resumeCodexSessionSchema, unlinkCodexSessionSchema } from "../../shared/contract";
+import { codexResumeUnavailable, sameCodexSession } from "../../shared/codex-session";
+import type {
+  AppSnapshot, BrowseDirectoryInput, CreateSessionInput, CreateSessionResult, Device, DeviceConnection, DirectoryListing,
+  InspectTerminalActivityInput, RenameSessionInput, CodexSessionLinkInput, RunningCodexSession, Session,
+  TerminalOutput, TerminalProcessInspection, TerminalReplay, Workspace
+} from "../../shared/domain";
+import type { CodexRecordingEvent } from "../runtime/codex-recording";
+import type { SuperThreadMcp } from "../runtime/superthread-mcp";
+import type { TerminalRuntime, TerminalActivityEvent, TerminalExitEvent } from "../runtime/terminal-runtime";
+import { errorMessage, id, now, requireConnection, requireDevice, requireWorkspace, requireWorkThread, type RecordStore } from "./records";
+import type { WorkThreadLifecycleService } from "./work-thread-lifecycle-service";
+import { nextTabOrder } from "./workspace-tab-service";
+
+interface SessionEvents {
+  output: TerminalOutput;
+  activity: TerminalActivityEvent;
+  exit: TerminalExitEvent;
+  "codex-recording": CodexRecordingEvent;
+}
+
+interface SessionRuntime extends Pick<TerminalRuntime,
+  "has" | "create" | "kill" | "attach" | "write" | "resize" | "inspectPrograms" | "inspectForegroundPrograms"> {
+  on<K extends keyof SessionEvents>(event: K, listener: (value: SessionEvents[K]) => void): void;
+}
+
+interface SessionDependencies {
+  threads: Pick<WorkThreadLifecycleService, "withThreadStart" | "assertThreadActive" | "assertThreadNotFinishing">;
+  mcp?: Pick<SuperThreadMcp, "registerTerminal" | "closeTerminal">;
+  documentPort(device: Device): number | undefined;
+  initializeDevice?(deviceId: string): Promise<void>;
+  browseDirectory(input: BrowseDirectoryInput): Promise<DirectoryListing>;
+  isDeletingWorkspace(workspaceId: string): boolean;
+  output(event: TerminalOutput): void;
+  changed(): void;
+}
+
+export class TerminalSessionService {
+  private readonly pendingSessionCreations = new Map<string, Promise<CreateSessionResult>>();
+  private readonly pendingCodexResumes = new Map<string, Promise<CreateSessionResult>>();
+  private readonly startingSessions = new Map<string, TerminalExitEvent | undefined>();
+  private readonly closingSessionIds = new Set<string>();
+  private readonly runningCodex = new Map<string, RunningCodexSession>();
+  private readonly terminalPrograms = new Map<string, TerminalProcessInspection>();
+  private readonly pendingActivityInspections = new Map<InspectTerminalActivityInput["scope"], { key: string; result: Promise<TerminalProcessInspection[]> }>();
+
+  constructor(
+    private readonly store: RecordStore,
+    private readonly terminals: SessionRuntime,
+    private readonly deps: SessionDependencies
+  ) {
+    terminals.on("output", event => deps.output(event));
+    terminals.on("activity", event => void this.markSessionActivity(event));
+    terminals.on("exit", event => this.handleTerminalExit(event));
+    terminals.on("codex-recording", event => {
+      void this.recordCodexSession(event).catch((error) => console.error("Unable to save Codex session record", error));
+    });
+  }
+
+  reconcile(draft: AppSnapshot): void {
+    const positions = new Map<string, number>();
+    for (const session of draft.sessions) {
+      session.kind ??= "shell";
+      const position = positions.get(session.workspaceId) ?? 0;
+      session.order ??= position;
+      positions.set(session.workspaceId, position + 1);
+      if (session.status === "running") session.activityStatus ??= "idle";
+      if (session.status === "running" && !this.terminals.has(session.id)) {
+        session.pid = undefined;
+        session.exitReason = "runtime-stopped";
+      }
+    }
+  }
+
+  runtimeState(sessions: readonly Session[]): Pick<AppSnapshot, "runningCodexSessions" | "terminalPrograms"> {
+    const running = new Set(sessions.filter(session => session.status === "running").map(session => session.id));
+    const live = (id: string) => running.has(id) && this.terminals.has(id);
+    return {
+      runningCodexSessions: [...this.runningCodex.values()].filter(item => live(item.terminalId))
+        .map(item => ({ ...item })),
+      terminalPrograms: [...this.terminalPrograms.values()].filter(item => live(item.sessionId))
+        .map(item => ({ ...item, programs: [...item.programs] }))
+    };
+  }
+
+  stopWorkspaceTerminals(workspaceId: string): void {
+    for (const session of this.store.snapshot().sessions) {
+      if (session.workspaceId === workspaceId && (session.status === "running" || this.terminals.has(session.id))) {
+        this.killTerminal(session.id);
+      }
+    }
+  }
+
+  async recordCodexSession(event: CodexRecordingEvent): Promise<void> {
+    const observedTitle = event.title?.replace(/[\u0000-\u001f\u007f]/g, " ").trim();
+    const isSessionTitle = event.event === "SessionTitle";
+    if (event.runId) {
+      const key = JSON.stringify([event.terminalId, event.runId]);
+      if (event.event === "LaunchEnd") {
+        if (this.runningCodex.delete(key)) this.deps.changed();
+        return;
+      }
+      const snapshot = this.store.snapshot();
+      const terminal = snapshot.sessions.find((item) => item.id === event.terminalId);
+      const workspace = snapshot.workspaces.find((item) => item.id === terminal?.workspaceId);
+      if (terminal && workspace && this.terminals.has(terminal.id) && snapshot.devices.some((item) => item.id === workspace.deviceId && item.codexRecordingEnabled)) {
+        const previous = this.runningCodex.get(key);
+        // A delayed prompt response from the old conversation cannot undo a fork/switch.
+        if (event.event === "SessionStart" || !previous || previous.codexSessionId === event.id) {
+          const identity = { codexSessionId: event.id, deviceId: workspace.deviceId, projectId: workspace.projectId };
+          const saved = snapshot.workThreads.find((item) => item.id === workspace.workThreadId)?.codexSessions?.find((item) => sameCodexSession(item, identity));
+          const current = previous?.codexSessionId === event.id ? previous : undefined;
+          const title = current?.title || saved?.title || (isSessionTitle ? undefined : observedTitle);
+          const sessionTitle = isSessionTitle ? observedTitle ?? "" : current?.sessionTitle ?? saved?.sessionTitle;
+          this.runningCodex.set(key, { runId: event.runId, terminalId: terminal.id, codexSessionId: event.id, cwd: event.cwd, title, sessionTitle, lastSeenAt: now() });
+          this.deps.changed();
+        }
+      }
+    }
+    if (event.event === "LaunchEnd") return;
+    let recorded = false;
+    await this.store.update((draft) => {
+      const terminal = draft.sessions.find((item) => item.id === event.terminalId);
+      const workspace = draft.workspaces.find((item) => item.id === terminal?.workspaceId);
+      const thread = draft.workThreads.find((item) => item.id === workspace?.workThreadId);
+      const device = draft.devices.find((item) => item.id === workspace?.deviceId);
+      const project = draft.projects.find((item) => item.id === workspace?.projectId);
+      if (!terminal || !workspace || !thread || !project || !device?.codexRecordingEnabled) return;
+      const identity = { codexSessionId: event.id, deviceId: device.id, projectId: project.id };
+      if (thread.unlinkedCodexSessions?.some((item) => sameCodexSession(item, identity))) return;
+      const records = thread.codexSessions ??= [];
+      const existing = records.find((item) => sameCodexSession(item, identity));
+      const timestamp = now();
+      // Only the first submitted prompt supplies a display label; no transcript is imported.
+      const title = isSessionTitle ? undefined : observedTitle;
+      if (existing) {
+        existing.lastSeenAt = timestamp;
+        if (isSessionTitle) existing.sessionTitle = observedTitle ?? "";
+        if (!existing.title && title) Object.assign(existing, { title, titleSource: "prompt" });
+      } else {
+        records.push({ ...identity, projectName: project.name, projectCode: project.code,
+          deviceName: device.name, workspaceId: workspace.id, workspaceName: workspace.name,
+          terminalId: terminal.id, cwd: event.cwd, ...(title ? { title, titleSource: "prompt" as const } : {}),
+          ...(isSessionTitle ? { sessionTitle: observedTitle ?? "" } : {}),
+          firstSeenAt: timestamp, lastSeenAt: timestamp });
+      }
+      recorded = true;
+    });
+    if (recorded) this.deps.changed();
+  }
+
+  async unlinkCodexSession(raw: CodexSessionLinkInput): Promise<void> {
+    const { workThreadId, ...identity } = unlinkCodexSessionSchema.parse(raw);
+    let removed = false;
+    await this.store.update((draft) => {
+      const thread = requireWorkThread(draft, workThreadId);
+      const records = thread.codexSessions;
+      if (!records?.some((item) => sameCodexSession(item, identity))) return;
+      thread.codexSessions = records.filter((item) => !sameCodexSession(item, identity));
+      // Later hook events can keep reporting a session after its link is removed.
+      (thread.unlinkedCodexSessions ??= []).push(identity);
+      removed = true;
+    });
+    if (removed) this.deps.changed();
+  }
+
+  createSession(input: CreateSessionInput): Promise<CreateSessionResult> {
+    const key = JSON.stringify([input.workspaceId, input.kind ?? "shell", input.name?.trim() ?? "", input.terminalPresetId]);
+    const pending = this.pendingSessionCreations.get(key);
+    if (pending) return pending;
+    const creation = this.deps.threads.withThreadStart(requireWorkspace(this.store.snapshot(), input.workspaceId).workThreadId, () => this.createSessionOnce(input)).finally(() => {
+      if (this.pendingSessionCreations.get(key) === creation) this.pendingSessionCreations.delete(key);
+    });
+    this.pendingSessionCreations.set(key, creation);
+    return creation;
+  }
+
+  resumeCodexSession(raw: CodexSessionLinkInput): Promise<CreateSessionResult> {
+    const input = resumeCodexSessionSchema.parse(raw);
+    const key = JSON.stringify([input.workThreadId, input.projectId, input.deviceId, input.codexSessionId]);
+    const pending = this.pendingCodexResumes.get(key);
+    if (pending) return pending;
+    const creation = this.deps.threads.withThreadStart(input.workThreadId, () => this.resumeCodexSessionOnce(input)).finally(() => {
+      if (this.pendingCodexResumes.get(key) === creation) this.pendingCodexResumes.delete(key);
+    });
+    this.pendingCodexResumes.set(key, creation);
+    return creation;
+  }
+
+  private async resumeCodexSessionOnce(input: CodexSessionLinkInput): Promise<CreateSessionResult> {
+    const snapshot = this.store.snapshot();
+    const record = snapshot.workThreads.find((item) => item.id === input.workThreadId)?.codexSessions?.find((item) => sameCodexSession(item, input));
+    if (!record) throw new Error("Codex session record not found in this Work Thread.");
+    const unavailable = codexResumeUnavailable(snapshot, input.workThreadId, record);
+    if (unavailable) throw new Error(unavailable);
+    this.deps.threads.assertThreadNotFinishing(input.workThreadId);
+    if (this.deps.isDeletingWorkspace(record.workspaceId)) throw new Error("Workspace deletion is already in progress.");
+    if (this.deps.initializeDevice) await this.deps.initializeDevice(record.deviceId);
+    const { path: cwd } = await this.deps.browseDirectory({ deviceId: record.deviceId, path: record.cwd });
+    return this.createSessionOnce({ workspaceId: record.workspaceId, name: `Codex · ${record.codexSessionId.slice(0, 8)}` }, { input, cwd });
+  }
+
+  private async createSessionOnce(input: CreateSessionInput, codexResume?: { input: CodexSessionLinkInput; cwd: string }): Promise<CreateSessionResult> {
+    if (input.kind && input.kind !== "shell") throw new Error("Only shell terminal sessions are supported");
+    const snapshot = this.store.snapshot();
+    const workspace = requireWorkspace(snapshot, input.workspaceId);
+    if (codexResume) {
+      const record = snapshot.workThreads.find((item) => item.id === codexResume.input.workThreadId)?.codexSessions?.find((item) => sameCodexSession(item, codexResume.input));
+      if (!record || record.workspaceId !== workspace.id) throw new Error("Codex session record is no longer available.");
+      const unavailable = codexResumeUnavailable(snapshot, codexResume.input.workThreadId, record);
+      if (unavailable) throw new Error(unavailable);
+      if (this.deps.isDeletingWorkspace(workspace.id)) throw new Error("Workspace deletion is already in progress.");
+    }
+    if (workspace.status !== "ready") throw new Error("Workspace is not ready");
+    if (workspace.workThreadId) this.deps.threads.assertThreadActive(snapshot, workspace.workThreadId);
+    const device = requireDevice(snapshot, workspace.deviceId);
+    const connection = requireConnection(snapshot, device.id);
+    const preset = input.terminalPresetId ? device.terminalPresets?.find((item) => item.id === input.terminalPresetId) : undefined;
+    if (input.terminalPresetId && !preset) throw new Error("Custom terminal entry does not exist on this workspace’s device");
+    if (preset && input.kind && input.kind !== "shell") throw new Error("Custom terminals must use a shell");
+    if (this.deps.initializeDevice) await this.deps.initializeDevice(device.id);
+    const cwd = codexResume?.cwd ?? (preset ? (await this.deps.browseDirectory({ deviceId: device.id, path: preset.path })).path : workspace.path);
+    const kind = "shell";
+    const timestamp = now();
+    const sessionId = id("session");
+    const session: Session = {
+      id: sessionId,
+      workspaceId: workspace.id,
+      name: preset?.name || input.name || this.nextSessionName(snapshot, workspace.id),
+      status: "running",
+      kind,
+      order: nextTabOrder(snapshot, workspace.id),
+      shell: device.type === "remote" ? "ssh" : process.env.SHELL || "/bin/zsh",
+      cwd,
+      activityStatus: device.type === "remote" ? "unknown" : "idle",
+      createdAt: timestamp
+    };
+    await this.startTerminal(session, workspace, device, connection, (draft, pid) => {
+      if (workspace.workThreadId) this.deps.threads.assertThreadActive(draft, workspace.workThreadId);
+      requireWorkspace(draft, workspace.id);
+      if (codexResume) {
+        const thread = draft.workThreads.find((item) => item.id === codexResume.input.workThreadId);
+        if (thread?.status !== "active") throw new Error("Continue or reopen this Work Thread before resuming a Codex session.");
+        if (this.deps.isDeletingWorkspace(workspace.id)) throw new Error("Workspace deletion is already in progress.");
+      }
+      session.pid = pid;
+      if (!preset?.name && !input.name) session.name = this.nextSessionName(draft, workspace.id);
+      session.order = nextTabOrder(draft, workspace.id);
+      draft.sessions.push({ ...session });
+    }, codexResume?.input.codexSessionId);
+    this.deps.changed();
+    return { session };
+  }
+
+  resumeSession(sessionId: string): Promise<void> {
+    const snapshot = this.store.snapshot();
+    const session = snapshot.sessions.find((item) => item.id === sessionId);
+    if (!session) return Promise.reject(new Error("Terminal session not found"));
+    return this.deps.threads.withThreadStart(requireWorkspace(snapshot, session.workspaceId).workThreadId, () => this.resumeSessionOnce(sessionId));
+  }
+
+  private async resumeSessionOnce(sessionId: string): Promise<void> {
+    const snapshot = this.store.snapshot();
+    const session = snapshot.sessions.find((item) => item.id === sessionId);
+    if (!session) throw new Error("Terminal session not found");
+    if (session.status !== "exited" && session.status !== "restore-failed") throw new Error("Only an exited or failed terminal session can be resumed");
+    if (this.terminals.has(session.id)) throw new Error("Terminal session is already running");
+    const workspace = requireWorkspace(snapshot, session.workspaceId);
+    if (workspace.workThreadId) this.deps.threads.assertThreadNotFinishing(workspace.workThreadId);
+    if (workspace.status !== "ready") throw new Error("Workspace is not ready");
+    const device = requireDevice(snapshot, workspace.deviceId);
+    const connection = requireConnection(snapshot, device.id);
+    try {
+      if (this.deps.initializeDevice) await this.deps.initializeDevice(device.id);
+      await this.restoreSession(session, workspace, device, connection);
+    } catch (error) {
+      await this.markRestoreFailed(session.id, error);
+      throw error;
+    }
+    this.deps.changed();
+  }
+
+  // Startup recovers existing sessions even on pending threads. A manual resume starts new work.
+  async restoreInterruptedSessions(): Promise<void> {
+    for (const { id } of this.store.snapshot().sessions.filter(item => item.exitReason === "runtime-stopped")) {
+      const snapshot = this.store.snapshot();
+      const session = snapshot.sessions.find(item => item.id === id);
+      if (session?.status !== "running" || session.exitReason !== "runtime-stopped" || this.terminals.has(id)) continue;
+      try {
+        const workspace = requireWorkspace(snapshot, session.workspaceId);
+        if (workspace.status !== "ready") throw new Error("Workspace is not ready");
+        const device = requireDevice(snapshot, workspace.deviceId);
+        await this.restoreSession(session, workspace, device, requireConnection(snapshot, device.id));
+      } catch (error) {
+        await this.markRestoreFailed(id, error);
+        continue;
+      }
+      this.deps.changed();
+    }
+  }
+
+  private async restoreSession(session: Session, workspace: Workspace, device: Device, connection: DeviceConnection): Promise<void> {
+    const restored: Session = {
+      ...session,
+      cwd: session.cwd || workspace.path,
+      activityStatus: device.type === "remote" ? "unknown" : session.resultUnread ? "waiting-input" : "idle"
+    };
+    await this.startTerminal(restored, workspace, device, connection, (draft, pid) => {
+      const current = draft.sessions.find(item => item.id === session.id);
+      if (!current) throw new Error("Terminal session not found");
+      Object.assign(current, {
+        status: "running", pid, cwd: restored.cwd, activityStatus: restored.activityStatus,
+        restoredAt: now(), restoreError: undefined, exitReason: undefined, exitCode: undefined
+      });
+      delete current.exitedAt;
+    });
+  }
+
+  private async markRestoreFailed(sessionId: string, error: unknown): Promise<void> {
+    await this.store.update(draft => {
+      const current = draft.sessions.find(item => item.id === sessionId);
+      if (!current) return;
+      Object.assign(current, {
+        status: "restore-failed", pid: undefined, activityStatus: undefined,
+        exitReason: "restore-failed", restoreError: errorMessage(error), exitedAt: now()
+      });
+    });
+    this.deps.changed();
+  }
+
+  attachSession(id: string): TerminalReplay { return this.terminals.attach(id); }
+  writeSession(id: string, data: string): void { this.terminals.write(id, data); }
+  resizeSession(id: string, cols: number, rows: number): void { this.terminals.resize(id, cols, rows); }
+
+  async inspectTerminalPrograms(ids?: string[]): Promise<{ running: string[]; unchecked: string[] }> {
+    const inspections = await this.terminals.inspectPrograms(ids);
+    const snapshot = this.store.snapshot();
+    const result = { running: [] as string[], unchecked: [] as string[] };
+    for (const inspection of inspections) {
+      const session = snapshot.sessions.find((item) => item.id === inspection.sessionId);
+      if (!session || !this.terminals.has(session.id)) continue;
+      const workspace = snapshot.workspaces.find((item) => item.id === session.workspaceId);
+      const label = `${workspace?.name ?? "Unknown workspace"} / ${session.name}`;
+      if (inspection.programs.length) result.running.push(`${label} — ${inspection.programs.join(", ")}`);
+      if (inspection.error) result.unchecked.push(`${label} — ${inspection.error}`);
+    }
+    return result;
+  }
+
+  inspectTerminalActivity(input: InspectTerminalActivityInput): Promise<TerminalProcessInspection[]> {
+    const snapshot = this.store.snapshot();
+    const sessions = snapshot.sessions.filter((session) => {
+      const workspace = snapshot.workspaces.find((item) => item.id === session.workspaceId);
+      return session.status === "running" && this.terminals.has(session.id)
+        && snapshot.devices.some((device) => device.id === workspace?.deviceId && device.type === input.scope);
+    });
+    const key = JSON.stringify(sessions.map((session) => [session.id, session.pid]).sort());
+    const pending = this.pendingActivityInspections.get(input.scope);
+    if (pending) {
+      // A terminal created/restarted during an SSH check still needs its own sample.
+      return pending.key === key ? pending.result : pending.result.then(() => this.inspectTerminalActivity(input));
+    }
+    const ids = sessions.map((session) => session.id);
+    const inspection = this.inspectAndRememberTerminalActivity(ids).finally(() => this.pendingActivityInspections.delete(input.scope));
+    this.pendingActivityInspections.set(input.scope, { key, result: inspection });
+    return inspection;
+  }
+
+  private async inspectAndRememberTerminalActivity(ids: string[]): Promise<TerminalProcessInspection[]> {
+    // Activity means the shell is occupied; quit separately includes background/stopped jobs.
+    const inspections = await this.terminals.inspectForegroundPrograms(ids);
+    let changed = false;
+    const live = inspections.filter((item) => this.terminals.has(item.sessionId));
+    for (const item of live) {
+      const previous = this.terminalPrograms.get(item.sessionId);
+      const next = item.programs.length || item.error ? item : undefined;
+      if (JSON.stringify(previous) === JSON.stringify(next)) continue;
+      if (next) this.terminalPrograms.set(item.sessionId, { ...next, programs: [...next.programs] });
+      else this.terminalPrograms.delete(item.sessionId);
+      changed = true;
+    }
+    if (changed) this.deps.changed();
+    return live;
+  }
+
+  private async startTerminal(
+    session: Session, workspace: Workspace, device: Device, connection: DeviceConnection,
+    persist: (draft: AppSnapshot, pid: number) => void, codexResumeId?: string
+  ): Promise<void> {
+    const port = this.deps.documentPort(device);
+    const scope = workspace.workThreadId ? { workThreadId: workspace.workThreadId } : { workspaceId: workspace.id };
+    const document = port ? this.deps.mcp?.registerTerminal(session.id, port, scope) : undefined;
+    // A shell can exit before its PID is committed. Buffer that exit until the record is visible.
+    this.startingSessions.set(session.id, undefined);
+    let spawned = false;
+    let earlyExit: TerminalExitEvent | undefined;
+    try {
+      const pid = await this.terminals.create(session, workspace, device, connection, codexResumeId, document);
+      spawned = true;
+      await this.store.update(draft => persist(draft, pid));
+      earlyExit = this.startingSessions.get(session.id);
+    } catch (error) {
+      this.deps.mcp?.closeTerminal(session.id);
+      if (spawned) this.terminals.kill(session.id);
+      throw error;
+    } finally {
+      this.startingSessions.delete(session.id);
+    }
+    if (earlyExit) await this.markSessionExited(session.id, earlyExit.exitCode);
+  }
+
+  private killTerminal(id: string): void {
+    this.deps.mcp?.closeTerminal(id);
+    this.terminals.kill(id);
+  }
+
+  async killSession(id: string, _force = false): Promise<void> {
+    const snapshot = this.store.snapshot();
+    const session = snapshot.sessions.find((item) => item.id === id);
+    if (!session) return;
+    const running = this.terminals.has(id);
+    this.closingSessionIds.add(id);
+    try {
+      await this.store.update((draft) => {
+        draft.sessions = draft.sessions.filter((item) => item.id !== id);
+      });
+      this.deps.changed();
+      if (running) this.killTerminal(id);
+    } finally {
+      this.closingSessionIds.delete(id);
+    }
+  }
+
+  async markSessionViewed(sessionId: string): Promise<void> {
+    await this.store.update((draft) => {
+      const session = draft.sessions.find((item) => item.id === sessionId);
+      if (session) {
+        session.resultUnread = false;
+        if (session.activityStatus === "waiting-input") session.activityStatus = "idle";
+      }
+    });
+    this.deps.changed();
+  }
+
+  async renameSession(input: RenameSessionInput): Promise<void> {
+    const name = input.name.trim();
+    const snapshot = this.store.snapshot();
+    const current = snapshot.sessions.find((item) => item.id === input.id);
+    if (!current) throw new Error("Terminal session not found");
+    await this.store.update((draft) => {
+      const session = draft.sessions.find((item) => item.id === input.id);
+      if (!session) throw new Error("Terminal session not found");
+      session.name = name;
+    });
+    this.deps.changed();
+  }
+
+  private nextSessionName(snapshot: AppSnapshot, workspaceId: string): string {
+    const sessions = snapshot.sessions.filter((item) => item.workspaceId === workspaceId);
+    const names = new Set(sessions.map((item) => item.name));
+    let number = sessions.length + 1;
+    while (names.has(`Terminal ${number}`)) number += 1;
+    return `Terminal ${number}`;
+  }
+
+  private async markSessionActivity(event: TerminalActivityEvent): Promise<void> {
+    if (this.closingSessionIds.has(event.sessionId)) return;
+    await this.store.update((draft) => {
+      const session = draft.sessions.find((item) => item.id === event.sessionId);
+      if (session?.status !== "running") return;
+      if (event.activityStatus === "busy") {
+        session.activityStatus = "busy";
+        session.resultUnread = false;
+      } else if (event.resultReady) {
+        session.resultUnread = true;
+        session.activityStatus = "waiting-input";
+      } else {
+        session.activityStatus = session.resultUnread ? "waiting-input" : "idle";
+      }
+    });
+    this.deps.changed();
+  }
+
+  private handleTerminalExit(event: TerminalExitEvent): void {
+    this.deps.mcp?.closeTerminal(event.sessionId);
+    this.terminalPrograms.delete(event.sessionId);
+    for (const [key, item] of this.runningCodex) {
+      if (item.terminalId === event.sessionId) this.runningCodex.delete(key);
+    }
+    if (this.startingSessions.has(event.sessionId)) {
+      this.startingSessions.set(event.sessionId, event);
+      return;
+    }
+    void this.markSessionExited(event.sessionId, event.exitCode);
+  }
+
+  private async markSessionExited(sessionId: string, exitCode?: number): Promise<void> {
+    if (this.closingSessionIds.has(sessionId)) return;
+    await this.store.update((draft) => {
+      const session = draft.sessions.find((item) => item.id === sessionId);
+      if (session?.status === "running") Object.assign(session, {
+        status: "exited",
+        exitedAt: now(),
+        pid: undefined,
+        activityStatus: undefined,
+        exitReason: "process-exit",
+        exitCode,
+        resultUnread: exitCode === 0
+      });
+    });
+    this.deps.changed();
+  }
+}

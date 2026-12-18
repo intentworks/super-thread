@@ -1,0 +1,237 @@
+import { desktopError } from "../desktop-error";
+import { planNextThread } from "../work-thread-draft";
+import { planDescription } from "./WorkThreadPlanFields";
+import { WorkThreadContinueButton } from "./WorkThreadState";
+import { FolderGit2, MessagesSquare, Plus, Search, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
+import type { AppSnapshot, WorkThread, WorkThreadStatus } from "@/shared/domain";
+import { useWorkbenchStore } from "../../../state/workbench-store";
+import { formatDocumentUpdate, workThreadDocumentUpdate } from "../selection";
+import { WorkThreadSearch, type SearchSegment } from "../work-thread-search";
+import { filterWorkThreads, workThreadTimeCutoff, type WorkThreadTimeUnit } from "../work-thread-filters";
+import { threadDocumentAutosave } from "../document-autosave";
+import { SidebarReopenButton } from "../../../workbench/WorkbenchFrame";
+import { WorkThreadAge, WorkThreadPendingTime } from "./WorkThreadAge";
+import { WorkThreadDocument } from "./WorkThreadDocument";
+import { WorkThreadActions } from "./WorkThreadActions";
+
+const statusOptions = [{ value: "all", label: "All" }, { value: "active", label: "Active" }, { value: "planned", label: "Planned" }, { value: "pending", label: "Pending" }, { value: "finished", label: "Finished" }] as const;
+
+function HighlightedText({ segments }: { segments: readonly SearchSegment[] }): React.ReactNode {
+  return segments.map((segment, index) => segment.highlight ? <mark key={index}>{segment.text}</mark> : segment.text);
+}
+
+export function WorkThreadList({ snapshot }: { snapshot: AppSnapshot }): React.ReactNode {
+  const [status, setStatus] = useState<WorkThreadStatus | "all">("active");
+  const [projectId, setProjectId] = useState("");
+  const [timeUnit, setTimeUnit] = useState<WorkThreadTimeUnit>("weeks");
+  const [timeCount, setTimeCount] = useState(0);
+  const [clock, setClock] = useState(Date.now());
+  const [searchInput, setSearchInput] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [isComposing, setIsComposing] = useState(false);
+  const [search] = useState(() => new WorkThreadSearch());
+  const searchField = useRef<HTMLInputElement | null>(null);
+  const selectedProject = snapshot.projects.find((project) => project.id === projectId);
+  const selectedProjectId = selectedProject?.id ?? "";
+  const projects = useMemo(() => [...snapshot.projects].sort((a, b) => a.name.localeCompare(b.name) || a.code.localeCompare(b.code)), [snapshot.projects]);
+  const results = useMemo(() => search.search(filterWorkThreads(snapshot.workThreads, snapshot.workspaces, selectedProjectId, workThreadTimeCutoff(timeUnit, timeCount, clock), snapshot.checkouts), searchQuery), [search, snapshot.checkouts, snapshot.workThreads, snapshot.workspaces, selectedProjectId, timeUnit, timeCount, clock, searchQuery]);
+  const threads = status === "pending" ? [...results.pending].sort((a, b) => (b.thread.lastPending?.startedAt ?? "").localeCompare(a.thread.lastPending?.startedAt ?? "")) : results[status];
+  const hasFilters = Boolean(selectedProjectId) || timeCount > 0;
+  const clearSearch = (): void => {
+    setSearchInput("");
+    setSearchQuery("");
+    setIsComposing(false);
+    searchField.current?.focus();
+  };
+  const clearFilters = (): void => {
+    setProjectId("");
+    setTimeUnit("weeks");
+    setTimeCount(0);
+    clearSearch();
+  };
+  useEffect(() => {
+    const refresh = (): void => setClock(Date.now());
+    const timer = window.setInterval(refresh, 60_000);
+    window.addEventListener("focus", refresh);
+    return () => { window.clearInterval(timer); window.removeEventListener("focus", refresh); };
+  }, []);
+  useEffect(() => {
+    if (isComposing) return;
+    const timer = window.setTimeout(() => setSearchQuery(searchInput), 150);
+    return () => window.clearTimeout(timer);
+  }, [searchInput, isComposing]);
+  const [documentId, setDocumentId] = useState<string | null>(null);
+  const [documentOpen, setDocumentOpen] = useState(false);
+  const documentSlot = useRef<HTMLDivElement>(null);
+  const drawerAnimation = useRef<Animation | null>(null);
+  const list = useRef<HTMLElement>(null);
+  const listScroll = useRef(0);
+  const documentTrigger = useRef<HTMLButtonElement | null>(null);
+  const restoreListFocus = useRef(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const openDialog = useWorkbenchStore((state) => state.openDialog);
+  const documentThread = snapshot.workThreads.find((thread) => thread.id === documentId);
+  const drawerPresent = Boolean(documentThread);
+  const drawerOpen = documentOpen && drawerPresent;
+  const closeDocument = (): void => {
+    if (documentThread) void threadDocumentAutosave(documentThread).flush();
+    restoreListFocus.current = true;
+    setDocumentOpen(false);
+  };
+
+  useLayoutEffect(() => {
+    const slot = documentSlot.current;
+    if (!drawerPresent || !slot || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      drawerAnimation.current?.cancel();
+      drawerAnimation.current = null;
+      if (!documentOpen) setDocumentId(null);
+      return;
+    }
+    // Reverse the same timeline when reopening mid-close, preserving its current position.
+    let animation = drawerAnimation.current;
+    if (!animation) {
+      animation = slot.animate([{ transform: "translateX(100%)" }, { transform: "none" }], {
+        duration: 220, easing: "cubic-bezier(.2, .8, .2, 1)", fill: "both"
+      });
+      animation.currentTime = documentOpen ? 0 : 220;
+      drawerAnimation.current = animation;
+    }
+    animation.playbackRate = documentOpen ? 1 : -1;
+    animation.play();
+    let cancelled = false;
+    void animation.finished.then(() => {
+      if (cancelled) return;
+      if (!documentOpen) setDocumentId(null);
+      else {
+        // Release the filled transform once settled so editor text renders without a layer.
+        animation.cancel();
+        if (drawerAnimation.current === animation) drawerAnimation.current = null;
+      }
+    }).catch(() => { /* Unmounting or reduced motion can cancel the timeline. */ });
+    return () => { cancelled = true; };
+  }, [documentOpen, drawerPresent]);
+
+  useLayoutEffect(() => () => drawerAnimation.current?.cancel(), []);
+
+  useLayoutEffect(() => {
+    if (drawerPresent) return;
+    if (list.current) list.current.scrollTop = listScroll.current;
+    if (!drawerPresent && restoreListFocus.current) {
+      restoreListFocus.current = false;
+      const trigger = documentTrigger.current;
+      if (trigger?.isConnected && !trigger.disabled) trigger.focus({ preventScroll: true });
+      else searchField.current?.focus({ preventScroll: true });
+    }
+  }, [drawerPresent]);
+
+  const remove = async (id: string, name: string): Promise<void> => {
+    if (!confirm(`Permanently delete work thread “${name}”?\n\nIts document and all TODOs will also be deleted. This cannot be undone.`)) return;
+    setBusyId(id);
+    try {
+      await window.desktop.deleteWorkThread(id);
+      toast.success(`${name} deleted`);
+    } catch (error) { toast.error(desktopError(error)); }
+    finally { setBusyId(null); }
+  };
+
+  const openDocument = (trigger: HTMLButtonElement | null, thread: WorkThread): void => {
+    restoreListFocus.current = false;
+    listScroll.current = list.current?.scrollTop ?? 0;
+    documentTrigger.current = trigger;
+    setDocumentId(thread.id);
+    setDocumentOpen(true);
+  };
+
+  return (
+    <main className="work-thread-page">
+      <header className="work-thread-page-header drag" inert={drawerPresent} aria-hidden={drawerPresent}>
+        <SidebarReopenButton />
+        <div><h1>Work Threads</h1><p>Plan upcoming work and manage active and pending threads.</p></div>
+        <button className="button primary no-drag" onClick={() => openDialog("workThread")}><Plus size={14} /> New Work Thread</button>
+      </header>
+      {drawerPresent && <button type="button" className="work-thread-document-backdrop no-drag" aria-label="Dismiss document drawer" tabIndex={-1} onClick={closeDocument} />}
+      <div className="work-thread-content">
+        <div className="work-thread-list-region" inert={drawerPresent} aria-hidden={drawerPresent}>
+          <section ref={list} className="work-thread-page-body no-drag" onScroll={(event) => { listScroll.current = event.currentTarget.scrollTop; }}>
+            <div className="work-thread-list-toolbar">
+              <div className="work-thread-search" role="search" aria-label="Search work threads">
+                <Search size={15} aria-hidden="true" />
+                <input ref={searchField} type="search" aria-label="Search names and documents" placeholder="Search threads…" value={searchInput} onChange={(event) => setSearchInput(event.target.value)} onCompositionStart={() => setIsComposing(true)} onCompositionEnd={(event) => { setSearchInput(event.currentTarget.value); setIsComposing(false); }} />
+                {searchInput && <button className="icon-button" type="button" aria-label="Clear search" onClick={clearSearch}><X size={14} /></button>}
+              </div>
+              <div className="segmented thread-status-filter" role="group" aria-label="Work thread status">
+                {statusOptions.map(({ value, label }) => <button key={value} aria-label={`${label} (${results[value].length})`} title={`${label} (${results[value].length})`} aria-pressed={status === value} className={status === value ? "active" : ""} onClick={() => setStatus(value)}>
+                  <span>{label}</span>{" "}<span className="thread-status-count">({results[value].length})</span>
+                </button>)}
+              </div>
+              <div className="work-thread-filters">
+                <select className="work-thread-project-filter" aria-label="Filter by project" title={selectedProject ? `${selectedProject.name} · ${selectedProject.code}` : "All projects"} value={selectedProjectId} onChange={(event) => setProjectId(event.target.value)}>
+                  <option value="">All projects</option>
+                  {projects.map((project) => <option key={project.id} value={project.id}>{project.name} · {project.code}</option>)}
+                </select>
+                <div className={`work-thread-time-filter ${timeCount === 0 ? "is-inactive" : ""}`} role="group" aria-label="Filter by document update time" title={timeCount === 0 ? "No time filter (0)" : `Document updated in the last ${timeCount} ${timeUnit}`}>
+                  <select className="work-thread-time-count" aria-label="Number of weeks or months" value={timeCount} onChange={(event) => { setTimeCount(Number(event.target.value)); setClock(Date.now()); }}>
+                    {Array.from({ length: 13 }, (_, count) => <option key={count} value={count}>{count}</option>)}
+                  </select>
+                  <div className="segmented work-thread-time-units" role="group" aria-label="Time unit">
+                    <button aria-label="Weeks" aria-pressed={timeUnit === "weeks"} className={timeUnit === "weeks" ? "active" : ""} onClick={() => { setTimeUnit("weeks"); setClock(Date.now()); }}>Wks</button>
+                    <span aria-hidden="true">|</span>
+                    <button aria-label="Months" aria-pressed={timeUnit === "months"} className={timeUnit === "months" ? "active" : ""} onClick={() => { setTimeUnit("months"); setClock(Date.now()); }}>Mos</button>
+                  </div>
+                </div>
+                <button className={`icon-button work-thread-clear-filters ${hasFilters ? "" : "is-hidden"}`} aria-label="Clear filters" aria-hidden={!hasFilters} disabled={!hasFilters} title="Clear filters" onClick={clearFilters}><X size={14} /></button>
+              </div>
+            </div>
+            <div className="work-thread-cards">
+              {threads.length === 0 && (results.query || hasFilters
+                ? <div className="work-thread-list-empty" role="status"><Search size={28} /><h2>No matching work threads</h2><p>No {status === "all" ? "" : `${status} `}work threads match your {hasFilters ? "filters" : "search"}.</p><button className="button" onClick={hasFilters ? clearFilters : clearSearch}>{hasFilters ? "Clear filters" : "Clear search"}</button></div>
+                : <div className="work-thread-list-empty"><MessagesSquare size={28} /><h2>No {status === "all" ? "" : `${status} `}work threads</h2><p>{status === "finished" ? "Finished work threads will appear here." : status === "planned" ? "Choose Plan for later when creating a new work thread." : status === "pending" ? "Pending work threads wait here until you continue." : "Create a work thread to group one or more workspaces."}</p></div>)}
+              {threads.map(({ thread, name, excerpt }) => {
+                const workspaces = snapshot.workspaces.filter((workspace) => workspace.workThreadId === thread.id);
+                const busy = busyId === thread.id;
+                return (
+                  <article className={`work-thread-card ${drawerOpen && documentId === thread.id ? "document-is-open" : ""}`} key={thread.id} onClick={(event) => {
+                    if (event.target instanceof Element && event.target.closest(".work-thread-card-main, .work-thread-card-actions")) return;
+                    openDocument(event.currentTarget.querySelector<HTMLButtonElement>(".work-thread-card-main"), thread);
+                  }}>
+                    <button type="button" className="work-thread-card-main" aria-label={`Open document for ${thread.name}`} aria-expanded={drawerOpen && documentId === thread.id} aria-controls="work-thread-document-drawer" title="Open document" onClick={(event) => openDocument(event.currentTarget, thread)}>
+                      <span className="work-thread-card-icon"><MessagesSquare size={17} /></span>
+                      <span>
+                        <strong title={thread.name}><HighlightedText segments={name} /></strong>
+                        <small className="work-thread-card-meta">
+                          {status === "all" && <span className="work-thread-status-badge">{thread.status === "planned" ? "Planned" : thread.status === "active" ? "Active" : thread.status === "pending" ? "Pending" : "Finished"}</span>}
+                          <span><FolderGit2 size={12} /> {workspaces.length} {workspaces.length === 1 ? "workspace" : "workspaces"}</span>
+                          {!!thread.environment?.workspaces.length && <span>{thread.environment.workspaces.length} planned</span>}
+                          <WorkThreadAge thread={thread} />
+                          <span className="thread-last-update">Last update <time dateTime={workThreadDocumentUpdate(thread)} title={new Date(workThreadDocumentUpdate(thread)).toLocaleString()}>{formatDocumentUpdate(workThreadDocumentUpdate(thread))}</time></span>
+                          {thread.status === "pending" && <WorkThreadPendingTime thread={thread} />}
+                          {thread.status === "finished" && thread.finishedAt && <span>Finished {formatDocumentUpdate(thread.finishedAt)}{thread.finishedAtEstimated ? " (estimated)" : ""}</span>}
+                        </small>
+                        {(thread.plan || thread.status === "planned") && <span className="work-thread-search-excerpt">{planDescription(thread, snapshot.workThreads)}</span>}
+                        {thread.status === "pending" && thread.lastPending?.note && <span className="work-thread-search-excerpt">{thread.lastPending.note}</span>}
+                        {excerpt && <span className="work-thread-search-excerpt"><HighlightedText segments={excerpt} /></span>}
+                      </span>
+                    </button>
+                    <div className="work-thread-card-actions">
+                      <WorkThreadContinueButton thread={thread} threads={snapshot.workThreads} />
+                      <WorkThreadActions name={thread.name} onPlanNext={before => planNextThread(snapshot, thread, before)} onEditPlan={() => useWorkbenchStore.getState().openPendingWorkThread(thread.id, true)} status={thread.status} busy={busy} hasWorkspaces={workspaces.length > 0} onFinish={() => useWorkbenchStore.getState().openFinishWorkThread(thread.id)} onPending={() => useWorkbenchStore.getState().openPendingWorkThread(thread.id)} onDelete={() => void remove(thread.id, thread.name)} />
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+        <div ref={documentSlot} className={`work-thread-document-slot ${drawerPresent ? "is-open" : ""}`} inert={!drawerOpen} aria-hidden={!drawerOpen}>
+          {documentThread && <aside id="work-thread-document-drawer" className="work-thread-document-drawer no-drag" role="dialog" aria-modal="false" aria-label={`Document for ${documentThread.name}`} onKeyDown={(event) => {
+            if (event.key === "Escape" && !event.defaultPrevented) { event.stopPropagation(); closeDocument(); }
+          }}>
+            <WorkThreadDocument key={documentThread.id} thread={documentThread} snapshot={snapshot} onClose={closeDocument} />
+          </aside>}
+        </div>
+      </div>
+    </main>
+  );
+}

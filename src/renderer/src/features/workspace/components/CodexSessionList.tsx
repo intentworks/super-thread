@@ -1,0 +1,139 @@
+import type { AppSnapshot, CodexSessionRecord, WorkThread } from "@/shared/domain";
+import { codexResumeUnavailable } from "@/shared/codex-session";
+import { useId, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { ChevronRight, Loader2, Terminal, Trash2 } from "lucide-react";
+import { toast } from "sonner";
+import { useWorkbenchStore } from "../../../state/workbench-store";
+import { Modal } from "./Modal";
+
+const recordKey = (record: CodexSessionRecord): string => JSON.stringify([record.projectId, record.deviceId, record.codexSessionId]);
+const sessionTitle = (record: CodexSessionRecord): string => record.sessionTitle || record.title || "Untitled session";
+
+function CodexSessionRow({ record, deviceName, unavailable, resuming, opening, onResume, onUnlink }: {
+  record: CodexSessionRecord;
+  deviceName: string;
+  unavailable?: string;
+  resuming: boolean;
+  opening: boolean;
+  onResume(): void;
+  onUnlink(trigger: HTMLButtonElement): void;
+}): React.ReactNode {
+  const detailsId = useId();
+  const [expanded, setExpanded] = useState(false);
+  const title = sessionTitle(record);
+  const context = `${deviceName} · ${record.workspaceName}`;
+
+  return <li>
+    <div className="codex-session-row">
+      <button type="button" className="codex-session-disclosure no-drag" aria-expanded={expanded} aria-controls={detailsId} onClick={() => setExpanded(!expanded)}>
+        <ChevronRight size={14} aria-hidden="true" />
+        <span>
+          <strong title={title}>{title}</strong>
+          <small title={context}>{context}</small>
+        </span>
+      </button>
+      <div className="codex-session-actions no-drag">
+        <button type="button" className="button codex-session-resume" disabled={resuming} aria-disabled={Boolean(unavailable)}
+          aria-description={unavailable} aria-label={`${opening ? "Opening" : "Resume"} ${title}`} title={unavailable ?? "Resume in terminal"}
+          onClick={() => { if (!unavailable) onResume(); }}>
+          {opening ? <Loader2 size={14} className="spinning" aria-hidden="true" /> : <Terminal size={14} aria-hidden="true" />}
+          <span>{opening ? "Opening…" : "Resume"}</span>
+        </button>
+        <button type="button" className="button danger-button codex-session-unlink" title="Remove link" aria-label={`Remove link to ${title}`}
+          disabled={resuming} onClick={(event) => onUnlink(event.currentTarget)}>
+          <Trash2 size={15} aria-hidden="true" />
+          <span>Remove link</span>
+        </button>
+      </div>
+    </div>
+    <div id={detailsId} hidden={!expanded} className="codex-session-details selectable">
+      {unavailable && <p>{unavailable}</p>}
+      <dl>
+        <dt>Session ID</dt><dd><code>{record.codexSessionId}</code></dd>
+        <dt>Directory</dt><dd><code>{record.cwd}</code></dd>
+        <dt>First seen</dt><dd><time dateTime={record.firstSeenAt}>{new Date(record.firstSeenAt).toLocaleString()}</time></dd>
+        <dt>Last seen</dt><dd><time dateTime={record.lastSeenAt}>{new Date(record.lastSeenAt).toLocaleString()}</time></dd>
+      </dl>
+    </div>
+  </li>;
+}
+
+export function CodexSessionList({ thread, snapshot }: { thread: WorkThread; snapshot: AppSnapshot }): React.ReactNode {
+  const client = useQueryClient();
+  const opening = useRef(false);
+  const [resuming, setResuming] = useState<string | null>(null);
+  const [unlinkRequest, setUnlinkRequest] = useState<{ record: CodexSessionRecord; trigger: HTMLButtonElement } | null>(null);
+  const [unlinking, setUnlinking] = useState(false);
+  const linkInput = ({ projectId, deviceId, codexSessionId }: CodexSessionRecord) => ({ workThreadId: thread.id, projectId, deviceId, codexSessionId });
+  const reportError = (cause: unknown): void => {
+    toast.error(cause instanceof Error ? cause.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "") : String(cause));
+  };
+  const resume = async (record: CodexSessionRecord): Promise<void> => {
+    if (opening.current) return;
+    opening.current = true;
+    setResuming(recordKey(record));
+    try {
+      const { session } = await window.desktop.resumeCodexSession(linkInput(record));
+      const latest = await window.desktop.snapshot();
+      client.setQueryData(["snapshot"], latest);
+      const workspace = latest.workspaces.find((item) => item.id === session.workspaceId);
+      if (!workspace) throw new Error("The original workspace is no longer available.");
+      const store = useWorkbenchStore.getState();
+      store.setActiveSession(workspace.id, session.id);
+      store.openWorkspace(workspace);
+    } catch (cause) {
+      reportError(cause);
+    } finally {
+      opening.current = false;
+      setResuming(null);
+    }
+  };
+  const unlink = async (record: CodexSessionRecord): Promise<void> => {
+    if (unlinking) return;
+    setUnlinking(true);
+    try {
+      await window.desktop.unlinkCodexSession(linkInput(record));
+      await client.invalidateQueries({ queryKey: ["snapshot"] });
+      setUnlinkRequest(null);
+      toast.success("Codex session unlinked");
+    } catch (cause) {
+      reportError(cause);
+    } finally {
+      setUnlinking(false);
+    }
+  };
+  const groups = new Map<string, CodexSessionRecord[]>();
+  for (const session of thread.codexSessions ?? []) {
+    const group = groups.get(session.projectId) ?? [];
+    group.push(session);
+    groups.set(session.projectId, group);
+  }
+  return <div className="codex-session-list">
+    {!groups.size && <p className="creation-note">No linked Codex sessions. To start recording, enable it in Devices and run Codex in a new terminal in this work thread.</p>}
+    {[...groups].map(([projectId, records]) => {
+      const name = snapshot.projects.find((item) => item.id === projectId)?.name ?? records[0]!.projectName;
+      return <section key={projectId} className="codex-project-group" aria-label={`${name} Codex sessions`}>
+        <h2 title={name}>{name}</h2>
+        <ul>{records.sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt)).map((record) => <CodexSessionRow key={recordKey(record)}
+          record={record} deviceName={snapshot.devices.find((device) => device.id === record.deviceId)?.name ?? record.deviceName}
+          unavailable={codexResumeUnavailable(snapshot, thread.id, record)} resuming={resuming !== null} opening={resuming === recordKey(record)}
+          onResume={() => void resume(record)} onUnlink={(trigger) => setUnlinkRequest({ record, trigger })} />)}</ul>
+      </section>;
+    })}
+    {unlinkRequest && <Modal open title="Remove Codex session link?" description="The original conversation stays in Codex."
+      busy={unlinking} onClose={() => setUnlinkRequest(null)}
+      onCloseAutoFocus={(event) => {
+        event.preventDefault();
+        const { trigger } = unlinkRequest;
+        (trigger.isConnected ? trigger : document.getElementById(`codex-tab-${thread.id}`))?.focus();
+      }}
+      onSubmit={(event) => { event.preventDefault(); void unlink(unlinkRequest.record); }}
+      footer={<>
+        <button type="button" className="button" disabled={unlinking} onClick={() => setUnlinkRequest(null)}>Cancel</button>
+        <button type="submit" className="button danger-button" disabled={unlinking}>{unlinking ? "Removing…" : "Remove link"}</button>
+      </>}>
+      <p className="codex-unlink-title">{sessionTitle(unlinkRequest.record)}</p>
+    </Modal>}
+  </div>;
+}

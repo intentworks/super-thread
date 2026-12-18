@@ -1,0 +1,209 @@
+name: macOS Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing stable version tag (for example v0.2.0)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+      commit: ${{ steps.version.outputs.commit }}
+    steps:
+      - name: Validate tag format
+        id: tag
+        env:
+          TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+        run: |
+          if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Expected a stable version tag in the form vX.Y.Z."
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event_name == 'push' && github.sha || format('refs/tags/{0}', steps.tag.outputs.tag) }}
+          persist-credentials: false
+      - name: Verify version
+        id: version
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          version=$(node --print 'require("./package.json").version')
+          if [[ "$TAG" != "v$version" ]]; then
+            echo "::error::Tag $TAG does not match package.json version $version."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: validate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    env:
+      ARCH: ${{ matrix.arch }}
+      VERSION: ${{ needs.validate.outputs.version }}
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      npm_config_electron_mirror: https://github.com/electron/electron/releases/download/
+      npm_config_registry: https://registry.npmjs.org/
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.validate.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/setup-python@v6
+        id: python
+        with:
+          # The locked node-gyp 9 requires distutils, which Python 3.12 removed.
+          python-version: '3.11'
+      - name: Install locked dependencies from npm
+        env:
+          NODE_GYP_FORCE_PYTHON: ${{ steps.python.outputs.python-path }}
+        run: |
+          node --input-type=module <<'JS'
+          import { readFileSync, writeFileSync } from 'node:fs';
+          const lock = JSON.parse(readFileSync('package-lock.json', 'utf8'));
+          for (const entry of Object.values(lock.packages)) {
+            if (entry.resolved) {
+              entry.resolved = entry.resolved
+                .replace('https://registry.npmmirror.com/', 'https://registry.npmjs.org/')
+                .replace('https://mirrors.cloud.tencent.com/npm/', 'https://registry.npmjs.org/');
+            }
+          }
+          writeFileSync('package-lock.json', JSON.stringify(lock));
+          JS
+          node -e 'if (process.arch !== process.env.ARCH) process.exit(1)'
+          npm ci
+      - run: npm test
+      - run: npm run release -- "--$ARCH"
+        env:
+          NODE_GYP_FORCE_PYTHON: ${{ steps.python.outputs.python-path }}
+      - name: Verify macOS artifacts
+        run: |
+          bundle="dist/mac-$ARCH/Super Thread.app"
+          mach_arch="$ARCH"
+          if [[ "$ARCH" == x64 ]]; then
+            bundle="dist/mac/Super Thread.app"
+            mach_arch=x86_64
+          fi
+          pty="$bundle/Contents/Resources/app.asar.unpacked/node_modules/node-pty"
+          native="$pty/build/Release"
+          if [[ ! -f "$native/pty.node" ]]; then
+            native="$pty/prebuilds/darwin-$ARCH"
+          fi
+          codesign --verify --deep --strict "$bundle"
+          lipo "$bundle/Contents/MacOS/Super Thread" -verify_arch "$mach_arch"
+          lipo "$native/pty.node" -verify_arch "$mach_arch"
+          lipo "$native/spawn-helper" -verify_arch "$mach_arch"
+          hdiutil verify "dist/SuperThread-$VERSION-$ARCH.dmg"
+          unzip -tq "dist/SuperThread-$VERSION-$ARCH.zip"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: mac-${{ matrix.arch }}
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            dist/SuperThread-${{ needs.validate.outputs.version }}-${{ matrix.arch }}.dmg
+            dist/SuperThread-${{ needs.validate.outputs.version }}-${{ matrix.arch }}.zip
+
+  publish:
+    needs: [validate, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release-${{ needs.validate.outputs.tag }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: mac-*
+          merge-multiple: true
+          path: artifacts
+      - name: Publish complete release
+        working-directory: artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.validate.outputs.tag }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          COMMIT: ${{ needs.validate.outputs.commit }}
+        run: |
+          tag_object=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object)
+          while [[ "$(jq -r .type <<< "$tag_object")" == tag ]]; do
+            tag_sha=$(jq -r .sha <<< "$tag_object")
+            tag_object=$(gh api "repos/$GH_REPO/git/tags/$tag_sha" --jq .object)
+          done
+          if [[ "$(jq -r .type <<< "$tag_object")" != commit || "$(jq -r .sha <<< "$tag_object")" != "$COMMIT" ]]; then
+            echo "::error::Tag $TAG moved or no longer points to the built commit."
+            exit 1
+          fi
+
+          if ! release=$(gh release view "$TAG" --json apiUrl,isDraft); then
+            gh release create "$TAG" --verify-tag --draft --generate-notes --title "Super Thread $VERSION"
+            release=$(gh release view "$TAG" --json apiUrl,isDraft)
+          fi
+          if [[ "$(jq -r .isDraft <<< "$release")" != true ]]; then
+            echo "$TAG is already published."
+            exit 0
+          fi
+
+          api=$(jq -r .apiUrl <<< "$release")
+          release_assets() { gh api "$api/assets" --paginate | jq -s 'add // []'; }
+          asset_digest() {
+            jq -r --arg name "$1" '.[] | select(.name == $name and .state == "uploaded") | .digest // ""' <<< "$assets"
+          }
+
+          assets=$(release_assets)
+          : > SHA256SUMS
+          for arch in arm64 x64; do
+            for extension in dmg zip; do
+              asset="SuperThread-$VERSION-$arch.$extension"
+              test -s "$asset"
+              digest=$(asset_digest "$asset")
+              if [[ -z "$digest" ]]; then
+                gh release upload "$TAG" "$asset"
+                assets=$(release_assets)
+                digest=$(asset_digest "$asset")
+                if [[ "$digest" != "sha256:$(sha256sum "$asset" | cut -d ' ' -f 1)" ]]; then
+                  echo "::error::GitHub did not verify $asset."
+                  exit 1
+                fi
+              fi
+              [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+              printf '%s  %s\n' "${digest#sha256:}" "$asset" >> SHA256SUMS
+            done
+          done
+
+          checksum_digest=$(asset_digest SHA256SUMS)
+          if [[ -z "$checksum_digest" ]]; then
+            gh release upload "$TAG" SHA256SUMS
+            assets=$(release_assets)
+            checksum_digest=$(asset_digest SHA256SUMS)
+          fi
+          [[ "$checksum_digest" == "sha256:$(sha256sum SHA256SUMS | cut -d ' ' -f 1)" ]]
+          gh api --method PATCH "$api" -F draft=false -f make_latest=legacy --silent

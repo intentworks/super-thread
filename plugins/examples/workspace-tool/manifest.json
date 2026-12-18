@@ -1,0 +1,13 @@
+{
+  "id": "example.workspace-tool",
+  "name": "Workspace Text Tool",
+  "version": "1.0.0",
+  "apiVersion": 2,
+  "main": "index.html",
+  "display": "tab",
+  "permissions": ["files.read", "files.write", "network", "terminal.input", "storage"],
+  "env": [
+    { "key": "API_URL", "label": "JSON API URL" },
+    { "key": "API_KEY", "label": "API key", "secret": true }
+  ]
+}
