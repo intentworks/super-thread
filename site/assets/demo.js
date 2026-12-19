@@ -55,3 +55,33 @@ if (navigator.clipboard?.writeText) {
     reset = setTimeout(() => { label.textContent = initial }, 2400)
   })
 }
+
+// Keep navigation and the demo independent of third-party script availability.
+document.addEventListener('click', event => {
+  const target = event.target.closest('a, [data-thread], [data-workspace]')
+  if (!target || !window.umami?.track) return
+  const repo = 'https://github.com/intentworks/super-thread'
+  let name
+  if (target.dataset.thread) name = 'demo_thread'
+  else if (target.dataset.workspace) name = 'demo_workspace'
+  else if (target.hasAttribute('data-star')) name = 'star_click'
+  else if (target.href === repo) name = 'github_click'
+  else if (target.href === repo + '/releases') name = 'download_click'
+  else if (target.hreflang) name = 'language_switch'
+  else if (target.href === repo + '#quick-start') name = 'quick_start_click'
+  else if (target.href?.startsWith(repo + '/blob/main/docs/')) name = 'docs_click'
+  if (!name) return
+  const data = { language: document.documentElement.lang }
+  if (target.matches('button')) data.selection = target.dataset.thread || target.dataset.workspace
+  else {
+    data.placement = target.closest('nav, footer')?.localName ||
+      (target.closest('.hero') ? 'hero' : 'install')
+    if (target.hreflang) data.selection = target.hreflang
+    if (name === 'docs_click') data.selection = target.pathname.split('/').pop()
+  }
+  try {
+    Promise.resolve(window.umami.track(name, data)).catch(() => {})
+  } catch {
+    // A blocked tracker must not interfere with the page.
+  }
+})

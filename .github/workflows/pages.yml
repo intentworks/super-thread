@@ -29,6 +29,14 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/configure-pages@v5
+      - name: Configure SuperThread website analytics
+        env:
+          WEBSITE_ID: ${{ vars.UMAMI_WEBSITE_ID || 'ab0f3842-a428-41a8-87ff-8822384cf268' }}
+        run: |
+          if [[ "$WEBSITE_ID" != "off" ]]; then
+            [[ "$WEBSITE_ID" =~ ^[[:xdigit:]]{8}(-[[:xdigit:]]{4}){3}-[[:xdigit:]]{12}$ ]] || exit 1
+            sed -i "s|<!-- umami -->|<script async data-domains=\"intentworks.github.io\" src=\"https://cloud.umami.is/script.js\" data-website-id=\"$WEBSITE_ID\"></script>|" site/index.html site/zh-CN/index.html
+          fi
       - uses: actions/upload-pages-artifact@v4
         with:
           path: site
