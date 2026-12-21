@@ -1,3 +1,4 @@
+import { AgentButton } from "./PersonalAgent";
 import { desktopError } from "../desktop-error";
 import { useShallow } from "zustand/react/shallow";
 import { planNextThread } from "../work-thread-draft";
@@ -316,6 +317,7 @@ export function Sidebar({ snapshot }: { snapshot: AppSnapshot }): React.ReactNod
           <button type="button" className="sidebar-collapse" onClick={() => setSidebarCollapsed(true)} aria-label="Hide sidebar" title="Hide sidebar"><PanelLeftClose size={15} aria-hidden="true" /></button>
         </div>
       </div>
+      <AgentButton/>
       {sidebarView === "activity" ? <ActivityList snapshot={snapshot} /> : <>
       <div className="sidebar-tabs no-drag" role="tablist" aria-label="Sidebar content">
         {sidebarTabs.map((tab, index) => <button key={tab.id} ref={(node) => { tabRefs.current[index] = node; }} type="button" role="tab" id={`sidebar-tab-${tab.id}`} aria-selected={sidebarTab === tab.id} aria-controls={`sidebar-panel-${tab.id}`} title={tab.description} tabIndex={sidebarTab === tab.id ? 0 : -1} onClick={() => {

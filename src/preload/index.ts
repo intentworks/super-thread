@@ -1,12 +1,13 @@
 import type { WorkspaceShortcut } from "../shared/workspace-shortcuts";
 import { contextBridge, ipcRenderer } from "electron";
-import { channels, type DesktopBridge, type MenuAction, type WorkspaceFileDownloadProgress } from "../shared/contract";
+import { channels, type AgentProgress, type DesktopBridge, type MenuAction, type WorkspaceFileDownloadProgress } from "../shared/contract";
 import type { BrowserDownload, BrowserState, BrowserTab, TerminalOutput } from "../shared/domain";
 import { plugins } from "./plugins";
 
 import type { ReportFinishProgress, WorkThreadFinishProgress } from "../shared/work-thread-finish";
 
 let finishRequestId = 0;
+let agentRequestId = 0;
 
 async function withFinishProgress<T>(report: ReportFinishProgress | undefined, invoke: (id: number) => Promise<T>): Promise<T> {
   const id = ++finishRequestId;
@@ -23,6 +24,15 @@ async function withFinishProgress<T>(report: ReportFinishProgress | undefined, i
 
 const bridge: DesktopBridge = {
   plugins,
+  async personalAgent(request, onProgress) {
+    const id = ++agentRequestId;
+    const receive = (_event: Electron.IpcRendererEvent, token: number, progress: AgentProgress) => {
+      if (token === id) onProgress?.(progress);
+    };
+    if (onProgress) ipcRenderer.on(channels.agentProgress, receive);
+    try { return await ipcRenderer.invoke(channels.personalAgent, request, id); }
+    finally { ipcRenderer.removeListener(channels.agentProgress, receive); }
+  },
   inspectTerminalActivity: (input) => ipcRenderer.invoke(channels.inspectTerminalActivity, input),
   browserSnapshot: (id) => ipcRenderer.invoke(channels.browserSnapshot, id),
   browseWorkspaceFiles: (input) => ipcRenderer.invoke(channels.browseWorkspaceFiles, input),

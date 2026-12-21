@@ -58,12 +58,14 @@ export class ThreadContentService {
     return { status, content: thread.document ?? "", revision: thread.documentRevision ?? 0 };
   }
 
-  async createTodo(input: CreateTodoInput): Promise<void> {
+  async createTodo(input: CreateTodoInput): Promise<string> {
     const parsed = createTodoSchema.parse(input);
+    let createdId = "";
     await this.store.update((draft) => {
       const thread = parsed.workThreadId === undefined ? undefined : requireWorkThread(draft, parsed.workThreadId);
       const timestamp = now();
       const todo = newTodo(parsed, timestamp);
+      createdId = todo.id;
       if (thread) {
         if (thread.status === "finished") throw new Error("Reopen this finished work thread before adding a TODO.");
         (thread.todos ??= []).push(todo);
@@ -71,6 +73,7 @@ export class ThreadContentService {
       } else draft.standaloneTodos.push(todo);
     });
     this.changed();
+    return createdId;
   }
 
   async updateTodo(input: UpdateTodoInput): Promise<void> {

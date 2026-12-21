@@ -264,7 +264,7 @@ export class WorkspaceService extends EventEmitter {
   configureThread(raw: ConfigureThread) { return this.threads.configureThread(raw); }
   createWorkThread(input: CreateWorkThreadInput, threadId?: string) { return this.threads.createWorkThread(input, threadId); }
   listOpenWorkThreads(afterId = "") { return this.threads.listOpenWorkThreads(afterId); }
-  createPlannedWorkThreads(scope: CodexWorkThreadScope, raw: unknown, authorized: () => boolean) { return this.threads.createPlannedWorkThreads(scope, raw, authorized); }
+  createPlannedWorkThreads(scope: CodexWorkThreadScope | "personal-agent", raw: unknown, authorized: () => boolean) { return this.threads.createPlannedWorkThreads(scope, raw, authorized); }
   renameWorkThread(input: RenameWorkThreadInput) { return this.threads.renameWorkThread(input); }
   reorderWorkThreads(input: ReorderWorkThreadsInput) { return this.threads.reorderWorkThreads(input); }
   setWorkThreadPinned(input: SetWorkThreadPinnedInput) { return this.threads.setWorkThreadPinned(input); }

@@ -221,7 +221,7 @@ export function registerIpcHandlers(service: WorkspaceService, finishDocumentClo
     if (owner) finishDocumentClose(owner);
   });
   handle(channels.snapshot, () => service.snapshot());
-  handle(channels.createTodo, (_event, input) => service.createTodo(createTodoSchema.parse(input)));
+  handle(channels.createTodo, async (_event, input) => { await service.createTodo(createTodoSchema.parse(input)); });
   handle(channels.updateTodo, (_event, input) => service.updateTodo(updateTodoSchema.parse(input)));
   handle(channels.deleteTodo, (_event, input) => service.deleteTodo(todoTargetSchema.parse(input)));
   handle(channels.selectDirectory, async () => {

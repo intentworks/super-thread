@@ -1,4 +1,23 @@
 import type { AppSnapshot, CodexSessionIdentity, CodexSessionRecord } from "./domain";
+import { localTodoDate } from "./todos";
+
+export function codexSessionGroups(records: readonly CodexSessionRecord[]): Map<string | undefined, CodexSessionRecord[]> {
+  const timestamp = (record: CodexSessionRecord): number => {
+    const time = Date.parse(record.lastSeenAt);
+    return Number.isFinite(time) ? time : -Infinity;
+  };
+  const sorted = [...records].sort((a, b) => timestamp(b) - timestamp(a)
+    || a.projectId.localeCompare(b.projectId) || a.deviceId.localeCompare(b.deviceId) || a.codexSessionId.localeCompare(b.codexSessionId));
+  const groups = new Map<string | undefined, CodexSessionRecord[]>();
+  for (const record of sorted) {
+    const time = timestamp(record);
+    const day = Number.isFinite(time) ? localTodoDate(new Date(time)) : undefined;
+    const group = groups.get(day) ?? [];
+    group.push(record);
+    groups.set(day, group);
+  }
+  return groups;
+}
 
 export function sameCodexSession(a: CodexSessionIdentity, b: CodexSessionIdentity): boolean {
   return a.projectId === b.projectId && a.deviceId === b.deviceId && a.codexSessionId === b.codexSessionId;

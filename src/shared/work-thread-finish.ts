@@ -13,6 +13,8 @@ export interface WorkThreadCompletion {
   outcome: WorkThreadFinishOutcome;
   note: string;
   finishedAt: string;
+  /** Workspaces present at the start of this successful Finish. */
+  workspaceIds?: string[];
 }
 
 export interface FinishWorkThreadInput {

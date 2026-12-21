@@ -284,3 +284,40 @@ test("planning drafts are isolated by source thread and direction", async () => 
     for (const key of ["next:first", "previous:first", "next:second", "previous:second"] as const) store.setWorkThreadPlanDraft(key, null);
   }
 });
+
+test("Personal Agent remembers its own chat list width and visibility", () => {
+  const { partialize, merge } = useWorkbenchStore.persist.getOptions();
+  const initial = useWorkbenchStore.getInitialState();
+  const store = useWorkbenchStore.getState();
+  const before = store.sidebarWidth;
+  assert.equal(merge!({}, initial).chatListWidth, null);
+  store.setChatListWidth(100);
+  assert.equal(useWorkbenchStore.getState().chatListWidth, 184);
+  store.setChatListWidth(700);
+  assert.equal(useWorkbenchStore.getState().chatListWidth, 340);
+  store.setChatListWidth(264);
+  store.toggleChatList();
+  const restored = merge!(partialize!(useWorkbenchStore.getState()), initial);
+  assert.equal(restored.chatListWidth, 264);
+  assert.equal(restored.chatListCollapsed, true);
+  assert.equal(restored.sidebarWidth, before);
+  store.toggleChatList();
+  store.setChatListWidth(null);
+});
+
+test("chat list starts collapsed on launch while retaining its independent width", () => {
+  const initial = useWorkbenchStore.getInitialState();
+  const { merge, partialize } = useWorkbenchStore.persist.getOptions();
+  assert.equal(initial.chatListCollapsed, true);
+  assert.equal(merge!({ chatListCollapsed: false }, initial).chatListCollapsed, true);
+  useWorkbenchStore.setState({ chatListCollapsed: true });
+  useWorkbenchStore.getState().toggleChatList();
+  assert.equal(useWorkbenchStore.getState().chatListCollapsed, false);
+  useWorkbenchStore.getState().setChatListWidth(280);
+  const saved = partialize!(useWorkbenchStore.getState());
+  const restored = merge!(saved, initial);
+  assert.equal(restored.chatListCollapsed, true);
+  assert.equal(restored.chatListWidth, 280);
+  useWorkbenchStore.getState().toggleChatList();
+  useWorkbenchStore.getState().setChatListWidth(null);
+});

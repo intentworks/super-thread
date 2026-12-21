@@ -659,3 +659,295 @@ test("offline SSH checkout pauses before launching a local SSH client terminal",
   assert.equal(f.created.length, 0);
   assert.equal(service.snapshot().workspaces.length, 1);
 });
+
+test("Personal Agent plans require no source workspace, preview first and persist once", async t => {
+  const { PersonalAgent } = await import("../src/main/application/personal-agent");
+  const { service, root, store, created } = await fixture(t);
+  const home = join(root, "Agent Home");
+  let checks = 0;
+  const provider = {
+    async check() { if (!checks++) throw new Error("not installed"); return "codex-cli 1.0.0"; },
+    async reply(cwd: string, prompt: string) {
+      assert.equal(cwd, home);
+      assert.match(prompt, /Keep Doc/);
+      assert.match(prompt, /Prefer experiments/);
+      assert.ok(!prompt.includes(root));
+      if (prompt.includes("Stay in discussion")) return "Measure a baseline and compare results. Draft a preview?<ready/>";
+      return 'Draft<plan>{"threads":[{"key":"a","name":"Measure","content":"Collect baseline"},{"key":"b","predecessor":"a","name":"Compare","content":"Compare results","todos":[{"title":"Review"}]}]}</plan>';
+    }
+  };
+  const agent = new PersonalAgent(home, service, provider);
+  await assert.rejects(agent.request({action:"open"}), /not installed/);
+  await Promise.all([agent.request({action:"open"}),agent.request({action:"open"})]);
+  assert.equal(checks, 2);
+  await agent.request({action:"preferences", text:"Prefer experiments", language:"en"});
+  const summary = await agent.request({action:"send", text:"Plan a baseline measurement and compare results"});
+  assert.equal(summary.turns[0]?.plan, undefined);
+  const result = await agent.request({action:"send", text:"Yes, draft it"});
+  assert.equal(store.snapshot().workThreads.length, 1);
+  const apply = { action:"apply", id:result.turns[1]!.id, keys:["a","b"] };
+  await assert.rejects(agent.request({...apply,keys:["b"]}));
+  const applied = await agent.request(apply);
+  assert.deepEqual(applied.references?.map(r => r.type), ["work-thread", "work-thread", "todo"]);
+  assert.ok(applied.references?.every(r => r.id));
+  const restored = new PersonalAgent(home, service, provider);
+  assert.deepEqual((await restored.request({action:"open"})).turns[1]?.created, ["Measure","Compare"]);
+  const archived = await restored.request({action:"reset"});
+  assert.equal(archived.turns.length,0);
+  const resumed = await restored.request({action:"resume",id:result.chatId});
+  assert.equal(resumed.turns[0]?.question,"Plan a baseline measurement and compare results");
+  assert.equal(resumed.chatId,result.chatId);
+  assert.ok(resumed.chats?.some(chat => chat.id === archived.chatId));
+  const restarted = new PersonalAgent(home,service,provider);
+  assert.equal((await restarted.request({action:"open"})).chatId,resumed.chatId);
+  const blank = await restarted.request({action:"resume",id:archived.chatId});
+  assert.deepEqual(blank.turns,[]);
+  assert.equal((await restored.request({action:"resume",id:result.chatId})).turns[0]?.question,"Plan a baseline measurement and compare results");
+  await assert.rejects(restored.request({action:"resume",id:"../current"}));
+  await assert.rejects(restored.request(apply));
+  const [,a,b] = store.snapshot().workThreads;
+  assert.equal(a?.status, "planned");
+  assert.equal(a?.environment, undefined);
+  assert.equal(b?.plan?.predecessorId,a?.id);
+  assert.equal(b?.todos?.[0]?.title,"Review");
+  assert.equal(created.length,0);
+});
+
+test("Personal Agent renames and deletes independent chats, including legacy files", async t => {
+  const { PersonalAgent } = await import("../src/main/application/personal-agent");
+  const { service, root, store } = await fixture(t);
+  const home = join(root, "Chat list");
+  const dir = join(home, "conversations");
+  await mkdir(dir, {recursive:true});
+  await writeFile(join(dir, "current.json"), JSON.stringify([{question:"Existing", answer:"First"}]));
+  const provider = { async check() { return "codex"; }, async reply() { return "Reply"; } };
+  const agent = new PersonalAgent(home,service,provider);
+  const first = await agent.request({action:"open"});
+  assert.equal(first.chats?.[0]?.title,"Existing");
+  const second = await agent.request({action:"reset"});
+  assert.equal(second.chats?.length,2);
+  await assert.rejects(agent.request({action:"rename", id:first.chatId, title:"   "}));
+  await assert.rejects(agent.request({action:"delete", id:"../instructions.md"}));
+  const renamed = await agent.request({action:"rename", id:first.chatId, title:"  研究  "});
+  assert.equal(renamed.chatId,second.chatId);
+  assert.equal(renamed.chats?.find(c => c.id === first.chatId)?.title,"研究");
+  await agent.request({action:"resume", id:first.chatId});
+  const reply = await agent.request({action:"send", text:"Continue"});
+  assert.equal(reply.turns.length,2);
+  const restarted = new PersonalAgent(home,service,provider);
+  assert.equal((await restarted.request({action:"open"})).chats?.find(c => c.id === first.chatId)?.title,"研究");
+  const remaining = await restarted.request({action:"delete",id:second.chatId});
+  assert.equal(remaining.chatId,first.chatId);
+  assert.equal(remaining.chats?.length,1);
+  await assert.rejects(restarted.request({action:"resume",id:second.chatId}));
+  const third = await restarted.request({action:"reset"});
+  assert.equal((await restarted.request({action:"delete",id:third.chatId})).chatId,first.chatId);
+  const fresh = await restarted.request({action:"delete",id:first.chatId});
+  assert.notEqual(fresh.chatId,first.chatId);
+  assert.deepEqual(fresh.turns,[]);
+  assert.equal(fresh.chats?.length,1);
+  await assert.rejects(readFile(join(dir,"current.json")),/ENOENT/);
+  assert.equal(store.snapshot().workThreads.length,1);
+});
+
+test("Thread Agent keeps discussions independent, prioritizes the current thread and preserves global selection", async t => {
+  const { PersonalAgent } = await import("../src/main/application/personal-agent");
+  const { service, root, store } = await fixture(t);
+  await store.update(s => { s.workThreads.push({...thread(), id:"other", name:"Latency", document:"Reference latency data"}); });
+  const prompts: string[] = [];
+  const provider = {
+    async check() { return "codex"; },
+    async reply(_home:string, prompt:string) { prompts.push(prompt); return "A reply"; }
+  };
+  const home = join(root, "Thread conversations");
+  const agent = new PersonalAgent(home,service,provider);
+  const global = await agent.request({action:"open"});
+  const tab = {action:"open", threadId:"thread"};
+  const [opened, concurrent] = await Promise.all([agent.request(tab), agent.request(tab)]);
+  assert.equal(opened.chatId, concurrent.chatId);
+  assert.equal(opened.chats?.filter(c => c.threadId === "thread").length, 1);
+  assert.equal(opened.chats?.length, 2);
+  const first = await agent.request({action:"send", threadId:"thread", text:"Compare latency"});
+  assert.equal(first.chatId, opened.chatId);
+  assert.match(prompts[0]!, /"focus":"thread","details":\[\{"name":"Waiting for API"/);
+  assert.match(prompts[0]!, /Reference latency data/);
+  assert.equal(first.turns[0]?.focus,"Waiting for API");
+  const other = await agent.request({action:"send", threadId:"other", text:"What next?"});
+  assert.notEqual(other.chatId,first.chatId);
+  assert.doesNotMatch(prompts[1]!, /Compare latency/);
+  const restored = new PersonalAgent(home,service,provider);
+  const reopened = await restored.request(tab);
+  assert.equal(reopened.chatId,first.chatId);
+  assert.equal(reopened.turns[0]?.question,"Compare latency");
+  const main = await restored.request({action:"send", text:"Global question"});
+  assert.equal(main.chatId,global.chatId);
+  assert.equal(main.turns[0]?.focus,undefined);
+  assert.equal(main.chats?.length,3);
+  await store.update(s => { s.workThreads.find(t => t.id === "thread")!.name = "Renamed API"; });
+  await restored.request({action:"rename", id:first.chatId, title:"My discussion"});
+  await restored.request({action:"resume", id:first.chatId});
+  const continued = await restored.request({action:"send", text:"Continue from global"});
+  assert.equal(continued.turns.at(-1)?.focus, "Renamed API");
+  assert.match(prompts.at(-1)!, /"focus":"thread"/);
+  assert.equal((await restored.request(tab)).turns.length, 2);
+  const fresh = await restored.request({action:"reset"});
+  assert.equal(fresh.chats?.filter(c => c.threadId === "thread").length, 1);
+  assert.equal(fresh.chats?.find(c => c.id === fresh.chatId)?.threadId, undefined);
+  await restored.request({action:"delete",id:first.chatId});
+  const recreated = await restored.request(tab);
+  assert.equal(recreated.turns.length,0);
+  assert.notEqual(recreated.chatId,first.chatId);
+  assert.equal(recreated.chats?.filter(c => c.threadId === "thread").length, 1);
+  await assert.rejects(restored.request({action:"open",threadId:"missing"}),/no longer available/);
+});
+
+test("Personal Agent cancellation during setup or streaming leaves history unchanged", async t => {
+  const { PersonalAgent } = await import("../src/main/application/personal-agent");
+  const { service, root } = await fixture(t);
+  let replies = 0;
+  const agent = new PersonalAgent(join(root, "Agent Home"), service, {
+    async check() { return "codex-cli"; },
+    async reply(_home, _prompt, _signal, progress) {
+      replies++;
+      progress?.("partial");
+      return "late completion";
+    }
+  });
+  await agent.request({action: "open"});
+  const send = { action: "send", text: "Plan" };
+  const starting = agent.request(send);
+  agent.cancel();
+  await assert.rejects(starting, {name: "AbortError"});
+  assert.equal(replies, 0);
+  const previews: string[] = [];
+  await assert.rejects(agent.request(send, text => {
+    if (text.phase !== "writing") return;
+    previews.push(text.answer);
+    agent.cancel();
+  }), {name: "AbortError"});
+  assert.deepEqual(previews, ["partial"]);
+  assert.deepEqual((await agent.request({action:"open"})).turns, []);
+});
+
+test("Personal Agent shares the saved response language across chats and preserves legacy instructions", async t => {
+  const { PersonalAgent } = await import("../src/main/application/personal-agent");
+  const { service, root } = await fixture(t);
+  const home = join(root, "Preferences");
+  await mkdir(home);
+  await writeFile(join(home, "instructions.md"), "Be concise");
+  const prompts: string[] = [];
+  const provider = {
+    async check() { return "codex"; },
+    async reply(_home: string, prompt: string) {
+      prompts.push(prompt);
+      return "Draft<plan></plan>";
+    }
+  };
+  const agent = new PersonalAgent(home, service, provider);
+  const initial = await agent.request({action:"open"});
+  assert.equal(initial.language, "en");
+  assert.equal(initial.instructions, "Be concise");
+  await agent.request({action:"send", text:"你好"});
+  assert.match(prompts[0]!, /plan content in English/);
+  const preferences = {action:"preferences", text:initial.instructions};
+  await agent.request({...preferences, language:"zh"});
+  await assert.rejects(agent.request({...preferences, language:"fr"}));
+  const restarted = new PersonalAgent(home, service, provider);
+  const result = await restarted.request({action:"send", threadId:"thread", text:"Hello"});
+  assert.equal(result.language, "zh");
+  assert.equal(result.instructions, initial.instructions);
+  assert.match(prompts[1]!, /plan content in Simplified Chinese/);
+  assert.match(result.turns[0]!.answer, /具体变化/);
+});
+
+test("Personal Agent keeps clarification local to the chat and rejects premature previews", async t => {
+  const { PersonalAgent } = await import("../src/main/application/personal-agent");
+  const { service, root } = await fixture(t);
+  const home = join(root, "Clarification");
+  const premature = 'Draft<plan>{"threads":[{"key":"a","name":"Measure","content":"Baseline"}]}</plan>';
+  const replies = [premature, "What should change?", "Reduce startup to 2s. Draft it?<ready/>",
+    premature, "What target instead?", premature];
+  const modes: boolean[] = [];
+  const provider = {
+    async check() { return "codex"; },
+    async reply(_home: string, prompt: string) {
+      modes.push(prompt.includes("The last reply requested confirmation"));
+      return replies.shift()!;
+    }
+  };
+  const agent = new PersonalAgent(home, service, provider);
+  await agent.request({action:"open"});
+  const first = await agent.request({action:"send", text:"帮我规划启动优化"});
+  assert.match(first.turns[0]!.answer, /What concrete change/);
+  assert.equal(first.turns[0]?.plan, undefined);
+  await assert.rejects(agent.request({action:"apply", id:first.turns[0]!.id, keys:["a"]}));
+  await agent.request({action:"send", text:"Startup is slow"});
+  const summary = await agent.request({action:"send", text:"Get startup down to 2s"});
+  assert.equal(summary.turns.at(-1)?.answer, "Reduce startup to 2s. Draft it?");
+  const restarted = new PersonalAgent(home, service, provider);
+  const other = await restarted.request({action:"send", threadId:"thread", text:"Yes"});
+  assert.equal(other.turns[0]?.plan, undefined);
+  await restarted.request({action:"send", text:"Actually, change the target"});
+  const revised = await restarted.request({action:"send", text:"3s"});
+  assert.equal(revised.turns.at(-1)?.plan, undefined);
+  assert.deepEqual(modes, [false, false, false, false, true, false]);
+});
+
+test("Personal Agent forwards setup and hidden proposal progress through the shared bridge payload", async t => {
+  const { PersonalAgent } = await import("../src/main/application/personal-agent");
+  const { service, root } = await fixture(t);
+  const plan = '<plan>{"threads":[{"key":"a","name":"Measure","content":"Collect a baseline"}]}</plan>';
+  const agent = new PersonalAgent(join(root, "Progress Home"), service, {
+    async check() { return "codex-cli"; },
+    async reply(_home, prompt, _signal, progress, phase) {
+      if (prompt.includes("Stay in discussion")) return "Collect a baseline. Draft a preview?<ready/>";
+      phase?.("starting");
+      phase?.("connecting");
+      phase?.("thinking");
+      progress?.("Draft");
+      progress?.("Draft" + plan.slice(0, 20));
+      progress?.("Draft" + plan);
+      return "Draft" + plan;
+    }
+  });
+  await agent.request({action:"open"});
+  const updates: import("../src/shared/contract").AgentProgress[] = [];
+  await agent.request({action:"send", text:"Plan a baseline"});
+  const result = await agent.request({action:"send", text:"Yes"}, update => updates.push(update));
+  assert.deepEqual(updates.map(p => p.phase), ["preparing", "starting", "connecting", "thinking", "writing", "generating-plan", "generating-plan"]);
+  assert.deepEqual(updates.slice(4).map(p => p.answer), ["Draft", "Draft", "Draft"]);
+  assert.equal(result.turns.at(-1)?.plan?.threads[0]?.name, "Measure");
+  assert.equal(result.turns.at(-1)?.answer, "Draft");
+});
+
+test("Agent relations preserve entity IDs across restart, rename, completion and deletion", async t => {
+  const { PersonalAgent } = await import("../src/main/application/personal-agent");
+  const { agentRelations } = await import("../src/shared/agent-relations");
+  const { service, root, store } = await fixture(t);
+  const home = join(root, "Related Agent");
+  const provider = { async check() { return "codex"; }, async reply() { return "Reply"; } };
+  const agent = new PersonalAgent(home, service, provider);
+  const opened = await agent.request({action:"open", threadId:"thread"});
+  const captured = await agent.request({action:"captureTodo", chatId:opened.chatId, threadId:"thread", title:"Check API"});
+  assert.equal(captured.references?.length, 2);
+  await assert.rejects(agent.request({action:"captureTodo", chatId:opened.chatId, threadId:"other", title:"Wrong thread"}), /does not belong/);
+  const todoId = captured.references!.find(r => r.type === "todo")!.id;
+  await store.update(s => {
+    s.workThreads[0]!.name = "Renamed thread";
+    const todo = s.workThreads[0]!.todos!.find(t => t.id === todoId)!;
+    todo.title = "Renamed Todo";
+    todo.completedAt = new Date().toISOString();
+  });
+  const restored = await new PersonalAgent(home,service,provider).request({action:"open", threadId:"thread"});
+  const items = agentRelations([...restored.references!, ...restored.references!], service.snapshot());
+  assert.equal(items.length, 2);
+  assert.equal(items[0]!.title, "Renamed thread");
+  assert.equal(items[1]!.title, "Renamed Todo");
+  assert.equal(items[1]!.status, "completed");
+  await store.update(s => { s.workThreads[0]!.todos = []; });
+  assert.equal(agentRelations(restored.references!, service.snapshot())[1]!.available, false);
+  const fresh = await agent.request({action:"reset"});
+  assert.deepEqual(fresh.references, []);
+  await agent.request({action:"delete", id:opened.chatId});
+  assert.equal(service.snapshot().workThreads.length, 1);
+});

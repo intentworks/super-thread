@@ -1,3 +1,4 @@
+import { PersonalAgent } from "./application/personal-agent";
 import { BrowserRuntime } from "./runtime/browser-runtime";
 import { createFilePreviewPlugin, filePreviewProtocol } from "../../plugins/official/file-preview/main";
 import { app, BrowserWindow, dialog, nativeTheme, net, powerMonitor, protocol, safeStorage } from "electron";
@@ -72,6 +73,14 @@ app.whenReady().then(async () => {
     if (quitRequested) app.quit();
     else owner.close();
   }, browsers, plugins, pluginPages, pluginData, filePreview.fileForDownload);
+  const agent = new PersonalAgent(join(app.getPath("userData"), "personal-agent"), service);
+  handle(channels.personalAgent, (event, input, token) => {
+    if (!Number.isSafeInteger(token)) throw new Error("Invalid request ID.");
+    return agent.request(input, progress => {
+      if (!event.sender.isDestroyed()) event.sender.send(channels.agentProgress, token, progress);
+    });
+  });
+  app.once("will-quit", () => agent.cancel());
   filePreview.registerHandlers(handle);
   powerMonitor.on("suspend", () => service.suspendTunnels());
   powerMonitor.on("resume", () => service.reconnectTunnels());

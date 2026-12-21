@@ -94,16 +94,25 @@ for (const outcome of ["completed", "cancelled"] as const) {
     const note = "  收尾说明\n保留 <script>literal text</script>  ";
     await f.service.finishWorkThread({ ...f.input(), outcome, note });
     const thread = f.service.snapshot().workThreads[0]!;
-    assert.deepEqual(thread.completion, { outcome, note, finishedAt: thread.finishedAt });
+    assert.deepEqual(thread.completion, { outcome, note, finishedAt: thread.finishedAt, workspaceIds: ["one", "two", "main"] });
     assert.equal(thread.completion!.finishedAt, thread.updatedAt);
     assert.deepEqual((await new JsonStore(f.statePath).load()).workThreads[0]!.completion, thread.completion);
     await f.service.reopenWorkThread(f.threadId);
     await f.service.saveWorkThreadDocument({ id: f.threadId, baseRevision: 0, content: "New draft" });
     assert.deepEqual(f.service.snapshot().workThreads[0]!.completion, thread.completion);
     await f.service.finishWorkThread(f.input());
-    assert.deepEqual(f.service.snapshot().workThreads[0]!.completion, { outcome: "completed", note: "", finishedAt: f.service.snapshot().workThreads[0]!.finishedAt });
+    assert.deepEqual(f.service.snapshot().workThreads[0]!.completion, { outcome: "completed", note: "", finishedAt: f.service.snapshot().workThreads[0]!.finishedAt, workspaceIds: [] });
   });
 }
+
+test("Finish keeps earlier deletions in history outside the final workspace list", async () => {
+  const f = await fixture();
+  await f.service.deleteWorkspace("one");
+  await f.service.finishWorkThread(f.input());
+  const thread = (await new JsonStore(f.statePath).load()).workThreads[0]!;
+  assert.deepEqual(thread.completion?.workspaceIds, ["two", "main"]);
+  assert.deepEqual(thread.workspaceChanges?.map(record => record.workspaceId), ["one", "two", "main"]);
+});
 
 test("Pending does not infer a Finish outcome", async () => {
   const f = await fixture();
@@ -126,7 +135,7 @@ test("finish previews checks without mutation, deletes all owned workspaces and 
   assert.deepEqual(after.workThreads[0]!.projectIds, ["project"]);
   assert.deepEqual(after.workThreads[0]!.todos, before.workThreads[0]!.todos);
   assert.ok(after.workThreads[0]!.finishedAt);
-  assert.deepEqual(after.workThreads[0]!.completion, { outcome: "completed", note: "", finishedAt: after.workThreads[0]!.finishedAt });
+  assert.deepEqual(after.workThreads[0]!.completion, { outcome: "completed", note: "", finishedAt: after.workThreads[0]!.finishedAt, workspaceIds: ["one", "two", "main"] });
   assert.equal(after.workspaces.length + after.sessions.length + after.browserTabs.length + (after.pluginTabs?.length ?? 0), 0);
   assert.deepEqual(f.calls, [{ path: "/work/one", force: false, deviceId: "dev_local" }, { path: "/work/two", force: false, deviceId: "remote" }]);
   assert.deepEqual(f.killed, ["session-one", "session-two", "session-main"]);

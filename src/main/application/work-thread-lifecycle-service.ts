@@ -179,14 +179,16 @@ export class WorkThreadLifecycleService {
       .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   }
 
-  async createPlannedWorkThreads(scope: CodexWorkThreadScope, raw: unknown, authorized: () => boolean): Promise<CreatedPlannedWorkThread[]> {
+  async createPlannedWorkThreads(scope: CodexWorkThreadScope | "personal-agent", raw: unknown, authorized: () => boolean): Promise<CreatedPlannedWorkThread[]> {
     const { threads } = createPlannedWorkThreadsSchema.parse(raw);
     const created: CreatedPlannedWorkThread[] = [];
     await this.store.update((draft) => {
       if (!authorized()) throw new Error("WorkThread access expired.");
       const ids = new Map<string, string>();
       let checkoutIds: string[];
-      if ("workThreadId" in scope) {
+      if (scope === "personal-agent") {
+        checkoutIds = [];
+      } else if ("workThreadId" in scope) {
         const source = requireWorkThread(draft, scope.workThreadId);
         ids.set("current", source.id);
         checkoutIds = threadCheckouts(draft, source);
@@ -391,7 +393,7 @@ export class WorkThreadLifecycleService {
         if (thread.lastPending && !thread.lastPending.endedAt) thread.lastPending.endedAt = timestamp;
         delete thread.plan;
         Object.assign(thread, { status: "finished", finishedAt: timestamp, finishedAtEstimated: undefined, updatedAt: timestamp,
-          completion: { outcome: input.outcome, note: input.note, finishedAt: timestamp } });
+          completion: { outcome: input.outcome, note: input.note, finishedAt: timestamp, workspaceIds: input.workspaceIds } });
         // Commit completion and direct starts together, only after all cleanup succeeded.
         if (input.outcome === "completed") {
           for (const next of waitingThreads(draft.workThreads, thread.id)) {

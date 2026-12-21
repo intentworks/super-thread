@@ -2415,8 +2415,8 @@ input, textarea, [contenteditable="true"], .selectable {
   max-width: 840px;
   padding: var(--space-4);
 }
-.codex-project-group { min-width: 0; }
-.codex-project-group h2 {
+.codex-date-group { min-width: 0; }
+.codex-date-group h2 {
   margin: 0 0 var(--space-1);
   padding-inline: var(--space-2);
   color: var(--muted-foreground);
@@ -2426,8 +2426,8 @@ input, textarea, [contenteditable="true"], .selectable {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.codex-project-group ul { margin: 0; padding: 0; list-style: none; }
-.codex-project-group li { border-bottom: 1px solid var(--border); }
+.codex-date-group ul { margin: 0; padding: 0; list-style: none; }
+.codex-date-group li { border-bottom: 1px solid var(--border); }
 .codex-session-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -2883,6 +2883,9 @@ input, textarea, [contenteditable="true"], .selectable {
 .workspace-repository-commits summary { cursor: pointer; }
 .workspace-repository-commits ul { padding: 0; list-style: none; }
 .workspace-repository-commits li { margin: 6px 0; line-height: 1.5; }
+.commit-row { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.commit-row > :first-child { flex-shrink: 0; white-space: nowrap; }
+.commit-subject { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .commit-hash { background: transparent; color: var(--muted-foreground); padding: 0; border: 0; font-family: monospace; cursor: pointer; }
 .commit-hash:hover { color: var(--foreground); text-decoration: underline; }
 .live-comparison { margin: 0; overflow-wrap: anywhere; }
@@ -2897,6 +2900,9 @@ input, textarea, [contenteditable="true"], .selectable {
 .workspace-change-label.has-changes { color: var(--foreground); font-weight: var(--weight-medium); }
 .workspace-change-table summary { cursor: pointer; margin-top: 8px; }
 .workspace-change-table ul { padding-left: 18px; }
+.thread-change-history { min-width: 0; }
+.thread-change-history > summary { cursor: pointer; }
+.thread-change-history > .creation-workspace { margin-top: 16px; }
 .thread-changes-panel { flex: 1; min-height: 0; overflow: auto; display: grid; align-content: start; gap: 16px; padding: 16px; }
 
 .field {

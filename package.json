@@ -1,6 +1,6 @@
 {
   "name": "super-thread",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "private": true,
   "author": "SuperThread",
   "description": "A macOS-native workspace and persistent terminal manager",
@@ -17,10 +17,13 @@
     "release": "npm run build && electron-builder --mac dmg zip --publish never"
   },
   "dependencies": {
+    "@assistant-ui/react": "^0.15.42",
+    "@assistant-ui/react-streamdown": "^0.3.26",
     "@jitl/quickjs-singlefile-cjs-release-sync": "0.32.0",
     "@milkdown/crepe": "^7.22.2",
     "@milkdown/kit": "^7.22.2",
     "@radix-ui/react-dialog": "^1.1.15",
+    "@streamdown/cjk": "^1.0.7",
     "@tanstack/react-query": "^5.90.2",
     "@xterm/addon-fit": "^0.10.0",
     "@xterm/xterm": "^5.5.0",
@@ -32,6 +35,7 @@
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "sonner": "^2.0.7",
+    "streamdown": "^2.8.3",
     "zod": "^3.24.1",
     "zustand": "^5.0.2"
   },

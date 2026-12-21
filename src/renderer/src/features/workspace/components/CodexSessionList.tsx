@@ -1,6 +1,7 @@
 import type { AppSnapshot, CodexSessionRecord, WorkThread } from "@/shared/domain";
-import { codexResumeUnavailable } from "@/shared/codex-session";
-import { useId, useRef, useState } from "react";
+import { codexResumeUnavailable, codexSessionGroups } from "@/shared/codex-session";
+import { localTodoDate } from "@/shared/todos";
+import { useEffect, useId, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, Loader2, Terminal, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -10,8 +11,9 @@ import { Modal } from "./Modal";
 const recordKey = (record: CodexSessionRecord): string => JSON.stringify([record.projectId, record.deviceId, record.codexSessionId]);
 const sessionTitle = (record: CodexSessionRecord): string => record.sessionTitle || record.title || "Untitled session";
 
-function CodexSessionRow({ record, deviceName, unavailable, resuming, opening, onResume, onUnlink }: {
+function CodexSessionRow({ record, projectName, deviceName, unavailable, resuming, opening, onResume, onUnlink }: {
   record: CodexSessionRecord;
+  projectName: string;
   deviceName: string;
   unavailable?: string;
   resuming: boolean;
@@ -22,7 +24,7 @@ function CodexSessionRow({ record, deviceName, unavailable, resuming, opening, o
   const detailsId = useId();
   const [expanded, setExpanded] = useState(false);
   const title = sessionTitle(record);
-  const context = `${deviceName} · ${record.workspaceName}`;
+  const context = `${projectName} · ${deviceName} · ${record.workspaceName}`;
 
   return <li>
     <div className="codex-session-row">
@@ -50,6 +52,9 @@ function CodexSessionRow({ record, deviceName, unavailable, resuming, opening, o
     <div id={detailsId} hidden={!expanded} className="codex-session-details selectable">
       {unavailable && <p>{unavailable}</p>}
       <dl>
+        <dt>Project</dt><dd>{projectName}</dd>
+        <dt>Device</dt><dd>{deviceName}</dd>
+        <dt>Workspace</dt><dd>{record.workspaceName}</dd>
         <dt>Session ID</dt><dd><code>{record.codexSessionId}</code></dd>
         <dt>Directory</dt><dd><code>{record.cwd}</code></dd>
         <dt>First seen</dt><dd><time dateTime={record.firstSeenAt}>{new Date(record.firstSeenAt).toLocaleString()}</time></dd>
@@ -65,6 +70,13 @@ export function CodexSessionList({ thread, snapshot }: { thread: WorkThread; sna
   const [resuming, setResuming] = useState<string | null>(null);
   const [unlinkRequest, setUnlinkRequest] = useState<{ record: CodexSessionRecord; trigger: HTMLButtonElement } | null>(null);
   const [unlinking, setUnlinking] = useState(false);
+  const [clock, setClock] = useState(Date.now());
+  useEffect(() => {
+    const refresh = (): void => setClock(Date.now());
+    const timer = window.setInterval(refresh, 60_000);
+    window.addEventListener("focus", refresh);
+    return () => { window.clearInterval(timer); window.removeEventListener("focus", refresh); };
+  }, []);
   const linkInput = ({ projectId, deviceId, codexSessionId }: CodexSessionRecord) => ({ workThreadId: thread.id, projectId, deviceId, codexSessionId });
   const reportError = (cause: unknown): void => {
     toast.error(cause instanceof Error ? cause.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "") : String(cause));
@@ -103,19 +115,15 @@ export function CodexSessionList({ thread, snapshot }: { thread: WorkThread; sna
       setUnlinking(false);
     }
   };
-  const groups = new Map<string, CodexSessionRecord[]>();
-  for (const session of thread.codexSessions ?? []) {
-    const group = groups.get(session.projectId) ?? [];
-    group.push(session);
-    groups.set(session.projectId, group);
-  }
+  const groups = codexSessionGroups(thread.codexSessions ?? []);
+  const today = localTodoDate(new Date(clock));
   return <div className="codex-session-list">
     {!groups.size && <p className="creation-note">No linked Codex sessions. To start recording, enable it in Devices and run Codex in a new terminal in this work thread.</p>}
-    {[...groups].map(([projectId, records]) => {
-      const name = snapshot.projects.find((item) => item.id === projectId)?.name ?? records[0]!.projectName;
-      return <section key={projectId} className="codex-project-group" aria-label={`${name} Codex sessions`}>
-        <h2 title={name}>{name}</h2>
-        <ul>{records.sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt)).map((record) => <CodexSessionRow key={recordKey(record)}
+    {[...groups].map(([day, records]) => {
+      return <section key={day ?? "undated"} className="codex-date-group" aria-label={`${day ?? "Unknown date"} Codex sessions`}>
+        <h2>{day ? <><time dateTime={day}>{day}</time>{day === today && " · Today"}</> : "Unknown recording date"}</h2>
+        <ul>{records.map((record) => <CodexSessionRow key={recordKey(record)}
+          projectName={snapshot.projects.find((project) => project.id === record.projectId)?.name ?? record.projectName}
           record={record} deviceName={snapshot.devices.find((device) => device.id === record.deviceId)?.name ?? record.deviceName}
           unavailable={codexResumeUnavailable(snapshot, thread.id, record)} resuming={resuming !== null} opening={resuming === recordKey(record)}
           onResume={() => void resume(record)} onUnlink={(trigger) => setUnlinkRequest({ record, trigger })} />)}</ul>

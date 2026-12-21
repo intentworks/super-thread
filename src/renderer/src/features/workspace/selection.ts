@@ -25,7 +25,7 @@ export interface SelectableItem {
 }
 
 export function visibleWorkspaces(snapshot: AppSnapshot, scope: WorkspaceScope): Workspace[] {
-  if (scope.type === "onboarding" || scope.type === "all-todos" || scope.type === "all-projects" || scope.type === "all-work-threads" || scope.type === "all-devices") return [];
+  if (scope.type === "personal-agent" || scope.type === "onboarding" || scope.type === "all-todos" || scope.type === "all-projects" || scope.type === "all-work-threads" || scope.type === "all-devices") return [];
   const statuses = new Map(snapshot.workThreads.map(thread => [thread.id, thread.status]));
   return snapshot.workspaces.filter((workspace) => {
     if (workspace.workThreadId !== undefined) {

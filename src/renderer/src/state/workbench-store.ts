@@ -7,6 +7,7 @@ import { createJSONStorage, persist, type StateStorage } from "zustand/middlewar
 import type { Workspace } from "@/shared/domain";
 
 export type WorkspaceScope =
+  | { type: "personal-agent" }
   | { type: "onboarding" }
   | { type: "all-workspaces" }
   | { type: "all-projects" }
@@ -55,6 +56,10 @@ interface WorkbenchState {
   activeSessionIds: Record<string, string>;
   sidebarCollapsed: boolean;
   sidebarWidth: number;
+  chatListWidth: number | null;
+  chatListCollapsed: boolean;
+  setChatListWidth(width: number | null): void;
+  toggleChatList(): void;
   sidebarView: "workspace" | "activity";
   setSidebarView(view: "workspace" | "activity"): void;
   sidebarTab: SidebarTab;
@@ -75,6 +80,8 @@ interface WorkbenchState {
   configurationThreadId: string | null;
   workspaceDialogThreadId: string | null;
   setupProjectTarget: { projectId: string; deviceId: string } | null;
+  newAgentChatRequested: boolean;
+  showPersonalAgent(newAgentChatRequested?: boolean): void;
   showOnboarding(): void;
   showAllWorkspaces(): void;
   showAllProjects(): void;
@@ -130,6 +137,10 @@ export const useWorkbenchStore = create<WorkbenchState>()(
     activeSessionIds: {},
     sidebarCollapsed: false,
     sidebarWidth: 240,
+    chatListWidth: null,
+    chatListCollapsed: true,
+    setChatListWidth: width => set({ chatListWidth: width === null ? null : Math.max(184, Math.min(340, Math.round(width))) }),
+    toggleChatList: () => set(state => ({ chatListCollapsed: !state.chatListCollapsed })),
     sidebarView: "workspace",
     setSidebarView: (sidebarView) => set({ sidebarView }),
     sidebarTab: "workThreads",
@@ -150,6 +161,11 @@ export const useWorkbenchStore = create<WorkbenchState>()(
     openFinishWorkThread: (finishThreadId) => set({ dialog: "finishThread", finishThreadId }),
     configurationThreadId: null,
     workspaceDialogThreadId: null,
+    newAgentChatRequested: false,
+    showPersonalAgent: (newAgentChatRequested = false) => set({
+      newAgentChatRequested,
+      scope: { type: "personal-agent" }, activeWorkspaceId: null, workThreadFilter: null, projectFilter: null
+    }),
     showOnboarding: () => { useOnboardingStore.getState().setDialog(null); set({ scope: { type: "onboarding" }, activeWorkspaceId: null, dialog: null, settingsOpen: false }); },
     showAllWorkspaces: () => set({ scope: { type: "all-workspaces" }, projectFilter: null, workThreadFilter: null, activeWorkspaceId: null }),
     showAllProjects: () => set({ scope: { type: "all-projects" }, projectFilter: null, workThreadFilter: null, activeWorkspaceId: null }),
@@ -195,7 +211,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
     name: "superthread-workbench",
     storage: createJSONStorage(() => typeof window === "undefined" ? memoryStorage : window.localStorage),
     merge: (persisted, current) => {
-      const { collapsedSidebarSections: _legacySections, workThreadType: _legacyThreadType, ...saved } = (persisted ?? {}) as Partial<WorkbenchState> & { collapsedSidebarSections?: unknown; workThreadType?: unknown };
+      const { collapsedSidebarSections: _legacySections, workThreadType: _legacyThreadType, chatListCollapsed: _legacyChatListCollapsed, ...saved } = (persisted ?? {}) as Partial<WorkbenchState> & { collapsedSidebarSections?: unknown; workThreadType?: unknown };
       return { ...current, ...saved, sidebarView: saved.sidebarView === "activity" ? "activity" : "workspace", sidebarTab: saved.sidebarTab === "workspaces" ? "workspaces" : "workThreads", confirmPauseOnPlanPrevious: saved.confirmPauseOnPlanPrevious !== false };
     },
     partialize: (state) => ({
@@ -207,6 +223,7 @@ export const useWorkbenchStore = create<WorkbenchState>()(
       activeSessionIds: state.activeSessionIds,
       sidebarCollapsed: state.sidebarCollapsed,
       sidebarWidth: state.sidebarWidth,
+      chatListWidth: state.chatListWidth,
       sidebarView: state.sidebarView,
       sidebarTab: state.sidebarTab,
       workspaceDocumentCollapsed: state.workspaceDocumentCollapsed,

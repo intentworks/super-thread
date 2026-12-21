@@ -53,7 +53,56 @@ import type {
   UpdateRemoteDeviceInput
 } from "./domain";
 
+export const agentPreferences = z.object({
+  text: z.string().max(8000),
+  language: z.enum(["en", "zh"])
+});
+export type AgentLanguage = z.infer<typeof agentPreferences>["language"];
+
+export const agentRequest = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("open"), threadId: z.string().min(1).optional() }),
+  z.object({ action: z.literal("captureTodo"), chatId: z.string().uuid(), threadId: z.string().min(1), title: z.string().trim().min(1).max(500) }).strict(),
+  z.object({ action: z.literal("cancel") }),
+  z.object({ action: z.literal("installHelp") }),
+  z.object({ action: z.literal("reset") }),
+  z.object({ action: z.literal("resume"), id: z.string().uuid() }),
+  z.object({ action: z.literal("rename"), id: z.string().uuid(), title: z.string().trim().min(1).max(100) }).strict(),
+  z.object({ action: z.literal("delete"), id: z.string().uuid() }).strict(),
+  agentPreferences.extend({ action: z.literal("preferences") }),
+  z.object({ action: z.literal("apply"), threadId: z.string().min(1).optional(), id: z.string().uuid(), keys: z.array(z.string().max(64)).min(1).max(20) }),
+  z.object({ action: z.literal("send"), threadId: z.string().min(1).optional(), text: z.string().trim().min(1).max(16000) })
+]);
+export type AgentPhase = "preparing" | "starting" | "connecting" | "thinking" | "writing" | "generating-plan";
+export interface AgentProgress {
+  answer: string;
+  phase: AgentPhase;
+}
+export interface AgentTurn {
+  id: string;
+  question: string;
+  focus?: string;
+  answer: string;
+  plan?: z.infer<typeof createPlannedWorkThreadsSchema>;
+  created?: string[];
+}
+export interface AgentEntityReference {
+  type: "work-thread" | "todo";
+  id: string;
+  title: string;
+  workThreadId?: string;
+}
+export interface AgentState {
+  references?: AgentEntityReference[];
+  version: string;
+  instructions: string;
+  language: AgentLanguage;
+  turns: AgentTurn[];
+  chatId?: string;
+  chats?: {id: string; title: string; updated: number; threadId?: string}[];
+}
 export const channels = {
+  personalAgent: "personal-agent:request",
+  agentProgress: "personal-agent:progress",
   browserSnapshot: "browser:snapshot",
   browseWorkspaceFiles: "workspace:files-browse",
   downloadWorkspaceFile: "workspace:file-download",
@@ -539,6 +588,7 @@ export interface WorkspaceFileDownloadProgress { requestId: string; bytesWritten
 export type MenuAction = "settings" | "new-work-thread" | "new-workspace" | "add-project" | "add-device" | "new-terminal" | "close-tab" | "reload-tab";
 
 export interface DesktopBridge {
+  personalAgent(request: z.infer<typeof agentRequest>, onProgress?: (progress: AgentProgress) => void): Promise<AgentState>;
   plugins: import("./plugins/contract").PluginBridge;
   inspectTerminalActivity(input: InspectTerminalActivityInput): Promise<TerminalProcessInspection[]>;
   browserSnapshot(id: string): Promise<string | null>;

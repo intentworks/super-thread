@@ -1,3 +1,5 @@
+import { AgentSlot } from "./PersonalAgent";
+import { AgentMenu, type MenuAnchor } from "./AgentMenu";
 import { openConfiguration, WorkspaceSetupStatus } from "./ThreadEnvironment";
 import { planNextThread } from "../work-thread-draft";
 import { waitingThreads } from "@/shared/work-thread-plan";
@@ -6,8 +8,8 @@ import { WorkThreadOpenButton } from "./WorkThreadOpenButton";
 import { WorkThreadAge } from "./WorkThreadAge";
 import { TodoHistoryButton, TodoList } from "./TodoList";
 import { MarkdownEditor } from "./MarkdownEditor";
-import { ArrowLeft, CalendarMinus, CalendarPlus, Pause, Check, CircleCheck, FileText, Loader2, Plus, Settings2, X } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore, type FocusEvent, type PointerEvent } from "react";
+import { Ellipsis, ArrowLeft, CalendarMinus, CalendarPlus, Pause, Check, CircleCheck, FileText, Loader2, Plus, Settings2, X } from "lucide-react";
+import { useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type FocusEvent, type PointerEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import type { AppSnapshot, WorkThread } from "@/shared/domain";
@@ -25,7 +27,10 @@ import { CodexSessionList } from "./CodexSessionList";
 
 const contentTabs = [
   { id: "document", label: "Document" },
-  { id: "todos", label: "Todos" },
+  { id: "agent", label: "Agent" },
+  { id: "todos", label: "Todos" }
+] as const;
+const secondaryTabs = [
   { id: "changes", label: "Changes" },
   { id: "codex", label: "Codex" }
 ] as const;
@@ -47,7 +52,13 @@ function positionHeaderTooltip(event: PointerEvent<HTMLElement> | FocusEvent<HTM
 }
 
 export function WorkThreadDocument({ thread, snapshot, onClose, backToList = false, autoFocus = Boolean(onClose) }: { thread: WorkThread; snapshot: AppSnapshot; onClose?: () => void; backToList?: boolean; autoFocus?: boolean }): React.ReactNode {
-  const [tab, setTab] = useState<(typeof contentTabs)[number]["id"]>("document");
+  const [tab, setTab] = useState<(typeof contentTabs | typeof secondaryTabs)[number]["id"]>("document");
+  const [more, setMore] = useState<MenuAnchor>();
+  const showAgent = useContext(AgentSlot);
+  const mountAgent = useCallback((node: HTMLDivElement | null) => {
+    showAgent(node ? {node, threadId: thread.id} : undefined);
+  }, [showAgent, thread.id]);
+  const secondary = secondaryTabs.find(item => item.id === tab);
   const [showTodoHistory, setShowTodoHistory] = useState(false);
   const [linkRequest, setLinkRequest] = useState<{ url: string; workspaceId: string } | null>(null);
   const [openingBrowser, setOpeningBrowser] = useState(false);
@@ -57,6 +68,7 @@ export function WorkThreadDocument({ thread, snapshot, onClose, backToList = fal
   const live = useBranchChanges(snapshot, thread.id, tab === "changes");
   const tabCounts = {
     document: undefined,
+    agent: undefined,
     todos: (thread.todos ?? []).filter((todo) => !todo.completedAt).length,
     changes: live.count,
     codex: thread.codexSessions?.length ?? 0
@@ -162,7 +174,7 @@ export function WorkThreadDocument({ thread, snapshot, onClose, backToList = fal
             const count = tabCounts[id];
             const text = count === undefined ? label : `${label} (${count})`;
             return <button key={id} type="button" role="tab" title={id === "document" ? "Markdown document" : text} aria-label={text}
-              tabIndex={tab === id ? 0 : -1} id={`${id}-tab-${thread.id}`} aria-controls={`${id}-panel-${thread.id}`}
+              tabIndex={tab === id || (secondary && id === "document") ? 0 : -1} id={`${id}-tab-${thread.id}`} aria-controls={`${id}-panel-${thread.id}`}
               aria-selected={tab === id} className={tab === id ? "active" : ""} onClick={() => {
                 if (id !== "document") void document.flush();
                 setTab(id);
@@ -171,6 +183,20 @@ export function WorkThreadDocument({ thread, snapshot, onClose, backToList = fal
             </button>;
           })}
         </div>
+        <button type="button" className={`icon-button thread-more ${secondary ? "selected" : ""}`} id={`more-tab-${thread.id}`}
+          aria-label="More thread views" aria-expanded={!!more} aria-haspopup="menu" title="Changes and Codex sessions"
+          onClick={e => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            setMore({x:rect.left, y:rect.bottom + 4, opener:e.currentTarget});
+          }}>
+          {secondary && <span>{secondary.label} ({tabCounts[secondary.id]})</span>}<Ellipsis size={15}/>
+        </button>
+        {more && <AgentMenu anchor={more} close={() => setMore(undefined)}>
+          {secondaryTabs.map(({id,label}) => <button key={id} role="menuitemradio" aria-checked={tab === id}
+            onClick={() => { void document.flush(); setTab(id); setMore(undefined); more.opener.focus(); }}>
+            {label} ({tabCounts[id]}) {tab === id && <Check size={14}/>}
+          </button>)}
+        </AgentMenu>}
       </div>
       {state.status === "conflict" && <div className="document-save-error no-drag"><span role="alert">The saved document changed. Your draft is still in the editor.</span>
         <details><summary>Review saved version</summary><pre className="document-conflict-preview">{state.savedVersion?.content || "(Empty document)"}</pre>
@@ -202,24 +228,20 @@ export function WorkThreadDocument({ thread, snapshot, onClose, backToList = fal
       }}>
         <MarkdownEditor key={thread.id} document={document} autoFocus={autoFocus} />
       </section>
+      {tab === "agent" && <div className="thread-agent no-drag" role="tabpanel" id={`agent-panel-${thread.id}`}
+        aria-labelledby={`agent-tab-${thread.id}`} ref={mountAgent}/>}
       {tab === "todos" && <div className="thread-todos-panel" role="tabpanel" id={`todos-panel-${thread.id}`} aria-labelledby={`todos-tab-${thread.id}`}>
         <div className="thread-todos-history">
           <TodoHistoryButton showHistory={showTodoHistory} onClick={() => setShowTodoHistory((visible) => !visible)} />
         </div>
         <TodoList thread={thread} showHistory={showTodoHistory} />
       </div>}
-      {tab === "changes" && <div className="thread-changes-panel no-drag" role="tabpanel" id={`changes-panel-${thread.id}`} aria-labelledby={`changes-tab-${thread.id}`}>
+      {tab === "changes" && <div className="thread-changes-panel no-drag" role="tabpanel" id={`changes-panel-${thread.id}`} aria-labelledby={`more-tab-${thread.id}`}>
         {live.panel}
-        {thread.workspaceChanges?.length ? <strong>History</strong> : !live.panel && <p className="creation-note">No workspace changes yet.</p>}
-        {[...(thread.workspaceChanges ?? [])].reverse().map((record) => <section key={record.workspaceId} className="creation-workspace">
-          <div className="creation-workspace-heading"><strong>{record.name}</strong><span>{record.outcome === "deleted" ? "Deleted" : record.outcome === "failed" ? "Deletion failed" : "Result unconfirmed"}</span></div>
-          <p>{record.projectName} · {record.deviceName}</p>
-          {record.error && <p className="creation-error">{record.error}</p>}
-          <WorkspaceChangeDetails inspection={record} inline />
-          <button type="button" className="button" onClick={() => appendSummary(record)}>Add summary to Doc</button>
-        </section>)}
+        <SavedChanges key={thread.id + thread.status} thread={thread} appendSummary={appendSummary} />
+        {!live.panel && !thread.workspaceChanges?.length && <p className="creation-note">No workspace changes yet.</p>}
       </div>}
-      {tab === "codex" && <div className="codex-sessions-panel no-drag" role="tabpanel" id={`codex-panel-${thread.id}`} aria-labelledby={`codex-tab-${thread.id}`}><CodexSessionList thread={thread} snapshot={snapshot} /></div>}
+      {tab === "codex" && <div className="codex-sessions-panel no-drag" role="tabpanel" id={`codex-panel-${thread.id}`} aria-labelledby={`more-tab-${thread.id}`}><CodexSessionList thread={thread} snapshot={snapshot} /></div>}
       {linkRequest && <div onKeyDown={(event) => event.stopPropagation()}>
         <Modal open title="Open link in Browser" description="Choose a workspace for this link." busy={openingBrowser}
           submitLabel="Open" submitDisabled={!browserWorkspaces.some((workspace) => workspace.id === linkRequest.workspaceId)}
@@ -235,4 +257,30 @@ export function WorkThreadDocument({ thread, snapshot, onClose, backToList = fal
       </div>}
     </section>
   );
+}
+
+function SavedChanges({ thread, appendSummary }: { thread: WorkThread; appendSummary: (record: WorkspaceChangeRecord) => void }) {
+  if (!thread.workspaceChanges?.length) return null;
+  const finalIds = new Set(thread.status === "finished" ? thread.completion?.workspaceIds : []);
+  const atFinish: WorkspaceChangeRecord[] = [];
+  const history: WorkspaceChangeRecord[] = [];
+  for (const record of [...thread.workspaceChanges].reverse()) {
+    (finalIds.has(record.workspaceId) ? atFinish : history).push(record);
+  }
+
+  const renderRecord = (record: WorkspaceChangeRecord) => <section key={record.workspaceId} className="creation-workspace">
+    <div className="creation-workspace-heading"><strong>{record.name}</strong><span>{record.outcome === "deleted" ? "Deleted" : record.outcome === "failed" ? "Deletion failed" : "Result unconfirmed"}</span></div>
+    <p>{record.projectName} · {record.deviceName}</p>
+    {record.error && <p className="creation-error">{record.error}</p>}
+    <WorkspaceChangeDetails inspection={record} inline />
+    <button type="button" className="button" onClick={() => appendSummary(record)}>Add summary to Doc</button>
+  </section>;
+
+  return <>
+    {atFinish.length > 0 && <><strong>Workspaces at Finish</strong>{atFinish.map(renderRecord)}</>}
+    {history.length > 0 && <details className="thread-change-history">
+      <summary><strong>History ({history.length})</strong></summary>
+      {history.map(renderRecord)}
+    </details>}
+  </>;
 }

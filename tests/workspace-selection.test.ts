@@ -156,7 +156,7 @@ test("workbench resolves the overview, project fallback and thread document inde
   assert.deepEqual(resolveWorkspacePage(snapshot, scope, null), { type: "document", thread });
   assert.deepEqual(resolveWorkspacePage(snapshot, scope, "deleted"), { type: "workspace", workspace: first, thread });
   assert.deepEqual(resolveWorkspacePage(snapshot, scope, "two"), { type: "workspace", workspace: second, thread });
-  for (const type of ["all-projects", "all-work-threads", "all-devices", "all-todos", "onboarding"] as const) {
+  for (const type of ["all-projects", "all-work-threads", "all-devices", "all-todos", "personal-agent", "onboarding"] as const) {
     assert.deepEqual(resolveWorkspacePage(snapshot, { type }, "two"), { type });
   }
 });

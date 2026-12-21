@@ -11,8 +11,9 @@ export function CommitList({ repository, inline }: { repository: RepositoryCommi
   const list = <>
     {!comparison && <p className="creation-note">Saved history since the workspace starting point.</p>}
     {!inline && <p className="creation-note selectable">{comparison?.baseCommit && <>Base <code>{comparison.baseCommit.slice(0, 12)}</code> · </>}HEAD <code>{currentCommit?.slice(0, 12) ?? "No commits yet"}</code></p>}
-    {commits.length ? <ul>{commits.map(({ hash, subject }) => <li key={hash} className="selectable">
-      <button type="button" className="commit-hash" title={`Copy ${hash}`} onClick={() => void copyHash(hash)}>{hash.slice(0, 12)}</button> {subject}
+    {commits.length ? <ul>{commits.map(({ hash, subject }) => <li key={hash} className="commit-row selectable">
+      <button type="button" className="commit-hash" title={`Copy ${hash}`} onClick={() => void copyHash(hash)}>{hash.slice(0, 12)}</button>
+      <span className="commit-subject" title={subject}>{subject}</span>
     </li>)}</ul> : <p>{comparison ? "No commits ahead of base." : warning ? "No commits could be identified for this range." : "No commits since starting point."}</p>}
   </>;
   return <>
@@ -61,7 +62,7 @@ function SubmoduleDetails({ changes, collapsed }: { changes: WorkspaceChangeInsp
           {sub.warning && <p className="workspace-change-warning">{sub.warning}</p>}
           {Boolean(sub.files?.length || sub.commits?.length) && <details><summary>Files and commits</summary>
             {Boolean(sub.files?.length) && <><p>Files with changes</p><ul>{sub.files!.map((file) => <li key={file} className="selectable">{file}</li>)}</ul></>}
-            {Boolean(sub.commits?.length) && <><p>Commits since starting point</p><ul>{sub.commits!.map((commit) => <li key={commit.hash} className="selectable"><code>{commit.hash.slice(0, 12)}</code> {commit.subject}</li>)}</ul></>}
+            {Boolean(sub.commits?.length) && <><p>Commits since starting point</p><ul>{sub.commits!.map((commit) => <li key={commit.hash} className="commit-row selectable"><code>{commit.hash.slice(0, 12)}</code><span className="commit-subject" title={commit.subject}>{commit.subject}</span></li>)}</ul></>}
             {sub.detailsTruncated && <p className="creation-note">Details truncated; warnings and totals still apply.</p>}
           </details>}
         </td>
