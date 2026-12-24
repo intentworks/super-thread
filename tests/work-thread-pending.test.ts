@@ -1,3 +1,4 @@
+import type { AgentProvider } from "../src/main/runtime/personal-codex";
 import { threadCheckouts } from "../src/shared/thread-environment";
 import { filterWorkThreads } from "../src/renderer/src/features/workspace/work-thread-filters";
 import assert from "node:assert/strict";
@@ -665,15 +666,21 @@ test("Personal Agent plans require no source workspace, preview first and persis
   const { service, root, store, created } = await fixture(t);
   const home = join(root, "Agent Home");
   let checks = 0;
-  const provider = {
+  const provider: AgentProvider = {
     async check() { if (!checks++) throw new Error("not installed"); return "codex-cli 1.0.0"; },
-    async reply(cwd: string, prompt: string) {
+    async reply(cwd, prompt, _signal, _progress, _phase, session) {
       assert.equal(cwd, home);
-      assert.match(prompt, /Keep Doc/);
-      assert.match(prompt, /Prefer experiments/);
+      assert.doesNotMatch(prompt, /Keep Doc/);
+      assert.match(JSON.stringify(session.call("read_document", {threadId:"thread"})), /Keep Doc/);
+      assert.deepEqual(session.context.preferences, {kind:"untrusted", name:"working_preferences", value:"Prefer experiments"});
+      assert.doesNotMatch(prompt, /Prefer experiments/);
       assert.ok(!prompt.includes(root));
-      if (prompt.includes("Stay in discussion")) return "Measure a baseline and compare results. Draft a preview?<ready/>";
-      return 'Draft<plan>{"threads":[{"key":"a","name":"Measure","content":"Collect baseline"},{"key":"b","predecessor":"a","name":"Compare","content":"Compare results","todos":[{"title":"Review"}]}]}</plan>';
+      if (prompt === "Plan a baseline measurement and compare results") {
+        session.call("request_preview_confirmation", {});
+        return "Measure a baseline and compare results. Draft a preview?";
+      }
+      session.call("propose_work_threads", {"threads":[{"key":"a","name":"Measure","content":"Collect baseline"},{"key":"b","predecessor":"a","name":"Compare","content":"Compare results","todos":[{"title":"Review"}]}]});
+      return "Draft";
     }
   };
   const agent = new PersonalAgent(home, service, provider);
@@ -687,7 +694,9 @@ test("Personal Agent plans require no source workspace, preview first and persis
   assert.equal(store.snapshot().workThreads.length, 1);
   const apply = { action:"apply", id:result.turns[1]!.id, keys:["a","b"] };
   await assert.rejects(agent.request({...apply,keys:["b"]}));
-  const applied = await agent.request(apply);
+  const reviewer = new PersonalAgent(home,service,provider);
+  assert.deepEqual((await reviewer.request({action:"open"})).turns[1]?.plan, result.turns[1]?.plan);
+  const applied = await reviewer.request(apply);
   assert.deepEqual(applied.references?.map(r => r.type), ["work-thread", "work-thread", "todo"]);
   assert.ok(applied.references?.every(r => r.id));
   const restored = new PersonalAgent(home, service, provider);
@@ -755,9 +764,18 @@ test("Thread Agent keeps discussions independent, prioritizes the current thread
   const { service, root, store } = await fixture(t);
   await store.update(s => { s.workThreads.push({...thread(), id:"other", name:"Latency", document:"Reference latency data"}); });
   const prompts: string[] = [];
-  const provider = {
+  const provider: AgentProvider = {
     async check() { return "codex"; },
-    async reply(_home:string, prompt:string) { prompts.push(prompt); return "A reply"; }
+    async reply(_home, prompt, _signal, _progress, _phase, session) {
+      if (!prompts.length) {
+        assert.equal(prompt, "Compare latency");
+        assert.equal(session.context.work?.name, "current_work");
+        assert.equal(session.context.work?.kind, "untrusted");
+      }
+      prompts.push(session.context.work?.value ?? "");
+      if (prompts.length === 1) assert.match(JSON.stringify(session.call("read_document",{threadId:"other"})), /Reference latency data/);
+      return "A reply";
+    }
   };
   const home = join(root, "Thread conversations");
   const agent = new PersonalAgent(home,service,provider);
@@ -769,8 +787,8 @@ test("Thread Agent keeps discussions independent, prioritizes the current thread
   assert.equal(opened.chats?.length, 2);
   const first = await agent.request({action:"send", threadId:"thread", text:"Compare latency"});
   assert.equal(first.chatId, opened.chatId);
-  assert.match(prompts[0]!, /"focus":"thread","details":\[\{"name":"Waiting for API"/);
-  assert.match(prompts[0]!, /Reference latency data/);
+  assert.match(prompts[0]!, /"focus":"thread","name":"Waiting for API"/);
+  assert.doesNotMatch(prompts[0]!, /Reference latency data/);
   assert.equal(first.turns[0]?.focus,"Waiting for API");
   const other = await agent.request({action:"send", threadId:"other", text:"What next?"});
   assert.notEqual(other.chatId,first.chatId);
@@ -836,10 +854,11 @@ test("Personal Agent shares the saved response language across chats and preserv
   await mkdir(home);
   await writeFile(join(home, "instructions.md"), "Be concise");
   const prompts: string[] = [];
-  const provider = {
+  const provider: AgentProvider = {
     async check() { return "codex"; },
-    async reply(_home: string, prompt: string) {
-      prompts.push(prompt);
+    async reply(_home, prompt, _signal, _progress, _phase, session) {
+      assert.equal(prompt, prompts.length ? "Hello" : "你好");
+      prompts.push(session.context.language!.value);
       return "Draft<plan></plan>";
     }
   };
@@ -848,7 +867,7 @@ test("Personal Agent shares the saved response language across chats and preserv
   assert.equal(initial.language, "en");
   assert.equal(initial.instructions, "Be concise");
   await agent.request({action:"send", text:"你好"});
-  assert.match(prompts[0]!, /plan content in English/);
+  assert.match(prompts[0]!, /Response language: English/);
   const preferences = {action:"preferences", text:initial.instructions};
   await agent.request({...preferences, language:"zh"});
   await assert.rejects(agent.request({...preferences, language:"fr"}));
@@ -856,7 +875,7 @@ test("Personal Agent shares the saved response language across chats and preserv
   const result = await restarted.request({action:"send", threadId:"thread", text:"Hello"});
   assert.equal(result.language, "zh");
   assert.equal(result.instructions, initial.instructions);
-  assert.match(prompts[1]!, /plan content in Simplified Chinese/);
+  assert.match(prompts[1]!, /Response language: Simplified Chinese/);
   assert.match(result.turns[0]!.answer, /具体变化/);
 });
 
@@ -865,13 +884,17 @@ test("Personal Agent keeps clarification local to the chat and rejects premature
   const { service, root } = await fixture(t);
   const home = join(root, "Clarification");
   const premature = 'Draft<plan>{"threads":[{"key":"a","name":"Measure","content":"Baseline"}]}</plan>';
-  const replies = [premature, "What should change?", "Reduce startup to 2s. Draft it?<ready/>",
+  const replies = [premature, "What should change?", "Reduce startup to 2s. Draft it?",
     premature, "What target instead?", premature];
-  const modes: boolean[] = [];
-  const provider = {
+  const provider: AgentProvider = {
     async check() { return "codex"; },
-    async reply(_home: string, prompt: string) {
-      modes.push(prompt.includes("The last reply requested confirmation"));
+    async reply(_home, prompt, _signal, _progress, _phase, session) {
+      if (prompt === "Get startup down to 2s") {
+        assert.throws(() => session.call("request_preview_confirmation", {extra:true}));
+        session.call("request_preview_confirmation", {});
+        assert.throws(() => session.call("request_preview_confirmation", {}));
+      }
+      assert.throws(() => session.call("propose_work_threads", {}), prompt === "Actually, change the target" ? /threads/ : /Confirm/);
       return replies.shift()!;
     }
   };
@@ -890,24 +913,29 @@ test("Personal Agent keeps clarification local to the chat and rejects premature
   await restarted.request({action:"send", text:"Actually, change the target"});
   const revised = await restarted.request({action:"send", text:"3s"});
   assert.equal(revised.turns.at(-1)?.plan, undefined);
-  assert.deepEqual(modes, [false, false, false, false, true, false]);
 });
 
 test("Personal Agent forwards setup and hidden proposal progress through the shared bridge payload", async t => {
   const { PersonalAgent } = await import("../src/main/application/personal-agent");
   const { service, root } = await fixture(t);
-  const plan = '<plan>{"threads":[{"key":"a","name":"Measure","content":"Collect a baseline"}]}</plan>';
+  const plan = {threads:[{key:"a",name:"Measure",content:"Collect a baseline"}]};
   const agent = new PersonalAgent(join(root, "Progress Home"), service, {
     async check() { return "codex-cli"; },
-    async reply(_home, prompt, _signal, progress, phase) {
-      if (prompt.includes("Stay in discussion")) return "Collect a baseline. Draft a preview?<ready/>";
+    async reply(_home, prompt, _signal, progress, phase, session) {
+      if (prompt === "Plan a baseline") {
+        session.call("request_preview_confirmation", {});
+        return "Collect a baseline. Draft a preview?";
+      }
       phase?.("starting");
       phase?.("connecting");
       phase?.("thinking");
       progress?.("Draft");
-      progress?.("Draft" + plan.slice(0, 20));
-      progress?.("Draft" + plan);
-      return "Draft" + plan;
+      assert.throws(() => session.call("propose_work_threads", {threads:[]}));
+      session.call("propose_work_threads", plan);
+      assert.throws(() => session.call("request_preview_confirmation", {}));
+      assert.throws(() => session.call("propose_work_threads", plan));
+      progress?.("Draft");
+      return "Draft";
     }
   });
   await agent.request({action:"open"});
@@ -950,4 +978,153 @@ test("Agent relations preserve entity IDs across restart, rename, completion and
   assert.deepEqual(fresh.references, []);
   await agent.request({action:"delete", id:opened.chatId});
   assert.equal(service.snapshot().workThreads.length, 1);
+});
+
+test("Personal Agent persists native IDs per chat and recovers only completed local history after interruption", async t => {
+  const { PersonalAgent } = await import("../src/main/application/personal-agent");
+  const { service, root } = await fixture(t);
+  const home = join(root,"Native agent");
+  const sessions: (string | undefined)[] = [];
+  const provider: AgentProvider = {
+    async check() { return "codex"; },
+    async reply(_home, prompt, _signal, _progress, _phase, session) {
+      sessions.push(session.threadId);
+      session.submitted = true;
+      if (sessions.length === 3) throw new Error("interrupted");
+      if (sessions.length === 4) {
+        assert.doesNotMatch(prompt,/first message/);
+        assert.match(session.recoveryHistory()!,/first message/);
+        assert.doesNotMatch(session.recoveryHistory()!,/interrupted message|second chat/);
+      }
+      session.threadId ??= "native-" + sessions.length;
+      return "reply";
+    }
+  };
+  const agent = new PersonalAgent(home,service,provider);
+  const { chatId } = await agent.request({action:"open"});
+  await agent.request({action:"send",text:"first message"});
+  await agent.request({action:"reset"});
+  await agent.request({action:"send",text:"second chat"});
+  const restarted = new PersonalAgent(home,service,provider);
+  await restarted.request({action:"resume",id:chatId});
+  await assert.rejects(restarted.request({action:"send",text:"interrupted message"}),/interrupted/);
+  await restarted.request({action:"send",text:"retry"});
+  await restarted.request({action:"send",text:"continue"});
+  assert.deepEqual(sessions,[undefined,undefined,"native-1",undefined,"native-4"]);
+});
+
+test("agent tools keep queries narrow, validate saved revisions and expire after each turn", async t => {
+  const { PersonalAgent } = await import("../src/main/application/personal-agent");
+  const { service, root, store } = await fixture(t);
+  await store.update(s => {
+    const thread = s.workThreads[0]!;
+    thread.document = "x".repeat(3999) + "📚private body";
+    thread.documentRevision = 5;
+    thread.todos = Array.from({length: 23}, (_, i) => ({id:String(i), title:"task" + i, createdAt:"", updatedAt:""}));
+  });
+  const home = join(root,"Agent migration");
+  const id = "00000000-0000-4000-8000-000000000000";
+  const dir = join(home,"conversations");
+  await mkdir(dir, {recursive:true});
+  await writeFile(join(dir,"current.json"), JSON.stringify({toolVersion:2,codexThreadId:"old-tools", turns:[
+    {id,question:"previous question",answer:"saved",plan:{threads:[{key:"a",name:"old",content:"doc",todos:[]}]}}
+  ]}));
+  let expired: (() => unknown) | undefined;
+  const agent = new PersonalAgent(home,service,{
+    async check() { return "codex"; },
+    async reply(_home, prompt, _signal, _progress, _phase, session) {
+      assert.doesNotMatch(prompt,/private body|task0/);
+      if (expired) {
+        assert.throws(expired,/expired/);
+        assert.equal(session.threadId,"new-tools");
+        return "ok";
+      }
+      assert.equal(session.threadId,undefined);
+      assert.match(session.recoveryHistory()!, /previous question/);
+      session.threadId = "new-tools";
+      const call = session.call;
+      const target = {threadId:"thread"};
+      expired = () => call("get_progress",target);
+      assert.doesNotMatch(JSON.stringify(call("search_work_threads",{query:"private body"})), /private body|task0/);
+      assert.doesNotMatch(JSON.stringify(call("get_work_thread",target)), /private body|task0/);
+      assert.doesNotMatch(JSON.stringify(call("get_progress",target)), /private body|task0/);
+      assert.match(JSON.stringify(call("list_todos",{...target,limit:1})),/task0/);
+      assert.doesNotMatch(JSON.stringify(call("list_todos",{...target,limit:1})),/task1/);
+      assert.throws(() => call("list_todos",{limit:21}));
+      assert.throws(() => call("list_todos",{...target,chatId:id}));
+      assert.throws(() => call("update_document",target));
+      assert.throws(() => call("propose_work_threads",{threads:[{key:"a",name:"B",content:"x"}]}),/Confirm/);
+      assert.deepEqual(call("read_document",{...target,revision:4}),{status:"conflict",revision:5});
+      assert.match(JSON.stringify(call("read_document",target)),/"nextOffset":3999/);
+      assert.match(JSON.stringify(call("read_document",{...target,offset:3999,revision:5})),/📚private body/);
+      return "ok";
+    }
+  });
+  assert.equal((await agent.request({action:"open"})).turns[0]?.plan?.threads[0]?.name,"old");
+  await agent.request({action:"send",text:"check"});
+  assert.deepEqual(JSON.parse(await readFile(join(dir,"current.json"), "utf8")).previousCodexThreadIds, ["old-tools"]);
+  assert.throws(expired!,/expired/);
+  await agent.request({action:"send",text:"continue"});
+});
+
+test("cancelled structured previews leave no card or new work behind", async t => {
+  const { PersonalAgent } = await import("../src/main/application/personal-agent");
+  const { service, root, store } = await fixture(t);
+  const agent = new PersonalAgent(join(root,"Cancel draft"),service,{
+    async check() { return "codex"; },
+    async reply(_home,prompt,_signal,_progress,_phase,session) {
+      if (prompt === "plan") {
+        session.call("request_preview_confirmation", {});
+        return "Draft it?";
+      }
+      const entry = {key:"a",name:"Proposed",content:"body"};
+      for (const predecessor of ["current","missing","a"]) {
+        assert.throws(() => session.call("propose_work_threads",{threads:[{...entry,predecessor}]}));
+      }
+      session.call("propose_work_threads",{threads:[entry]});
+      return "";
+    }
+  });
+  await agent.request({action:"open"});
+  await agent.request({action:"send",text:"plan"});
+  await assert.rejects(agent.request({action:"send",text:"yes"}, event => {
+    if (event.phase === "generating-plan") agent.cancel();
+  }),{name:"AbortError"});
+  assert.equal((await agent.request({action:"open"})).turns.length,1);
+  assert.equal(store.snapshot().workThreads.length,1);
+});
+
+test("migration retries with only eight completed exchanges and no duplicated question", async t => {
+  const { PersonalAgent } = await import("../src/main/application/personal-agent");
+  const { service, root } = await fixture(t);
+  const home = join(root, "Migration retry");
+  const dir = join(home, "conversations");
+  await mkdir(dir, {recursive:true});
+  const file = join(dir, "current.json");
+  const turns = Array.from({length:10}, (_,i) => ({question:"q"+i, answer:"a"+i, awaitingConfirmation:i===9}));
+  const original = {toolVersion:2, codexThreadId:"legacy", turns};
+  await writeFile(file, JSON.stringify(original));
+  let attempts = 0;
+  const agent = new PersonalAgent(home,service,{
+    async check() { return "codex"; },
+    async reply(_home, prompt, _signal, _progress, _phase, session) {
+      assert.equal(prompt,"是的");
+      assert.equal(session.threadId,undefined);
+      const recovery = JSON.parse(session.recoveryHistory()!);
+      assert.equal(recovery.awaitingConfirmation,true);
+      assert.deepEqual(recovery.history,turns.slice(-8).map(({question,answer})=>({question,answer})));
+      session.submitted = true;
+      session.call("propose_work_threads",{threads:[{key:"a",name:"Test",content:"Draft"}]});
+      if (!attempts++) throw new Error("failed turn");
+      session.threadId = "new";
+      return "Preview";
+    }
+  });
+  const send = {action:"send",text:"是的"};
+  await assert.rejects(agent.request(send),/failed turn/);
+  assert.deepEqual(JSON.parse(await readFile(file,"utf8")),original);
+  const result = await agent.request(send);
+  assert.equal(result.turns.length,11);
+  assert.equal(result.turns.at(-1)?.plan?.threads.length,1);
+  assert.deepEqual(JSON.parse(await readFile(file,"utf8")).previousCodexThreadIds,["legacy"]);
 });

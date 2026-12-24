@@ -134,9 +134,19 @@ test("planning is available in confirmed Terminals while document access stays s
 test("the Codex relay waits through a cold tunnel and injects the authenticated MCP connection", async (context) => {
   const server = new SuperThreadMcp({
     read: () => ({ name: "Doc", content: "Bridge notes", revision: 0 }),
-    edit: async () => { throw new Error("Unexpected write"); },
+    edit: async (id, revision, edit, authorized) => {
+      assert.ok(authorized());
+      assert.equal(id, "work");
+      assert.deepEqual(edit, {kind:"append", markdown:"review"});
+      return {status: revision === 0 ? "saved" : "conflict", revision:1, content:"Bridge notes"};
+    },
     listWorkThreads: () => [],
-    createPlannedThreads: async () => { throw new Error("Unexpected creation"); }
+    createPlannedThreads: async (scope, raw, authorized) => {
+      assert.ok(authorized());
+      assert.deepEqual(scope, {workThreadId:"work"});
+      const {threads} = createPlannedWorkThreadsSchema.parse(raw);
+      return threads.map(({key,name}) => ({key,name,id:"new",status:"planned",predecessorId:null,activation:null,todoCount:0}));
+    }
   });
   await server.start();
   context.after(() => server.stop());
@@ -190,14 +200,22 @@ resumed_response = b'{"id":2,"result":{"thread":{"id":"codex-doc"}}}'
 assert relay.incoming(resumed_response) == resumed_response
 helper = b'{"id":3,"method":"thread/start","params":{"ephemeral":true}}'
 assert relay.outgoing(helper) == helper
-data = json.dumps({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read_document","arguments":{}}}).encode()
-request = urllib.request.Request(mcp["url"], data=data, headers=mcp["http_headers"])
-with urllib.request.urlopen(request) as opened:
-    payload = json.load(opened)
-assert json.loads(payload["result"]["content"][0]["text"])["markdown"] == "Bridge notes"
+def call(name, args, failed=False):
+    data = json.dumps({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":args}}).encode()
+    request = urllib.request.Request(mcp["url"], data=data, headers=mcp["http_headers"])
+    with urllib.request.urlopen(request) as opened:
+        payload = json.load(opened)["result"]
+    assert payload["isError"] == failed
+    return json.loads(payload["content"][0]["text"])
+assert call("read_document", {})["markdown"] == "Bridge notes"
+assert call("list_work_threads", {})["currentWorkThreadId"] == "work"
+edit = {"kind":"append","markdown":"review"}
+assert call("update_document", {"baseRevision":0,"edit":edit})["status"] == "saved"
+assert call("update_document", {"baseRevision":2,"edit":edit}, True)["status"] == "conflict"
+assert call("create_work_threads", {"threads":[{"key":"a","name":"Review","content":"Check"}]})["threads"][0]["name"] == "Review"
 print("DOCUMENT_RELAY_OK")
 `, helper, JSON.stringify(settings), JSON.stringify(other)], { timeout: 10_000 });
   assert.match(stdout, /DOCUMENT_RELAY_OK/);
   assert.equal(stderr, "");
-  assert.equal(connections, 7);
+  assert.equal(connections, 11);
 });

@@ -287,3 +287,57 @@ test("abort terminates a running plugin Worker", async () => {
   controller.abort();
   await assert.rejects(running, /cancelled/);
 });
+
+test("Agent command overrides and availability are scoped to the owning plugin and device", async t => {
+  const { manager } = await setup(t);
+  const plugins = manager();
+  const device = snapshot().devices[0]!;
+  const prefs = { pluginId: "superthread.agents", agentId: "feynman", enabled: true,
+    launch: "'/opt/My Tools/feynman' --profile 'test user'", install: "install-tool" };
+  device.agentSettings = [prefs];
+  const find = async () => (await plugins.listAgents(device)).find(agent => agent.id === "feynman")!;
+  const agent = await find();
+  assert.equal(agent.command, "/opt/My Tools/feynman");
+  assert.deepEqual(agent.args, ["--profile", "test user"]);
+  assert.equal(agent.check, "'/opt/My Tools/feynman' --version");
+  assert.equal(agent.installCommand, prefs.install);
+  assert.equal(agent.installCheck, agent.check);
+  prefs.enabled = false;
+  assert.equal((await find()).enabled, false);
+  assert.equal((await plugins.listAgents()).find(item => item.id === "feynman")?.enabled, true);
+  prefs.pluginId = "other";
+  assert.equal((await find()).command, "feynman");
+});
+
+test("Feynman installs with the platform's official shell installer", async t => {
+  const { store } = await setup(t);
+  const manager = new PluginManager(store, { execute: job => evaluatePlugin(job) }, id => pluginContext(snapshot(), id), () => {},
+    undefined, [], device => device?.type === "local" && (device as { platform?: string }).platform === "win32");
+  const windows = { ...snapshot().devices[0]!, type: "local" as const, platform: "win32" };
+  const remote = snapshot().devices[0]!;
+  assert.equal((await manager.listAgents(windows)).find(agent => agent.id === "feynman")?.installCommand,
+    "irm https://feynman.is/install.ps1 | iex");
+  assert.equal((await manager.listAgents(remote)).find(agent => agent.id === "feynman")?.installCommand,
+    "curl -fsSL https://feynman.is/install | bash");
+});
+
+test("custom Agent definitions follow the selected Device and retain their ID across edits", async t => {
+  const { manager } = await setup(t);
+  const plugins = manager();
+  const device = snapshot().devices[0]!;
+  const custom = { pluginId: "superthread.custom", agentId: "custom.12345678-1234-4321-abcd-123456789abc",
+    name: "My assistant", launch: "'/opt/Tool Box/demo' --profile test", install: "install-demo", enabled: true };
+  device.agentSettings = [custom];
+  const find = async () => (await plugins.listAgents(device)).find(item => item.id === custom.agentId);
+  const agent = await find();
+  assert.equal(agent?.check, "'/opt/Tool Box/demo' --version");
+  assert.deepEqual(agent?.args, ["--profile", "test"]);
+  assert.equal(agent?.installCommand, "install-demo");
+  assert.equal((await plugins.listAgents()).some(item => item.id === custom.agentId), false);
+  custom.name = "Changed";
+  custom.enabled = false;
+  assert.equal((await find())?.name, "Changed");
+  assert.equal((await find())?.enabled, false);
+  device.agentSettings = [];
+  assert.equal(await find(), undefined);
+});

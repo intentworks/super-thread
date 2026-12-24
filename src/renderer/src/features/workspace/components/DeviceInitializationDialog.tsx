@@ -5,6 +5,7 @@ import { desktopError } from "../desktop-error";
 import { Modal } from "./Modal";
 
 const stepLabels: Record<DeviceInitializationStep, string> = {
+  "windows-terminal": "Preparing the Windows terminal",
   connection: "Connecting to the device",
   terminal: "Preparing the terminal environment",
   skill: "Checking the built-in Codex skill",
@@ -32,6 +33,13 @@ export function useWorkspaceDeviceInitialization(workspaceId: string | undefined
   };
 }
 
+function InitializationStatus({ task, error, busy }: { task: string; error?: string; busy?: boolean }) {
+  return <div className="device-initialization-step" role={error ? "alert" : "status"}>
+    {error ? <AlertCircle size={17} aria-hidden="true" /> : busy && <LoaderCircle className="spinning" size={17} aria-hidden="true" />}
+    <div><strong>{task}</strong>{error && <p className="creation-error selectable">{error}</p>}</div>
+  </div>;
+}
+
 export function DeviceInitializationDialog({ workspace, device, step, error, retry, back }: {
   workspace: string;
   device?: string;
@@ -47,9 +55,26 @@ export function DeviceInitializationDialog({ workspace, device, step, error, ret
       <button type="button" className="button" onClick={back}>Back to Workspaces</button>
       <button type="button" className="button primary" onClick={retry}>Retry</button>
     </> : false}>
-    <div className="device-initialization-step" role={error ? "alert" : "status"}>
-      {error ? <AlertCircle size={17} aria-hidden="true" /> : <LoaderCircle className="spinning" size={17} aria-hidden="true" />}
-      <div><strong>{task}</strong>{error && <p className="creation-error selectable">{error}</p>}</div>
-    </div>
+    <InitializationStatus task={task} error={error} busy />
+  </Modal>;
+}
+
+export function WindowsStartup({ children }: { children: React.ReactNode }) {
+  const [phase, setPhase] = useState<"start" | "ready" | "error">("start");
+  const [error, setError] = useState<string>();
+  useEffect(() => {
+    if (phase !== "start") return;
+    let active = true;
+    void window.desktop.initializeWindowsTerminal().then(() => {
+      if (active) setPhase("ready");
+    }, reason => {
+      if (active) { setError(desktopError(reason)); setPhase("error"); }
+    });
+    return () => { active = false; };
+  }, [phase]);
+  if (phase === "ready") return <>{children}</>;
+  return <Modal open busy={phase === "start"} title={phase === "error" ? "Windows PowerShell could not start" : "Starting Windows PowerShell…"} onClose={() => {}}
+    footer={phase === "error" && <button type="button" className="button primary" onClick={() => { setError(undefined); setPhase("start"); }}>Retry</button>}>
+    <InitializationStatus task={phase === "start" ? "Preparing the Windows terminal" : "Windows PowerShell could not start"} error={error} busy={phase === "start"} />
   </Modal>;
 }

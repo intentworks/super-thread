@@ -7,6 +7,19 @@ const permissions = z.array(z.enum(["workspace.read", "input.markdown", "input.p
   .refine(values => new Set(values).size === values.length, "Duplicate permission");
 export type PluginPermission = z.infer<typeof permissions>[number];
 const actionSchema = z.object({ id: pluginId, title: label, uses: permissions.optional() }).strict();
+const agentInstallSchema = z.object({
+  command: z.string().trim().min(1).max(4096),
+  check: z.string().trim().min(1).max(4096),
+  source: z.string().url().max(2048).optional()
+}).strict();
+const agentSchema = z.object({
+  id: pluginId,
+  name: label,
+  command: z.string().trim().min(1).max(256),
+  args: z.array(z.string().max(256)).max(32).default([]),
+  check: z.string().trim().min(1).max(4096),
+  install: agentInstallSchema.optional()
+}).strict();
 export function actionPermissions(action: { uses?: PluginPermission[] }): readonly PluginPermission[] {
   return action.uses ?? ["workspace.read"];
 }
@@ -21,7 +34,9 @@ export const manifestSchema = z.object({
   permissions,
   contributes: z.object({
     workspaceActions: z.array(actionSchema).min(1).max(32)
-      .refine(actions => new Set(actions.map(action => action.id)).size === actions.length, "Duplicate action ID")
+      .refine(actions => new Set(actions.map(action => action.id)).size === actions.length, "Duplicate action ID"),
+    agents: z.array(agentSchema).max(16).default([])
+      .refine(agents => new Set(agents.map(agent => agent.id)).size === agents.length, "Duplicate agent ID")
   }).strict()
 }).strict().refine(manifest =>
   manifest.contributes.workspaceActions.every(action => actionPermissions(action).every(permission => manifest.permissions.includes(permission))),
@@ -57,11 +72,15 @@ export const pageManifestSchema = z.object({
     origins: z.array(pluginOrigin.refine(origin => origin.startsWith("https://"))).max(32)
       .refine(items => new Set(items).size === items.length)
   }).strict().optional()
-}).strict().refine(item => !item.network || item.permissions.includes("network"), "Declare the network permission to specify origins");
+}).strict().extend({
+  contributes: z.object({ agents: z.array(agentSchema).max(16).default([])
+    .refine(agents => new Set(agents.map(agent => agent.id)).size === agents.length, "Duplicate agent ID") }).strict().default({ agents: [] })
+}).refine(item => !item.network || item.permissions.includes("network"), "Declare the network permission to specify origins");
 
 export const installedManifestSchema = z.union([manifestSchema, pageManifestSchema]);
 export type PageManifest = z.infer<typeof pageManifestSchema>;
 export type PluginManifest = z.infer<typeof installedManifestSchema>;
+export type AgentDefinition = z.infer<typeof agentSchema>;
 export const MAX_PLUGIN_INPUT_BYTES = 1024 * 1024;
 export const MAX_PLUGIN_LIST_BYTES = 2 * 1024 * 1024;
 export const MAX_PLUGIN_SELECTION_BYTES = 1024 * 1024;

@@ -11,6 +11,17 @@ import type { TerminalRuntime, TerminalActivityEvent, TerminalExitEvent } from "
 import { errorMessage, id, now, requireConnection, requireDevice, requireWorkspace, requireWorkThread, type RecordStore } from "./records";
 import type { WorkThreadLifecycleService } from "./work-thread-lifecycle-service";
 import { nextTabOrder } from "./workspace-tab-service";
+import { quoteShellArgument } from "../runtime/login-shell";
+import { powerShellCommand } from "../runtime/windows-powershell";
+
+export interface AgentLaunch {
+  id: string;
+  pluginId: string;
+  name: string;
+  command: string;
+  args: string[];
+  check: string;
+}
 
 interface SessionEvents {
   output: TerminalOutput;
@@ -29,10 +40,13 @@ interface SessionDependencies {
   mcp?: Pick<SuperThreadMcp, "registerTerminal" | "closeTerminal">;
   documentPort(device: Device): number | undefined;
   initializeDevice?(deviceId: string): Promise<void>;
+  usesPowerShell?(connection: DeviceConnection): boolean;
   browseDirectory(input: BrowseDirectoryInput): Promise<DirectoryListing>;
   isDeletingWorkspace(workspaceId: string): boolean;
   output(event: TerminalOutput): void;
   changed(): void;
+  resolveAgent?(id: string, deviceId: string): Promise<AgentLaunch | undefined>;
+  checkAgent?(deviceId: string, command: string): Promise<void>;
 }
 
 export class TerminalSessionService {
@@ -43,6 +57,7 @@ export class TerminalSessionService {
   private readonly runningCodex = new Map<string, RunningCodexSession>();
   private readonly terminalPrograms = new Map<string, TerminalProcessInspection>();
   private readonly pendingActivityInspections = new Map<InspectTerminalActivityInput["scope"], { key: string; result: Promise<TerminalProcessInspection[]> }>();
+  private agentResolver?: (id: string, deviceId: string) => Promise<AgentLaunch | undefined>;
 
   constructor(
     private readonly store: RecordStore,
@@ -55,7 +70,10 @@ export class TerminalSessionService {
     terminals.on("codex-recording", event => {
       void this.recordCodexSession(event).catch((error) => console.error("Unable to save Codex session record", error));
     });
+    this.agentResolver = deps.resolveAgent;
   }
+
+  setAgentResolver(resolve: (id: string, deviceId: string) => Promise<AgentLaunch | undefined>): void { this.agentResolver = resolve; }
 
   reconcile(draft: AppSnapshot): void {
     const positions = new Map<string, number>();
@@ -191,7 +209,7 @@ export class TerminalSessionService {
     const snapshot = this.store.snapshot();
     const record = snapshot.workThreads.find((item) => item.id === input.workThreadId)?.codexSessions?.find((item) => sameCodexSession(item, input));
     if (!record) throw new Error("Codex session record not found in this Work Thread.");
-    const unavailable = codexResumeUnavailable(snapshot, input.workThreadId, record);
+    const unavailable = this.resumeUnavailable(snapshot, input.workThreadId, record);
     if (unavailable) throw new Error(unavailable);
     this.deps.threads.assertThreadNotFinishing(input.workThreadId);
     if (this.deps.isDeletingWorkspace(record.workspaceId)) throw new Error("Workspace deletion is already in progress.");
@@ -207,7 +225,7 @@ export class TerminalSessionService {
     if (codexResume) {
       const record = snapshot.workThreads.find((item) => item.id === codexResume.input.workThreadId)?.codexSessions?.find((item) => sameCodexSession(item, codexResume.input));
       if (!record || record.workspaceId !== workspace.id) throw new Error("Codex session record is no longer available.");
-      const unavailable = codexResumeUnavailable(snapshot, codexResume.input.workThreadId, record);
+      const unavailable = this.resumeUnavailable(snapshot, codexResume.input.workThreadId, record);
       if (unavailable) throw new Error(unavailable);
       if (this.deps.isDeletingWorkspace(workspace.id)) throw new Error("Workspace deletion is already in progress.");
     }
@@ -218,6 +236,9 @@ export class TerminalSessionService {
     const preset = input.terminalPresetId ? device.terminalPresets?.find((item) => item.id === input.terminalPresetId) : undefined;
     if (input.terminalPresetId && !preset) throw new Error("Custom terminal entry does not exist on this workspace’s device");
     if (preset && input.kind && input.kind !== "shell") throw new Error("Custom terminals must use a shell");
+    const agent = input.agentId ? await this.agentResolver?.(input.agentId, device.id) : undefined;
+    if (input.agentId && !agent) throw new Error("Agent is unavailable or disabled");
+    if (agent && this.deps.checkAgent) await this.deps.checkAgent(device.id, agent.check);
     if (this.deps.initializeDevice) await this.deps.initializeDevice(device.id);
     const cwd = codexResume?.cwd ?? (preset ? (await this.deps.browseDirectory({ deviceId: device.id, path: preset.path })).path : workspace.path);
     const kind = "shell";
@@ -226,15 +247,17 @@ export class TerminalSessionService {
     const session: Session = {
       id: sessionId,
       workspaceId: workspace.id,
-      name: preset?.name || input.name || this.nextSessionName(snapshot, workspace.id),
+      name: preset?.name || agent?.name || input.name || this.nextSessionName(snapshot, workspace.id),
       status: "running",
       kind,
       order: nextTabOrder(snapshot, workspace.id),
-      shell: device.type === "remote" ? "ssh" : process.env.SHELL || "/bin/zsh",
+      shell: this.shellName(connection),
       cwd,
-      activityStatus: device.type === "remote" ? "unknown" : "idle",
+      activityStatus: device.type === "remote" || this.deps.usesPowerShell?.(connection) ? "unknown" : "idle",
+      ...(agent ? { agentId: agent.id, agentPluginId: agent.pluginId } : {}),
       createdAt: timestamp
     };
+    const launchCommand = agent && this.agentCommand(agent, connection);
     await this.startTerminal(session, workspace, device, connection, (draft, pid) => {
       if (workspace.workThreadId) this.deps.threads.assertThreadActive(draft, workspace.workThreadId);
       requireWorkspace(draft, workspace.id);
@@ -247,7 +270,7 @@ export class TerminalSessionService {
       if (!preset?.name && !input.name) session.name = this.nextSessionName(draft, workspace.id);
       session.order = nextTabOrder(draft, workspace.id);
       draft.sessions.push({ ...session });
-    }, codexResume?.input.codexSessionId);
+    }, codexResume?.input.codexSessionId, launchCommand);
     this.deps.changed();
     return { session };
   }
@@ -303,17 +326,38 @@ export class TerminalSessionService {
     const restored: Session = {
       ...session,
       cwd: session.cwd || workspace.path,
-      activityStatus: device.type === "remote" ? "unknown" : session.resultUnread ? "waiting-input" : "idle"
+      shell: this.shellName(connection),
+      activityStatus: device.type === "remote" || this.deps.usesPowerShell?.(connection) ? "unknown" : session.resultUnread ? "waiting-input" : "idle"
     };
+    const restoredAgent = restored.agentId && this.agentResolver ? await this.agentResolver(restored.agentId, device.id) : undefined;
+    if (restored.agentId && !restoredAgent) throw new Error("Agent is unavailable or disabled");
+    if (restoredAgent && this.deps.checkAgent) await this.deps.checkAgent(device.id, restoredAgent.check);
+    const launchCommand = restoredAgent ? this.agentCommand(restoredAgent, connection) : undefined;
     await this.startTerminal(restored, workspace, device, connection, (draft, pid) => {
       const current = draft.sessions.find(item => item.id === session.id);
       if (!current) throw new Error("Terminal session not found");
       Object.assign(current, {
-        status: "running", pid, cwd: restored.cwd, activityStatus: restored.activityStatus,
+        status: "running", pid, cwd: restored.cwd, shell: restored.shell, activityStatus: restored.activityStatus,
         restoredAt: now(), restoreError: undefined, exitReason: undefined, exitCode: undefined
       });
       delete current.exitedAt;
-    });
+    }, undefined, launchCommand);
+  }
+
+  private agentCommand(agent: AgentLaunch, connection: DeviceConnection): string {
+    return this.deps.usesPowerShell?.(connection) ? powerShellCommand(agent.command, ...agent.args)
+      : [agent.command, ...agent.args].map(quoteShellArgument).join(" ");
+  }
+
+  private shellName(connection: DeviceConnection): string {
+    if (connection.transport === "ssh") return "ssh";
+    if (this.deps.usesPowerShell?.(connection)) return "powershell.exe";
+    return process.platform === "win32" ? "powershell.exe" : process.env.SHELL || "/bin/zsh";
+  }
+
+  private resumeUnavailable(snapshot: AppSnapshot, workThreadId: string, record: import("../../shared/domain").CodexSessionRecord): string | undefined {
+    const connection = snapshot.connections.find(item => item.deviceId === record.deviceId);
+    return codexResumeUnavailable(snapshot, workThreadId, record, !!connection && this.deps.usesPowerShell?.(connection));
   }
 
   private async markRestoreFailed(sessionId: string, error: unknown): Promise<void> {
@@ -385,9 +429,9 @@ export class TerminalSessionService {
 
   private async startTerminal(
     session: Session, workspace: Workspace, device: Device, connection: DeviceConnection,
-    persist: (draft: AppSnapshot, pid: number) => void, codexResumeId?: string
+    persist: (draft: AppSnapshot, pid: number) => void, codexResumeId?: string, launchCommand?: string
   ): Promise<void> {
-    const port = this.deps.documentPort(device);
+    const port = this.deps.usesPowerShell?.(connection) ? undefined : this.deps.documentPort(device);
     const scope = workspace.workThreadId ? { workThreadId: workspace.workThreadId } : { workspaceId: workspace.id };
     const document = port ? this.deps.mcp?.registerTerminal(session.id, port, scope) : undefined;
     // A shell can exit before its PID is committed. Buffer that exit until the record is visible.
@@ -395,7 +439,7 @@ export class TerminalSessionService {
     let spawned = false;
     let earlyExit: TerminalExitEvent | undefined;
     try {
-      const pid = await this.terminals.create(session, workspace, device, connection, codexResumeId, document);
+      const pid = await this.terminals.create(session, workspace, device, connection, codexResumeId, document, launchCommand);
       spawned = true;
       await this.store.update(draft => persist(draft, pid));
       earlyExit = this.startingSessions.get(session.id);

@@ -2,7 +2,7 @@ import { basename } from "node:path";
 
 export const terminalProcessArgs = ["-A", "-o", "pid=", "-o", "ppid=", "-o", "stat=", "-o", "comm="];
 export const terminalForegroundProcessArgs = ["-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid=", "-o", "tpgid=", "-o", "stat=", "-o", "comm="];
-const shells = new Set(["sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "nu"]);
+const shells = new Set(["sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "nu", "powershell.exe"]);
 
 /** The root is the login shell; descendants include foreground, background and stopped jobs. */
 export function terminalPrograms(output: string, rootPid: number): string[] {
@@ -21,7 +21,7 @@ export function terminalPrograms(output: string, rootPid: number): string[] {
   } while (descendants.size !== size);
   return [...new Set(processes.filter((item) => descendants.has(item.pid)
     && !/^[ZX]/.test(item.state)
-    && (item.pid !== rootPid || !shells.has(item.name))).map((item) => item.name))];
+    && (item.pid !== rootPid || !shells.has(item.name.toLowerCase()))).map((item) => item.name))];
 }
 
 /** Only jobs owning the terminal's foreground group block the original shell prompt. */

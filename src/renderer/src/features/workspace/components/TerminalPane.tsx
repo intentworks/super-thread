@@ -11,13 +11,16 @@ import { Terminal } from "@xterm/xterm";
 import { AlertTriangle, FileText, Globe, LoaderCircle, PanelRight, Plus, Puzzle, RotateCcw, TerminalSquare, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import type { AppSnapshot, ManagedSessionKind, Session, TerminalOutput, Workspace } from "@/shared/domain";
+import type { AppSnapshot, ManagedSessionKind, Session, TerminalCloseInspection, TerminalOutput, Workspace } from "@/shared/domain";
+import { useAgents } from "../../plugins/use-agents";
 import { useWorkbenchStore } from "../../../state/workbench-store";
 import { CustomTerminalDialog } from "./CustomTerminalDialog";
 import { installTerminalClipboard } from "../terminal-clipboard";
 import { installTerminalInput } from "../terminal-input";
 import { terminalAppearance } from "../terminal-appearance";
 import { WorkspaceShortcutHints } from "../workspace-shortcut-hints";
+import { Modal } from "./Modal";
+import { ClipboardContextMenu, clipboardShortcuts, type ClipboardMenuPosition } from "./ClipboardContextMenu";
 
 interface PendingSession {
   id: string;
@@ -27,6 +30,7 @@ interface PendingSession {
   status: "creating" | "failed";
   error?: string;
   terminalPresetId?: string;
+  agentId?: string;
 }
 
 const sessionIcon = (size = 13): React.ReactNode => (
@@ -37,6 +41,11 @@ function TerminalView({ session, active, resuming, onResume, onCreate }: { sessi
   const container = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
+  const replayComplete = useRef(false);
+  const activeRef = useRef(active);
+  const [menu, setMenu] = useState<ClipboardMenuPosition | null>(null);
+  const [selection, setSelection] = useState(false);
+  activeRef.current = active;
   useEffect(() => {
     if (!container.current || session.status !== "running") return;
     const terminal = new Terminal({
@@ -50,14 +59,15 @@ function TerminalView({ session, active, resuming, onResume, onCreate }: { sessi
     terminalRef.current = terminal;
     fitRef.current = fit;
     let disposed = false;
-    let replayComplete = false;
-    pluginPasteModes.set(session.id, () => replayComplete && !disposed ? terminal.modes.bracketedPasteMode : undefined);
+    replayComplete.current = false;
+    pluginPasteModes.set(session.id, () => replayComplete.current && !disposed ? terminal.modes.bracketedPasteMode : undefined);
     const keyboard = installTerminalInput(terminal, container.current, window.desktop.platform);
     const clipboard = installTerminalClipboard(terminal, container.current, {
       platform: window.desktop.platform,
       writeText: (text) => window.desktop.writeClipboard(text),
+      readText: () => navigator.clipboard.readText(),
       isLive: () => replayComplete && !disposed,
-      onError: () => toast.error("Could not copy terminal text.")
+      onError: (action) => toast.error(action === "copy" ? "Could not copy terminal text." : "Could not paste terminal text.")
     });
     let input: { dispose(): void } | undefined;
     let resizeFrame = 0;
@@ -79,7 +89,7 @@ function TerminalView({ session, active, resuming, onResume, onCreate }: { sessi
     syncSize();
     const unsubscribe = window.desktop.onTerminalOutput((event) => {
       if (event.sessionId !== session.id) return;
-      if (!replayComplete) pending.push(event);
+      if (!replayComplete.current) pending.push(event);
       else terminal.write(event.data);
     });
     const observer = new ResizeObserver(scheduleResize);
@@ -92,18 +102,19 @@ function TerminalView({ session, active, resuming, onResume, onCreate }: { sessi
           if (event.sequence > replay.sequence) terminal.write(event.data);
         }
         pending.length = 0;
-        replayComplete = true;
+        replayComplete.current = true;
         input = terminal.onData((data) => window.desktop.writeSession(session.id, data));
       };
       if (replay.data) terminal.write(replay.data, finishReplay);
       else finishReplay();
     }).catch(() => {
       if (disposed) return;
-      replayComplete = true;
+      replayComplete.current = true;
       input = terminal.onData((data) => window.desktop.writeSession(session.id, data));
     });
     return () => {
       disposed = true;
+      replayComplete.current = false;
       pluginPasteModes.delete(session.id);
       if (resizeFrame) cancelAnimationFrame(resizeFrame);
       observer.disconnect();
@@ -116,6 +127,9 @@ function TerminalView({ session, active, resuming, onResume, onCreate }: { sessi
       terminal.dispose();
     };
   }, [session.id, session.status]);
+  useEffect(() => {
+    if (!active) setMenu(null);
+  }, [active]);
   useEffect(() => {
     if (!active || session.status !== "running") return;
     const frame = requestAnimationFrame(() => {
@@ -135,7 +149,28 @@ function TerminalView({ session, active, resuming, onResume, onCreate }: { sessi
     const replacementKind: ManagedSessionKind = "shell";
     return <div className={`terminal-view terminal-exited ${active ? "active" : ""}`} aria-hidden={!active}>{sessionIcon(28)}<h3>{session.status === "restore-failed" ? "Restore failed" : "Session exited"}</h3><p>{session.restoreError || "The workspace is intact. Resume this session to continue."}</p><div className="terminal-empty-actions"><button className="button primary" disabled={resuming} onClick={onResume}><RotateCcw size={14} /> {resuming ? "Resuming…" : "Resume"}</button>{session.status === "restore-failed" && <button className="button" onClick={() => onCreate(replacementKind)}><Plus size={14} /> New Terminal</button>}</div></div>;
   }
-  return <div ref={container} className={`terminal-view terminal-host selectable ${active ? "active" : ""}`} aria-hidden={!active} />;
+  const copy = async (): Promise<void> => {
+    const text = terminalRef.current?.getSelection();
+    if (!text) return;
+    try { await window.desktop.writeClipboard(text); }
+    catch { toast.error("Could not copy terminal text."); }
+  };
+  const paste = async (): Promise<void> => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (activeRef.current && replayComplete.current) terminalRef.current?.paste(text);
+    } catch { toast.error("Could not paste terminal text."); }
+  };
+  return <>
+    <div ref={container} className={`terminal-view terminal-host selectable ${active ? "active" : ""}`} aria-hidden={!active} onContextMenu={(event) => {
+      if (!active || !terminalRef.current) return;
+      event.preventDefault();
+      setSelection(Boolean(terminalRef.current.getSelection()));
+      setMenu({ x: event.clientX, y: event.clientY });
+    }} />
+    {menu && <ClipboardContextMenu position={menu} canCopy={selection} canCut={false} shortcuts={clipboardShortcuts(window.desktop.platform, "terminal")}
+      onCopy={() => { void copy(); }} onCut={() => undefined} onPaste={() => { void paste(); }} onClose={() => setMenu(null)} />}
+  </>;
 }
 
 function PendingTerminalView({ pending, active, onRetry, onClose }: { pending: PendingSession; active: boolean; onRetry: () => void; onClose: () => void }): React.ReactNode {
@@ -168,9 +203,13 @@ export function TerminalPane({ snapshot, workspace, visible }: { snapshot: AppSn
   const resumingRef = useRef(false);
   const wasVisible = useRef(false);
   const [createMenu, setCreateMenu] = useState(false);
+  const { rows: agentRows } = useAgents(workspace.deviceId, visible && createMenu);
+  const verifiedAgents = agentRows.filter(row => row.status === "Ready").map(row => row.agent);
   const [customDialog, setCustomDialog] = useState(false);
   const [fileDialog, setFileDialog] = useState<{ previewId?: string; initialDirectory?: string } | null>(null);
   const [creating, setCreating] = useState(false);
+  const [terminalCloseRequest, setTerminalCloseRequest] = useState<{ session: Session; inspection: TerminalCloseInspection } | null>(null);
+  const [closingTerminal, setClosingTerminal] = useState(false);
   const [pendingSessions, setPendingSessions] = useState<PendingSession[]>([]);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const createMenuAnchor = useRef<HTMLDivElement>(null);
@@ -186,7 +225,7 @@ export function TerminalPane({ snapshot, workspace, visible }: { snapshot: AppSn
   // Runtime snapshot updates must not restart the Command hold timer.
   const shortcutTabsRef = useRef(shortcutTabs);
   shortcutTabsRef.current = shortcutTabs;
-  const shortcutsEnabled = visible && !dialog && !customDialog && !fileDialog;
+  const shortcutsEnabled = visible && !dialog && !customDialog && !fileDialog && !terminalCloseRequest;
   useEffect(() => {
     if (!visible) return;
     window.desktop.setWorkspaceShortcutCount(shortcutsEnabled ? Math.min(shortcutTabs.length, 9) : 0);
@@ -251,19 +290,19 @@ export function TerminalPane({ snapshot, workspace, visible }: { snapshot: AppSn
     setPendingSessions((items) => items.filter((item) => item.id !== pendingId));
     if (activeSessionId === pendingId) setActiveSession(workspace.id, null);
   }, [activeSessionId, setActiveSession, workspace.id]);
-  const create = useCallback(async (kind: ManagedSessionKind, pendingId = `pending-${Date.now()}-${Math.random().toString(36).slice(2)}`, terminalPresetId?: string): Promise<void> => {
+  const create = useCallback(async (kind: ManagedSessionKind, pendingId = `pending-${Date.now()}-${Math.random().toString(36).slice(2)}`, terminalPresetId?: string, agentId?: string): Promise<void> => {
     if (!canStart) { toast.error("Continue or reopen this work thread before starting a terminal."); return; }
     if (creatingRef.current) return;
     creatingRef.current = true;
     setCreating(true);
     setCreateMenu(false);
-    const name = terminalPresets.find((preset) => preset.id === terminalPresetId)?.name ?? "Terminal";
+    const name = terminalPresets.find((preset) => preset.id === terminalPresetId)?.name ?? verifiedAgents.find(agent => agent.id === agentId)?.name ?? "Terminal";
     setPendingSessions((items) => items.some((item) => item.id === pendingId)
       ? items.map((item) => item.id === pendingId ? { ...item, status: "creating", error: undefined } : item)
-      : [...items, { id: pendingId, workspaceId: workspace.id, kind, name, terminalPresetId, status: "creating" }]);
+      : [...items, { id: pendingId, workspaceId: workspace.id, kind, name, terminalPresetId, agentId, status: "creating" }]);
     setActiveSession(workspace.id, pendingId);
     try {
-      const result = await window.desktop.createSession({ workspaceId: workspace.id, kind, terminalPresetId });
+      const result = await window.desktop.createSession({ workspaceId: workspace.id, kind, terminalPresetId, agentId });
       await client.invalidateQueries({ queryKey: ["snapshot"] });
       setPendingSessions((items) => items.filter((item) => item.id !== pendingId));
       setActiveSession(workspace.id, result.session.id);
@@ -275,14 +314,17 @@ export function TerminalPane({ snapshot, workspace, visible }: { snapshot: AppSn
       toast.error(message);
     }
     finally { creatingRef.current = false; setCreating(false); }
-  }, [client, setActiveSession, workspace.id, device?.terminalPresets, canStart]);
-  const close = useCallback(async (tabId: string): Promise<void> => {
+  }, [verifiedAgents, client, setActiveSession, workspace.id, device?.terminalPresets, canStart]);
+  const close = useCallback(async (tabId: string, confirmed = false): Promise<void> => {
     const tab = tabs.find((item) => item.id === tabId);
     if (!tab) { closePending(tabId); return; }
     try {
       if ("url" in tab) await window.desktop.closeBrowser(tab.id);
       else if ("pluginId" in tab) await window.desktop.plugins.closePage(tab.id, true);
-      else await window.desktop.killSession(tab.id);
+      else {
+        const inspection = await window.desktop.killSession(tab.id, confirmed);
+        if (inspection) setTerminalCloseRequest({ session: tab, inspection });
+      }
     }
     catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -376,7 +418,7 @@ export function TerminalPane({ snapshot, workspace, visible }: { snapshot: AppSn
           </div> : "url" in session ? <div key={session.id} role="button" tabIndex={0} draggable className={`terminal-tab ${active?.id === session.id ? "active" : ""}`} onDragStart={(event) => { setDraggingId(session.id); event.dataTransfer.effectAllowed = "move"; }} onDragOver={(event) => { if (draggingId) event.preventDefault(); }} onDrop={() => void reorder(session.id)} onDragEnd={() => setDraggingId(null)} onClick={() => setActiveSession(workspace.id, session.id)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") setActiveSession(workspace.id, session.id); }} title={session.url || "Browser"}><Globe size={13} /><span>{session.title}</span>{shortcutHint(index)}{active?.id === session.id && <button type="button" className="tab-close" title="Close browser" onClick={(event) => { event.stopPropagation(); void close(session.id); }}><X size={12} /></button>}</div> : <div key={session.id} role="button" tabIndex={0} draggable className={`terminal-tab ${active?.id === session.id ? "active" : ""} ${session.resultUnread ? "unread" : ""}`} onDragStart={(event) => { setDraggingId(session.id); event.dataTransfer.effectAllowed = "move"; }} onDragOver={(event) => { if (draggingId) event.preventDefault(); }} onDrop={() => void reorder(session.id)} onDragEnd={() => setDraggingId(null)} onClick={() => setActiveSession(workspace.id, session.id)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") setActiveSession(workspace.id, session.id); }}>{sessionIcon()}{editingId === session.id ? <input className="terminal-tab-name-input" value={draftName} onChange={(event) => setDraftName(event.target.value)} onClick={(event) => event.stopPropagation()} onBlur={() => void saveRename()} onKeyDown={(event) => { if (event.key === "Enter") void saveRename(); if (event.key === "Escape") { setEditingId(null); setDraftName(""); } }} autoFocus maxLength={80} required /> : <span onDoubleClick={(event) => { event.stopPropagation(); beginRename(session); }}>{session.name}</span>}{shortcutHint(index)}<i title={session.activityStatus === "unknown" ? "Connected · activity unavailable" : undefined} className={session.status === "running" ? session.activityStatus ?? "running" : session.status} />{active?.id === session.id && <button type="button" className="tab-close" title="Close terminal" onClick={(event) => { event.stopPropagation(); void close(session.id); }}><X size={12} /></button>}</div>)}{pendingForWorkspace.map((pending, index) => <div key={pending.id} role="button" tabIndex={0} className={`terminal-tab pending ${active?.id === pending.id ? "active" : ""}`} onClick={() => setActiveSession(workspace.id, pending.id)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") setActiveSession(workspace.id, pending.id); }}>{sessionIcon()}<span>{pending.name}</span>{shortcutHint(tabs.length + index)}<i className={pending.status} />{active?.id === pending.id && <button type="button" className="tab-close" title="Close terminal" onClick={(event) => { event.stopPropagation(); closePending(pending.id); }}><X size={12} /></button>}</div>)}</div>
         <div ref={createMenuAnchor} className="terminal-add-menu">
           <button className="icon-button terminal-add" disabled={creating || !canStart} onClick={() => setCreateMenu(!createMenu)} title={canStart ? "New tab" : "Continue this work thread before opening new tabs"} aria-label="New tab"><Plus size={15} /></button>
-          {createMenu && <div className="terminal-kind-menu">{plugins.data?.filter(item => item.enabled && item.manifest.apiVersion !== 1 && item.manifest.display === "tab")
+          {createMenu && <div className="terminal-kind-menu">{agentRows.some(row => row.status === "Checking…") && <button disabled>Checking agents…</button>}{verifiedAgents.map(agent => <button key={agent.id} disabled={creating} onClick={() => void create("shell", undefined, undefined, agent.id)}><TerminalSquare size={14} /><span>{agent.name}</span></button>)}{plugins.data?.filter(item => item.enabled && item.manifest.apiVersion !== 1 && item.manifest.display === "tab")
             .map(({ manifest }) => <button key={manifest.id} onClick={() => void openPlugin(manifest.id)}>{manifest.id === FILE_PREVIEW_PLUGIN_ID ? <FileText size={14} /> : <Puzzle size={14} />}<span>{manifest.name}</span></button>)}<button onClick={() => void createBrowser()}><Globe size={14} /> Browser</button><button disabled={creating} onClick={() => void create("shell")}><TerminalSquare size={14} /> Terminal</button><div className="context-menu-separator" />{terminalPresets.map((preset) => <button key={preset.id} disabled={creating} title={preset.path} onClick={() => void create("shell", undefined, preset.id)}><TerminalSquare size={14} /><span>{preset.name}</span></button>)}<button disabled={creating || !device} onClick={() => { setCreateMenu(false); setCustomDialog(true); }}><Plus size={14} /> Custom…</button></div>}
         </div>
         {hasDocument && <button className={`icon-button workspace-document-toggle ${documentCollapsed ? "" : "active"}`} title={documentCollapsed ? "Show Doc" : "Hide Doc"} aria-label={documentCollapsed ? "Show Doc" : "Hide Doc"} aria-expanded={!documentCollapsed} aria-controls="workspace-document-drawer" onClick={() => useWorkbenchStore.getState().setWorkspaceDocumentCollapsed(!documentCollapsed)}><PanelRight size={15} /></button>}
@@ -390,7 +432,7 @@ export function TerminalPane({ snapshot, workspace, visible }: { snapshot: AppSn
                 plugin={plugins.data?.find(item => item.manifest.id === active.pluginId)} />
         )}
         {visible && active && "url" in active && <BrowserPane key={active.id} tab={active} shortcutsEnabled={shortcutsEnabled} />}
-        {tabs.length + pendingForWorkspace.length > 0 ? <>{sessions.map((session) => <TerminalView key={session.id} session={session} active={visible && active?.id === session.id} resuming={resumingId === session.id} onResume={() => void resume(session.id)} onCreate={(kind) => void create(kind)} />)}{pendingForWorkspace.map((pending) => <PendingTerminalView key={pending.id} pending={pending} active={visible && active?.id === pending.id} onRetry={() => void create(pending.kind, pending.id, pending.terminalPresetId)} onClose={() => closePending(pending.id)} />)}</> : <div className="terminal-empty"><TerminalSquare size={30} /><h3>No terminal sessions</h3><div className="terminal-empty-actions"><button className="button primary" disabled={creating} onClick={() => void create("shell")}><Plus size={14} /> {creating ? "Creating…" : "Terminal"}</button></div></div>}</div>
+        {tabs.length + pendingForWorkspace.length > 0 ? <>{sessions.map((session) => <TerminalView key={session.id} session={session} active={visible && active?.id === session.id} resuming={resumingId === session.id} onResume={() => void resume(session.id)} onCreate={(kind) => void create(kind)} />)}{pendingForWorkspace.map((pending) => <PendingTerminalView key={pending.id} pending={pending} active={visible && active?.id === pending.id} onRetry={() => void create(pending.kind, pending.id, pending.terminalPresetId, pending.agentId)} onClose={() => closePending(pending.id)} />)}</> : <div className="terminal-empty"><TerminalSquare size={30} /><h3>No terminal sessions</h3><div className="terminal-empty-actions"><button className="button primary" disabled={creating} onClick={() => void create("shell")}><Plus size={14} /> {creating ? "Creating…" : "Terminal"}</button></div></div>}</div>
       {visible && previewEnabled && fileDialog && <WorkspaceFilesDialog workspace={workspace} initialFilter="preview"
         title={fileDialog.previewId ? "Switch preview file" : "Open file preview"} initialDirectory={fileDialog.initialDirectory}
         preview={{
@@ -401,6 +443,19 @@ export function TerminalPane({ snapshot, workspace, visible }: { snapshot: AppSn
         }}
         onClose={() => setFileDialog(null)} />}
       {customDialog && device && <CustomTerminalDialog device={device} onClose={() => setCustomDialog(false)} />}
+      {terminalCloseRequest && <Modal open title={terminalCloseRequest.inspection.running.length ? "Close terminal with running processes?" : "Terminal activity could not be checked"} description={terminalCloseRequest.session.name} busy={closingTerminal} onClose={() => setTerminalCloseRequest(null)} onSubmit={event => {
+        event.preventDefault();
+        if (closingTerminal) return;
+        setClosingTerminal(true);
+        void close(terminalCloseRequest.session.id, true).finally(() => {
+          setTerminalCloseRequest(null);
+          setClosingTerminal(false);
+        });
+      }} submitLabel="Close Terminal">
+        <p>Closing this terminal will stop its processes.</p>
+        {terminalCloseRequest.inspection.running.length > 0 && <><h3>Running processes</h3><ul>{terminalCloseRequest.inspection.running.map(item => <li key={item}>{item}</li>)}</ul></>}
+        {terminalCloseRequest.inspection.unchecked.length > 0 && <><h3>Could not check this terminal</h3><ul>{terminalCloseRequest.inspection.unchecked.map(item => <li key={item}>{item}</li>)}</ul></>}
+      </Modal>}
     </section>
   );
 }

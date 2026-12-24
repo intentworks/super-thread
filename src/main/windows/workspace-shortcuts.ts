@@ -12,7 +12,7 @@ export function setWorkspaceShortcutCount(window: BrowserWindow, count: number):
 export function attachWorkspaceShortcuts(window: BrowserWindow, contents: WebContents): void {
   contents.on("before-input-event", (event, input) => {
     if (window.isDestroyed()) return;
-    const shortcut = workspaceShortcut(input);
+    const shortcut = workspaceShortcut(input, process.platform === "win32" ? "win32" : "darwin");
     if (shortcut.tabIndex !== undefined) {
       if (shortcut.tabIndex < (tabCounts.get(window) ?? 0)) {
         event.preventDefault();

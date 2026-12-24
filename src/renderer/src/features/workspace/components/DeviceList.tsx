@@ -68,7 +68,7 @@ export function DeviceList({ snapshot }: { snapshot: AppSnapshot }): React.React
             const workspaces = snapshot.workspaces.filter((workspace) => workspace.deviceId === device.id);
             const busy = busyId === device.id;
             const address = device.type === "local"
-              ? "This Mac"
+              ? window.desktop.platform === "win32" ? "This PC" : "This Mac"
               : `${connection?.config.user ? `${connection.config.user}@` : ""}${connection?.config.host || "Not configured"}${connection?.config.port && connection.config.port !== 22 ? `:${connection.config.port}` : ""}`;
             return (
               <article className="device-card" key={device.id}>
@@ -78,7 +78,9 @@ export function DeviceList({ snapshot }: { snapshot: AppSnapshot }): React.React
                   <code>{address}</code>
                   <div className="device-usage"><span><FolderGit2 size={12} /> {checkouts.length} {checkouts.length === 1 ? "project checkout" : "project checkouts"}</span><span><TerminalSquare size={12} /> {workspaces.length} {workspaces.length === 1 ? "workspace" : "workspaces"}</span>{device.type === "remote" && <span><ArrowRightLeft size={12} /> {1 + (connection?.config.tunnels?.length ?? 0)} {connection?.config.tunnels?.length ? "tunnels" : "tunnel"}</span>}</div>
                   {device.type === "remote" && <DeviceTunnels connection={connection} runtimes={runtimes} />}
-                  <DeviceCodexRecording key={device.id} device={device} helpId={recordingHelpId} />
+                  {device.type === "local" && window.desktop.platform === "win32"
+                    ? <p className="device-recording-status">Codex recording is available on macOS and SSH devices.</p>
+                    : <DeviceCodexRecording key={device.id} device={device} helpId={recordingHelpId} />}
                 </div>
                 <div className="device-card-actions">
                   {device.type === "remote" && <button className="button" disabled={busy} onClick={() => setEditingId(device.id)}><Pencil size={13} /> Edit</button>}

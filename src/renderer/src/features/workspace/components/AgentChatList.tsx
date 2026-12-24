@@ -123,7 +123,7 @@ function ChatListContents({chats, current, busy, run, width}: ChatListProps & {w
             else setFailed(true);
           }}>Delete</button>
         </>}>
-        <p style={{overflowWrap:"anywhere"}}>“{remove.title}” will be permanently deleted. Work threads and todos will be kept.</p>
+        <p style={{overflowWrap:"anywhere"}}>“{remove.title}” will be removed from SuperThread. Codex history, work threads and todos will be kept.</p>
         {failed && <p role="alert">Could not delete the chat. Try again.</p>}
       </Modal>}
     </nav>

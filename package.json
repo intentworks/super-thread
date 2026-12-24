@@ -1,9 +1,9 @@
 {
   "name": "super-thread",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "private": true,
   "author": "SuperThread",
-  "description": "A macOS-native workspace and persistent terminal manager",
+  "description": "A native workspace and persistent terminal manager",
   "main": "out/main/index.js",
   "type": "module",
   "scripts": {
@@ -77,6 +77,23 @@
       "notarize": false,
       "sign": "scripts/sign-mac.cjs",
       "target": "dir"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon-app.png"
     },
     "asarUnpack": [
       "node_modules/node-pty/**/*"

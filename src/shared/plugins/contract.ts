@@ -1,5 +1,6 @@
+import type { AgentSettingsInput, ConfiguredAgent } from "./agent-settings";
 import type { z } from "zod";
-import type { PluginManifest, runActionSchema } from "./manifest";
+import type { AgentDefinition, PluginManifest, runActionSchema } from "./manifest";
 import type { FilePreviewBridge } from "./file-preview";
 import type { PluginPageBridge } from "./page-contract";
 import type { ActionResult } from "../../../plugins/sdk";
@@ -13,7 +14,14 @@ export const pluginChannels = {
   restoreBundled: "plugins:restore-bundled",
   runAction: "plugins:run",
   cancelAction: "plugins:cancel",
-  changed: "plugins:changed"
+  changed: "plugins:changed",
+  agents: "plugins:agents",
+  saveAgent: "plugins:save-agent",
+  removeCustomAgent: "plugins:remove-custom-agent",
+  agentInstalls: "plugins:agent-installs",
+  cancelAgentInstall: "plugins:cancel-agent-install",
+  installAgent: "plugins:install-agent",
+  verifyAgent: "plugins:verify-agent"
 } as const;
 
 export type BundledPluginStatus = "enabled" | "disabled" | "removed";
@@ -31,6 +39,32 @@ export interface InstalledPlugin {
   enabled: boolean;
   revision: string;
   error?: string;
+}
+
+export interface InstalledAgent extends AgentDefinition {
+  pluginId: string;
+  pluginRevision: string;
+  enabled: boolean;
+}
+
+export interface AgentInstallState {
+  agentId: string;
+  startedAt: number;
+  stage: "Installing" | "Verifying" | "Failed" | "Cancelled" | "Installed";
+  output: string;
+  error?: string;
+}
+
+export type AgentVerificationStatus = "installed" | "missing" | "error";
+export interface AgentVerification {
+  agentId: string;
+  status: AgentVerificationStatus;
+  message?: string;
+}
+
+export function pluginAgents(plugin: InstalledPlugin): InstalledAgent[] {
+  const agents = "contributes" in plugin.manifest ? plugin.manifest.contributes?.agents ?? [] : [];
+  return agents.map(agent => ({ ...agent, pluginId: plugin.manifest.id, pluginRevision: plugin.revision, enabled: plugin.enabled }));
 }
 
 export interface ImportPreview {
@@ -52,4 +86,11 @@ export interface PluginBridge extends PluginPageBridge {
   runAction(input: RunActionInput): Promise<ActionResult>;
   cancelAction(requestId: string): Promise<void>;
   onChanged(listener: () => void): () => void;
+  listAgents(deviceId: string): Promise<ConfiguredAgent[]>;
+  removeCustomAgent(deviceId: string, agentId: string): Promise<void>;
+  saveAgent(deviceId: string, settings: AgentSettingsInput): Promise<void>;
+  verifyAgent(deviceId: string, agentId: string): Promise<AgentVerification>;
+  agentInstalls(deviceId: string): Promise<AgentInstallState[]>;
+  cancelAgentInstall(deviceId: string, agentId: string): Promise<void>;
+  installAgent(deviceId: string, agentId: string): Promise<void>;
 }

@@ -4,6 +4,9 @@ import base64, errno, fcntl, json, os, pty, runpy, select, shlex, signal, struct
 from pathlib import Path
 
 marker, lease = sys.argv[1], float(sys.argv[2])
+def announce(value):
+    return ("\033]777;" + marker + value + "\007").encode()
+
 stopping = False
 def stop(signum, frame):
     global stopping
@@ -47,7 +50,7 @@ def receive_start():
 try:
     # Announce readiness only after disabling outer PTY echo and line editing.
     tty.setraw(0, termios.TCSANOW)
-    os.write(1, ("\033]777;" + marker + "ready\007").encode())
+    os.write(1, announce("ready"))
     config, initial_size, incoming = receive_start()
 except (OSError, ValueError) as error:
     try: termios.tcsetattr(0, termios.TCSANOW, initial_modes)
@@ -66,7 +69,11 @@ if child == 0:
         signal.signal(sig, signal.SIG_DFL)
     termios.tcsetattr(0, termios.TCSANOW, initial_modes)
     resume = config.get("resumeId")
-    command = "codex resume " + shlex.quote(resume) if resume else None
+    command = config.get("command")
+    if command is not None and (not isinstance(command, str) or len(command) > 8192):
+        raise ValueError("Invalid terminal startup command")
+    if command is None and resume:
+        command = "codex resume " + shlex.quote(resume)
     token = config.get("token")
     if token:
         bootstrap = runpy.run_path(str(Path(__file__).with_name("collector.py")))["bootstrap"]
@@ -129,7 +136,7 @@ try:
     os.set_blocking(0, False)
     os.set_blocking(1, False)
     os.set_blocking(master, False)
-    output = ("\033]777;" + marker + str(child) + "\007").encode()
+    output = announce(str(child))
     pending_input = b""
     expires = time.monotonic() + lease
     limit = 1024 * 1024

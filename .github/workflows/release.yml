@@ -1,4 +1,4 @@
-name: macOS Release
+name: Release
 
 on:
   push:
@@ -49,7 +49,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-  build:
+  macos:
     needs: validate
     strategy:
       fail-fast: false
@@ -84,18 +84,7 @@ jobs:
         env:
           NODE_GYP_FORCE_PYTHON: ${{ steps.python.outputs.python-path }}
         run: |
-          node --input-type=module <<'JS'
-          import { readFileSync, writeFileSync } from 'node:fs';
-          const lock = JSON.parse(readFileSync('package-lock.json', 'utf8'));
-          for (const entry of Object.values(lock.packages)) {
-            if (entry.resolved) {
-              entry.resolved = entry.resolved
-                .replace('https://registry.npmmirror.com/', 'https://registry.npmjs.org/')
-                .replace('https://mirrors.cloud.tencent.com/npm/', 'https://registry.npmjs.org/');
-            }
-          }
-          writeFileSync('package-lock.json', JSON.stringify(lock));
-          JS
+          node scripts/use-npm-registry.mjs
           node -e 'if (process.arch !== process.env.ARCH) process.exit(1)'
           npm ci
       - run: npm test
@@ -123,15 +112,63 @@ jobs:
           unzip -tq "dist/SuperThread-$VERSION-$ARCH.zip"
       - uses: actions/upload-artifact@v6
         with:
-          name: mac-${{ matrix.arch }}
+          name: release-macos-${{ matrix.arch }}
           if-no-files-found: error
           compression-level: 0
           path: |
             dist/SuperThread-${{ needs.validate.outputs.version }}-${{ matrix.arch }}.dmg
             dist/SuperThread-${{ needs.validate.outputs.version }}-${{ matrix.arch }}.zip
 
+  windows:
+    needs: validate
+    runs-on: windows-2025
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      VERSION: ${{ needs.validate.outputs.version }}
+      npm_config_electron_mirror: https://github.com/electron/electron/releases/download/
+      npm_config_registry: https://registry.npmjs.org/
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.validate.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install locked dependencies from npm
+        run: |
+          node scripts/use-npm-registry.mjs
+          # Use the locked node-pty ConPTY prebuilds on Windows.
+          npm ci --ignore-scripts
+      - run: npx tsx --test tests/windows-startup.test.ts tests/windows-support.test.ts
+      - run: npm run build
+      - run: npx electron-builder --win nsis zip --x64 --publish never --config.npmRebuild=false
+      - name: Verify Windows artifacts
+        shell: pwsh
+        run: |
+          $pty = "dist/win-unpacked/resources/app.asar.unpacked/node_modules/node-pty/prebuilds/win32-x64"
+          foreach ($module in @("conpty.node", "conpty_console_list.node")) {
+            if (!(Test-Path "$pty/$module" -PathType Leaf)) { throw "Missing terminal module $module" }
+          }
+          $installer = "dist/SuperThread-${env:VERSION}-x64.exe"
+          $archive = "dist/SuperThread-${env:VERSION}-x64.zip"
+          foreach ($asset in @($installer, $archive)) {
+            if (!(Test-Path $asset -PathType Leaf)) { throw "Missing $asset" }
+          }
+          # Give the Windows ZIP a distinct name from the Intel macOS ZIP.
+          Rename-Item -LiteralPath $archive -NewName "SuperThread-${env:VERSION}-windows-x64.zip"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: release-windows-x64
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            dist/SuperThread-${{ env.VERSION }}-x64.exe
+            dist/SuperThread-${{ env.VERSION }}-windows-x64.zip
+
   publish:
-    needs: [validate, build]
+    needs: [validate, macos, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -141,10 +178,11 @@ jobs:
     steps:
       - uses: actions/download-artifact@v7
         with:
-          pattern: mac-*
+          pattern: release-*
           merge-multiple: true
           path: artifacts
       - name: Publish complete release
+        shell: bash
         working-directory: artifacts
         env:
           GH_TOKEN: ${{ github.token }}
@@ -162,6 +200,21 @@ jobs:
             echo "::error::Tag $TAG moved or no longer points to the built commit."
             exit 1
           fi
+
+          expected_assets=(
+            "SuperThread-$VERSION-arm64.dmg"
+            "SuperThread-$VERSION-arm64.zip"
+            "SuperThread-$VERSION-x64.dmg"
+            "SuperThread-$VERSION-x64.zip"
+            "SuperThread-$VERSION-x64.exe"
+            "SuperThread-$VERSION-windows-x64.zip"
+          )
+          for asset in "${expected_assets[@]}"; do
+            if [[ ! -s "$asset" ]]; then
+              echo "::error::Missing or empty release asset $asset."
+              exit 1
+            fi
+          done
 
           if ! release=$(gh release view "$TAG" --json apiUrl,isDraft); then
             commit_message=$(gh api "repos/$GH_REPO/git/commits/$COMMIT" --jq .message)
@@ -191,23 +244,19 @@ jobs:
 
           assets=$(release_assets)
           : > SHA256SUMS
-          for arch in arm64 x64; do
-            for extension in dmg zip; do
-              asset="SuperThread-$VERSION-$arch.$extension"
-              test -s "$asset"
+          for asset in "${expected_assets[@]}"; do
+            digest=$(asset_digest "$asset")
+            if [[ -z "$digest" ]]; then
+              gh release upload "$TAG" "$asset"
+              assets=$(release_assets)
               digest=$(asset_digest "$asset")
-              if [[ -z "$digest" ]]; then
-                gh release upload "$TAG" "$asset"
-                assets=$(release_assets)
-                digest=$(asset_digest "$asset")
-                if [[ "$digest" != "sha256:$(sha256sum "$asset" | cut -d ' ' -f 1)" ]]; then
-                  echo "::error::GitHub did not verify $asset."
-                  exit 1
-                fi
+              if [[ "$digest" != "sha256:$(sha256sum "$asset" | cut -d ' ' -f 1)" ]]; then
+                echo "::error::GitHub did not verify $asset."
+                exit 1
               fi
-              [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
-              printf '%s  %s\n' "${digest#sha256:}" "$asset" >> SHA256SUMS
-            done
+            fi
+            [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+            printf '%s  %s\n' "${digest#sha256:}" "$asset" >> SHA256SUMS
           done
 
           checksum_digest=$(asset_digest SHA256SUMS)

@@ -19,15 +19,17 @@ export function decodeClipboardWrite(data: string): string | undefined {
 interface ClipboardOptions {
   platform: string;
   writeText(text: string): Promise<void>;
+  readText(): Promise<string>;
   isLive(): boolean;
-  onError(): void;
+  onError(action: "copy" | "paste"): void;
 }
 
-type ClipboardTerminal = Pick<Terminal, "getSelection" | "buffer" | "modes" | "input" | "parser" | "attachCustomKeyEventHandler">;
+type ClipboardTerminal = Pick<Terminal, "getSelection" | "buffer" | "modes" | "input" | "paste" | "parser" | "attachCustomKeyEventHandler">;
 
 export function installTerminalClipboard(terminal: ClipboardTerminal, host: HTMLElement, options: ClipboardOptions): IDisposable {
+  let disposed = false;
   const writeText = (text: string): void => {
-    void options.writeText(text).catch(options.onError);
+    void options.writeText(text).catch(() => options.onError("copy"));
   };
   const copy = (event?: ClipboardEvent): boolean => {
     const text = terminal.getSelection();
@@ -47,8 +49,24 @@ export function installTerminalClipboard(terminal: ClipboardTerminal, host: HTML
   const onCopy = (event: ClipboardEvent): void => { copy(event); };
   host.addEventListener("copy", onCopy, true);
   terminal.attachCustomKeyEventHandler((event) => {
-    const shortcut = event.key.toLowerCase() === "c" && !event.altKey
-      && (options.platform === "darwin" ? event.metaKey && !event.ctrlKey : event.ctrlKey && event.shiftKey && !event.metaKey);
+    const key = event.key.toLowerCase();
+    const windowsControl = options.platform === "win32" && event.ctrlKey && !event.altKey && !event.metaKey;
+    const shiftInsert = options.platform === "win32" && key === "insert" && event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey;
+    const windowsPaste = windowsControl && key === "v" || shiftInsert;
+    if (windowsPaste) {
+      event.preventDefault();
+      if (event.type === "keydown") {
+        void options.readText().then((text) => {
+          if (!disposed && options.isLive()) terminal.paste(text);
+        }).catch(() => { if (!disposed) options.onError("paste"); });
+      }
+      return false;
+    }
+    const windowsCopy = windowsControl && key === "insert" && !event.shiftKey;
+    const copyModifier = options.platform === "darwin"
+      ? event.metaKey && !event.ctrlKey
+      : event.ctrlKey && event.shiftKey && !event.metaKey;
+    const shortcut = key === "c" && !event.altKey && copyModifier || windowsCopy;
     if (!shortcut) return true;
     if (event.type === "keydown" && copy()) event.preventDefault();
     return false;
@@ -62,6 +80,7 @@ export function installTerminalClipboard(terminal: ClipboardTerminal, host: HTML
     return true;
   });
   return { dispose: () => {
+    disposed = true;
     host.removeEventListener("copy", onCopy, { capture: true });
     terminal.attachCustomKeyEventHandler(() => true);
     osc.dispose();

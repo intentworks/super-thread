@@ -125,7 +125,7 @@ export function CodexSessionList({ thread, snapshot }: { thread: WorkThread; sna
         <ul>{records.map((record) => <CodexSessionRow key={recordKey(record)}
           projectName={snapshot.projects.find((project) => project.id === record.projectId)?.name ?? record.projectName}
           record={record} deviceName={snapshot.devices.find((device) => device.id === record.deviceId)?.name ?? record.deviceName}
-          unavailable={codexResumeUnavailable(snapshot, thread.id, record)} resuming={resuming !== null} opening={resuming === recordKey(record)}
+          unavailable={codexResumeUnavailable(snapshot, thread.id, record, window.desktop.platform === "win32")} resuming={resuming !== null} opening={resuming === recordKey(record)}
           onResume={() => void resume(record)} onUnlink={(trigger) => setUnlinkRequest({ record, trigger })} />)}</ul>
       </section>;
     })}

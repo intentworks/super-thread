@@ -18,12 +18,12 @@ export function ActivityList({ snapshot }: { snapshot: AppSnapshot }): React.Rea
   const local = useQuery({
     queryKey: ["terminal-activity", "local", localIds],
     queryFn: () => window.desktop.inspectTerminalActivity({ scope: "local" }),
-    enabled: localIds.length > 0, refetchInterval: 2_000, retry: false
+    enabled: !store.sidebarCollapsed && localIds.length > 0, refetchInterval: 2_000, retry: false
   });
   const remote = useQuery({
     queryKey: ["terminal-activity", "remote", remoteIds],
     queryFn: () => window.desktop.inspectTerminalActivity({ scope: "remote" }),
-    enabled: remoteIds.length > 0, staleTime: Infinity, refetchOnMount: "always",
+    enabled: !store.sidebarCollapsed && remoteIds.length > 0, staleTime: 0, refetchOnMount: "always",
     refetchOnWindowFocus: false, refetchOnReconnect: false, retry: false
   });
   const entries = activityEntries(snapshot);

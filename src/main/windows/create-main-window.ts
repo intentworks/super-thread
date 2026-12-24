@@ -4,6 +4,7 @@ import { BrowserWindow } from "electron";
 import { join } from "node:path";
 
 export function createMainWindow(): BrowserWindow {
+  const windows = process.platform === "win32";
   const window = new BrowserWindow({
     width: 1320,
     height: 840,
@@ -11,9 +12,7 @@ export function createMainWindow(): BrowserWindow {
     minHeight: 560,
     show: false,
     backgroundColor: "#181818",
-    titleBarStyle: "hidden",
-    frame: false,
-    trafficLightPosition: { x: 16, y: 18 },
+    ...(windows ? { frame: true, titleBarStyle: "default" as const } : { titleBarStyle: "hidden" as const, frame: false, trafficLightPosition: { x: 16, y: 12 } }),
     acceptFirstMouse: true,
     autoHideMenuBar: true,
     webPreferences: {

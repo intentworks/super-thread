@@ -6,7 +6,7 @@ import type { WorkspaceGitBaseline, WorkspaceChangeRecord } from "./workspace-ch
 import type { WorkThreadCompletion } from "./work-thread-finish";
 
 export type DeviceStatus = "online" | "offline" | "unknown";
-export type DeviceInitializationStep = "connection" | "terminal" | "skill" | "mcp";
+export type DeviceInitializationStep = "windows-terminal" | "connection" | "terminal" | "skill" | "mcp";
 export type DeviceInitialization =
   | { deviceId: string; status: "initializing"; step: DeviceInitializationStep }
   | { deviceId: string; status: "failed"; step: DeviceInitializationStep; error: string }
@@ -91,6 +91,7 @@ export interface Device {
   type: "local" | "remote";
   status: DeviceStatus;
   createdAt: string;
+  agentSettings?: import("./plugins/agent-settings").AgentSettingsInput[];
   terminalPresets?: TerminalPreset[];
   /** Missing on existing devices means recording is disabled. */
   codexRecordingEnabled?: boolean;
@@ -131,6 +132,7 @@ export interface RunningCodexSession {
 
 /** Fresh process-tree observations; never persisted with terminal sessions. */
 export interface TerminalProcessInspection { sessionId: string; programs: string[]; error?: string; }
+export interface TerminalCloseInspection { running: string[]; unchecked: string[]; }
 export interface InspectTerminalActivityInput { scope: "local" | "remote"; }
 
 export type CodexSessionIdentity = Pick<CodexSessionRecord, "projectId" | "deviceId" | "codexSessionId">;
@@ -237,6 +239,9 @@ export interface Session {
   name: string;
   status: SessionStatus;
   kind?: SessionKind;
+  /** Agent plugin that owns this terminal, when it is an Agent Terminal. */
+  agentId?: string;
+  agentPluginId?: string;
   order?: number;
   shell: string;
   pid?: number;
@@ -441,6 +446,7 @@ export interface CreateSessionInput {
   name?: string;
   kind?: ManagedSessionKind;
   terminalPresetId?: string;
+  agentId?: string;
 }
 
 export interface RenameSessionInput {

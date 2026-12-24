@@ -92,7 +92,8 @@ test("deletion follows the base branch's configured remote and differently named
   await f.publish();
   const risk = await f.inspect();
   assert.equal(risk.unmergedCommitCount, 0);
-  assert.equal(risk.changes?.repository?.comparison?.unavailable, "MR target unavailable");
+  assert.match(risk.changes?.repository?.warning ?? "", /inferred/);
+  assert.equal(risk.changes?.repository?.comparison, undefined);
   assert.equal(await f.git(f.checkout, "rev-parse", "master"), f.initial);
 });
 
@@ -213,7 +214,8 @@ for (const type of ["local", "remote"] as const) {
     const runner: CommandRunner = { run: async (program, args, options) => {
       assert.equal(program, "git");
       let stdout = "";
-      if (args.includes("--symbolic-full-name")) stdout = "refs/heads/master";
+      if (args.includes("merge-base")) stdout = commit;
+      else if (args.includes("--symbolic-full-name")) stdout = "refs/heads/master";
       else if (args.includes("for-each-ref")) stdout = "refs/heads/master\0upstream\0refs/heads/release\0refs/remotes/upstream/release";
       else if (args.includes("fetch")) {
         assert.deepEqual(args, ["-C", "/base checkout", "fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--", "upstream", "+refs/heads/release:refs/remotes/upstream/release"]);

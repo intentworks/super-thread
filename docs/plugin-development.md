@@ -10,6 +10,18 @@ Users choose an action from the workspace menu. The plugin runs locally and sync
 
 Existing plugins continue to use `apiVersion` 1 with their original manifest and `run(actionId, context)` entry point. Plugins for remote workspaces also run on the Mac. The host manages file selection and read-only access and passes a copy of the file content to the plugin. The sandbox exposes only the declared inputs. Paths, credentials, terminal I/O, system APIs, file writes, networking, command execution, task submission, and background execution are outside the v1 API.
 
+## Agent contributions
+
+A plugin can contribute Agent terminal definitions through `contributes.agents`. The host owns the definition, checks the executable on the Workspace's Device, and starts the Agent through the normal PTY session service. Plugin code does not receive process or terminal APIs.
+
+Each Agent declares an ID, display name, executable, argument list, and a version check command. An optional installer command can be exposed in Settings. Installation runs on the selected Device and must be explicitly started by the user. Agent sessions keep their Agent ID when persisted so they can be restored or reported as unavailable if the plugin is disabled.
+
+SuperThread includes Codex and Feynman presets. Their credentials and interactive login remain in the Agent terminal. Custom Agent definitions use the same Workspace `+` menu and do not require changes to SuperThread.
+
+Users can override launch and installation commands or disable an Agent per Device in Settings → Agents. Launch accepts an executable and literal arguments with quoting. Changing the executable replaces the declared check with a version check using `--version`. Clearing the installation command selects manual installation. Saving never runs the installer. The Enabled switch appears after verification and takes effect immediately on the selected Device. Users can also choose Add Agent to configure a CLI directly on a Device without writing a plugin. Installers run without interactive input. Write progress to stdout or stderr so users can follow it in Settings. Installation times out after ten minutes and each verification command after thirty seconds.
+
+On the local Windows device, Agent checks and installers run in Windows PowerShell. Use PowerShell-compatible commands for Windows Agents.
+
 ## Try the example
 
 Choose the repository's `plugins/examples/workspace-summary` folder under **Settings → Plugins → Import Plugin**. Review the source, ID, version, and permissions, then click **Install**. In a ready workspace with no deletion in progress, open **⋯ → Plugins → Workspace Summary** in the upper-right corner.

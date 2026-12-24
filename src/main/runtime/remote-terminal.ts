@@ -16,6 +16,7 @@ interface RemoteTerminalStart {
   token?: string;
   document?: SuperThreadMcpTerminal;
   resumeId?: string;
+  command?: string;
 }
 
 export function remoteTerminalStart(nonce: string, config: RemoteTerminalStart): string {

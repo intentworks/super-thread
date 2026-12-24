@@ -3,14 +3,15 @@ import type { WorkspaceDeleteInspection } from "@/shared/work-thread-finish";
 import { submoduleActivityLabel, submoduleStateLabel, type RepositoryCommits, type WorkspaceChangeInspection, type WorkspaceChangeRecord } from "@/shared/workspace-changes";
 
 export function CommitList({ repository, inline }: { repository: RepositoryCommits; inline?: boolean }) {
-  const { comparison, commits, warning, currentCommit } = repository;
+  const { comparison, startingPoint, commits, warning, currentCommit } = repository;
+  const startCommit = startingPoint?.commit ?? comparison?.baseCommit;
   const copyHash = async (hash: string) => {
     try { await window.desktop.writeClipboard(hash); toast.success("Commit hash copied"); }
     catch { toast.error("Could not copy commit hash"); }
   };
   const list = <>
     {!comparison && <p className="creation-note">Saved history since the workspace starting point.</p>}
-    {!inline && <p className="creation-note selectable">{comparison?.baseCommit && <>Base <code>{comparison.baseCommit.slice(0, 12)}</code> · </>}HEAD <code>{currentCommit?.slice(0, 12) ?? "No commits yet"}</code></p>}
+    {!inline && <p className="creation-note selectable">{startCommit && <>{startingPoint ? "Start" : "Base"} <code>{startCommit.slice(0, 12)}</code> · </>}HEAD <code>{currentCommit?.slice(0, 12) ?? "No commits yet"}</code></p>}
     {commits.length ? <ul>{commits.map(({ hash, subject }) => <li key={hash} className="commit-row selectable">
       <button type="button" className="commit-hash" title={`Copy ${hash}`} onClick={() => void copyHash(hash)}>{hash.slice(0, 12)}</button>
       <span className="commit-subject" title={subject}>{subject}</span>

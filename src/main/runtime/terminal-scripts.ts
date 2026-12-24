@@ -9,8 +9,10 @@ const installed = "[SuperThread] Terminal scripts ready.";
 const installCommand = `if command -v python3 >/dev/null 2>&1; then exec python3 -I -; fi; printf '%s\\n' '${pythonMissing}'`;
 
 export type DeployTerminalScripts = (connection: DeviceConnection, source: string) => Promise<string>;
-const deploy: DeployTerminalScripts = async (connection, source) =>
-  (await new DeviceCommandRunner(connection).run("sh", ["-c", installCommand], { input: source, timeoutMs: 12_000 })).stdout;
+const deploy: DeployTerminalScripts = async (connection, source) => {
+  const device = new DeviceCommandRunner(connection);
+  return (await device.run("sh", ["-c", installCommand], { input: source, timeoutMs: 12_000 })).stdout;
+};
 
 export class TerminalScripts {
   readonly directory: string;

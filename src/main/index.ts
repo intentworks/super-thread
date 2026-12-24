@@ -27,8 +27,20 @@ import { pluginContext, pluginWorkspaceScope } from "./plugins/plugin-context";
 import { PluginPages, PLUGIN_SCHEME } from "./plugins/plugin-pages";
 import { PluginData } from "./plugins/plugin-data";
 import { pluginChannels } from "../shared/plugins/contract";
+import { WindowsTerminalService } from "./application/windows-terminal-service";
 
 let mainWindow: BrowserWindow | null = null;
+const hasSingleInstanceLock = app.requestSingleInstanceLock();
+if (!hasSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  });
+}
 protocol.registerSchemesAsPrivileged([filePreviewProtocol,
   { scheme: PLUGIN_SCHEME, privileges: { standard: true, secure: true } }]);
 
@@ -37,7 +49,7 @@ app.setPath("userData", applicationUserDataPath(app.getPath("appData")));
 app.setName("Super Thread");
 nativeTheme.themeSource = "dark";
 
-app.whenReady().then(async () => {
+if (hasSingleInstanceLock) void app.whenReady().then(async () => {
   if (process.platform === "darwin") {
     app.dock.setIcon(join(process.resourcesPath, "icon.png"));
   }
@@ -46,9 +58,12 @@ app.whenReady().then(async () => {
   const sshCredentials = new SshCredentialStore(join(app.getPath("userData"), "ssh-credentials.json"), safeStorage);
   await sshCredentials.initialize();
   configureSshAuthentication((connection) => sshCredentials.environment(connection));
-  const terminals = new TerminalRuntime(undefined, undefined, undefined, planningSkill);
-  const workspaceStore = new JsonStore(join(app.getPath("userData"), "workspace-runtime.json"));
-  const service = new WorkspaceService(workspaceStore, terminals, undefined, undefined, undefined, undefined, new DeviceCodexInstaller(planningSkill), hosting, sshCredentials, true);
+  const userData = app.getPath("userData");
+  const windowsTerminal = process.platform === "win32" ? new WindowsTerminalService() : undefined;
+  const terminals = new TerminalRuntime(undefined, undefined, undefined, planningSkill, undefined, windowsTerminal?.usesPowerShell);
+  const workspaceStore = new JsonStore(join(userData, "workspace-runtime.json"));
+  const service = new WorkspaceService(workspaceStore, terminals, undefined, undefined, undefined, undefined, new DeviceCodexInstaller(planningSkill), hosting, sshCredentials, true,
+    windowsTerminal);
   await service.initialize();
   const browsers = new BrowserRuntime(service);
   const filePreview = createFilePreviewPlugin(workspaceStore, service);
@@ -63,8 +78,13 @@ app.whenReady().then(async () => {
       scope: id => pluginWorkspaceScope(service.snapshot(), id),
       readMarkdown: (id, path, maxBytes, signal) => service.workspaceFiles(id).read(path, maxBytes, signal, "markdown")
     },
-    [filePreview.installation]
+    [filePreview.installation],
+    device => device?.type === "local" && process.platform === "win32"
   );
+  service.setAgentResolver(async (id, deviceId) => {
+    const agent = (await plugins.listAgents(service.snapshot().devices.find(device => device.id === deviceId))).find(item => item.id === id && item.enabled);
+    return agent && { id: agent.id, pluginId: agent.pluginId, name: agent.name, command: agent.command, args: agent.args, check: agent.check };
+  });
   pluginPages = new PluginPages(plugins, pluginData, service, terminals);
   service.on("changed", () => { plugins.reconcileWorkspaces(); pluginPages.reconcile(); });
   app.once("will-quit", () => pluginRuntime.shutdown());
@@ -80,7 +100,7 @@ app.whenReady().then(async () => {
       if (!event.sender.isDestroyed()) event.sender.send(channels.agentProgress, token, progress);
     });
   });
-  app.once("will-quit", () => agent.cancel());
+  app.once("will-quit", () => agent.close());
   filePreview.registerHandlers(handle);
   powerMonitor.on("suspend", () => service.suspendTunnels());
   powerMonitor.on("resume", () => service.reconnectTunnels());
@@ -134,6 +154,11 @@ app.whenReady().then(async () => {
   updates.start();
 
   app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) openWindow(); });
+}).catch(error => {
+  const message = error instanceof Error ? error.stack || error.message : String(error);
+  console.error("Super Thread failed to start", message);
+  dialog.showErrorBox("Super Thread could not start", message);
+  app.quit();
 });
 
 app.on("window-all-closed", () => {

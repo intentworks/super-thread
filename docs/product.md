@@ -1,6 +1,14 @@
 # SuperThread Product Guide
 
-SuperThread is a macOS development workbench. **A Work Thread tracks what you want to do, and a Workspace provides the environment where you do it.** A thread can span projects and devices. You can also use workspaces on their own.
+SuperThread is a macOS and Windows development workbench. **A Work Thread tracks what you want to do, and a Workspace provides the environment where you do it.** A thread can span projects and devices. You can also use workspaces on their own.
+
+On Windows 10 and 11 x64, local workspaces use Windows PowerShell by default. SuperThread checks PowerShell at startup and opens Windows workspaces with Windows-installed tools.
+
+PowerShell opens the workspace’s original Windows path. Feynman installation uses its PowerShell installer on Windows, and its shell installer on macOS, Linux, and remote Linux devices. Codex session recording, the built-in Codex skill, and the terminal’s SuperThread MCP integration are available on macOS and SSH devices.
+
+Windows terminals use **Ctrl+Shift+C** to copy selected text and **Ctrl+Shift+V** to paste clipboard text. **Ctrl+C** always sends an interrupt to the terminal, including when text is selected. **Ctrl+Insert** also copies, and **Ctrl+V** and **Shift+Insert** also paste. These shortcuts work in PowerShell and SSH terminals.
+
+On macOS and Windows, right-click in a document or terminal to open its clipboard menu with Copy, Cut, and Paste and see the matching keyboard shortcuts. Copy and Cut are enabled when document text is selected. In terminals, Copy is enabled when terminal text is selected and Cut is unavailable.
 
 ## Two projects in one thread
 
@@ -27,6 +35,12 @@ You can disable or remove **File Preview** in **Settings → Plugins**. Disablin
 
 In remote workspaces, **Open in VS Code** opens the directory through VS Code Remote - SSH. If the device has no SSH username, Remote - SSH resolves the device hostname or alias using your local SSH configuration.
 
+## Agent terminals
+
+Settings includes an Agents section for installing and configuring terminal-based Agents. Codex and Feynman are provided as presets, and plugins can contribute additional Agent definitions. After an Agent is available on the Workspace's Device, choose it from **＋** to open it in the current Workspace directory. Agent terminals use the same input, output, resize, switch, restore and close behavior as regular terminals. Missing Agents can be installed or verified from Settings, while interactive login remains in the Agent terminal.
+
+Select a Device in Settings → Agents to see each Agent’s readiness, version or error, and commands. Expand a row to inspect commands or error details. Lists with more than six Agents include a name filter. Only verified installations show an Enabled switch, which saves immediately. Missing Agents show Not installed and offer Install when an installer is configured. Agents are enabled by default and appear in the Workspace menu after verification. Add Agent creates a named configuration on this Device with a launch command and optional install command. Custom Agents use the executable’s `--version` check. Edit opens a separate form for the commands. Removing a custom Agent deletes its configuration only and prevents resuming its saved sessions. Install shows elapsed time, recent output and verification progress. You can cancel or retry an installation without blocking other Agents. Save applies to that Device only. Disabled Agents remain editable and cannot start or resume. Workspace **＋** refreshes checks independently and offers enabled, ready Agents for that Device.
+
 ## From project to first terminal
 
 ```mermaid
@@ -38,7 +52,9 @@ flowchart LR
     W --> S["Open Terminal"]
 ```
 
-On first use, follow the guide to create a thread and workspace. The sidebar's **Threads** tab groups workspaces by thread. **Standalone** lists independent workspaces. To open a directory on its own, create a standalone workspace with **＋** in **Standalone**. Click the up arrow next to Settings at the bottom of the sidebar and choose **Workspaces** to see standalone workspaces and those belonging to active threads. Regular folders can also be projects.
+Use **Hide sidebar** to give the workspace more room. **Show sidebar** restores the previous width and scroll position. The sidebar slides in and out unless Reduce Motion is enabled in macOS.
+
+On first use, follow the guide to create a thread and workspace. The sidebar's **Threads** tab groups workspaces by thread. Threads appear in **Active**, **Planned**, then **Pending** order, with pinned threads first within each status. **Standalone** lists independent workspaces. To open a directory on its own, create a standalone workspace with **＋** in **Standalone**. Click the up arrow next to Settings at the bottom of the sidebar and choose **Workspaces** to see standalone workspaces and those belonging to active threads. Regular folders can also be projects.
 
 The terminal accepts Chinese and English punctuation according to the current macOS input method settings. Remote terminals require Python 3 on the target device. On first connection or after an app update, SuperThread installs terminal helper scripts under the SSH user's `~/.superthread/`, which must be writable. File and Git operations run on that device. The built-in browser runs on the Mac and can reach remote services through SSH port forwarding.
 
@@ -65,17 +81,17 @@ When you bring a new idea, Personal Agent asks one question at a time to clarify
 
 Each Work Thread has one conversation. Opening **Agent** beside **Document** adds it to the global list with the Work Thread name below the chat title. Both entry points share the discussion and prioritize that thread while allowing relevant context from other threads. Renaming the chat leaves its binding intact. **New chat** always starts an independent conversation. **Todos** stays beside **Agent**. Open **⋯** for **Changes** or **Codex**.
 
-- Click **New chat** above the global chat list. Right-click a chat or use its **⋯** menu to rename it in place or confirm permanent deletion. Work threads and todos are kept. Deleting a thread’s chat starts a fresh discussion the next time you use its Agent tab.
+- Click **New chat** above the global chat list. Right-click a chat or use its **⋯** menu to rename it in place or confirm removal from SuperThread (Codex keeps its own history). Work threads and todos are kept. Deleting a thread’s chat starts a fresh discussion the next time you use its Agent tab.
 - Replies appear as Markdown while Codex writes. The status distinguishes context preparation, Codex startup, conversation setup, waiting for a response, writing, and generating Work Threads. Proposed Work Threads appear together after the complete plan has been validated. Scroll up to read earlier messages and use the down arrow to return to the latest reply. **Copy** copies the completed reply as Markdown. Links display as text and remote images stay unloaded.
-- **Stop** cancels generation and keeps your question in the input. Only completed exchanges enter chat history.
+- **Stop** cancels generation and keeps your question in the input. Only completed exchanges enter SuperThread chat history. Codex may retain interrupted turns. After an interrupted submission, the next message starts a new Codex thread with recent completed exchanges.
 - Chats appear in order of last update, newest first, grouped by local date. Today (今天) and yesterday (昨天) come first. Other dates use MM-DD this year and YYYY-MM-DD in other years.
 - Show or hide the chat list on the right with the list icon beside **Working preferences** in the upper-right header. It starts collapsed each time the app launches. The list slides in from the right as the conversation and input adjust together. With Reduce Motion enabled, the layout changes immediately. Drag the divider to resize the list. Double-click to follow the workbench sidebar width again. Width is saved independently of the sidebar.
 - Open the **Working preferences** slider icon at the upper right of Personal Agent to edit working preferences for all chats, including Work Thread Agent conversations. Set **Response language** to **English** (default) or **中文** (Simplified Chinese). Save applies the language to future replies and proposed plans. Cancel leaves saved preferences unchanged and never blocks message sending.
 - Chats and **Working preferences** live under `~/Library/Application Support/super-thread/personal-agent/`. Codex runs from this directory with your existing login. Sent messages and the selected chat survive restarts. Unsent drafts are kept separately during the workbench session.
 - Click **Related items** beside **Working preferences** in the upper-right header to open a dialog and search Work Threads and Todos linked to or created in that chat. Work Thread Agent provides the same entry at the upper right of its conversation. Results use current names and statuses and open the owning thread or Todos page. Deleted entities remain labeled as deleted. New plan creation and **Add Todo** save entity IDs with the conversation, including across restarts. Older creation records that only saved names cannot be reliably linked. Removing a chat keeps its entities.
-- **Context** below the input explains what is shared with Codex. Messages include recent conversation context, preferences, cross-project work summaries and selected saved document excerpts. Results can miss older records. The assistant does not load terminal output, workspace files or recorded Codex conversation bodies as context.
+- **Context** below the input explains what is shared with Codex. Each chat uses a persistent Codex thread. SuperThread reuses the local App Server and resumes the thread after restart. Your message appears in Codex as you sent it. SuperThread supplies language, preferences and the focused thread separately and skips unchanged context on consecutive messages. Confirmation and preview data travel through tool calls and may be visible in Codex tool details. For older chats or missing Codex history, the next send starts a new Codex thread with excerpts from up to eight recent completed exchanges. Previous Codex records and your SuperThread chat history remain intact. For questions about work, Codex can search across projects and request thread details, saved document pages, Todos or progress separately. Ordinary conversation needs no work lookup. Ordinary discussion uses low reasoning effort. Plan confirmation and recognized planning or analysis questions use medium effort. Results can miss older records. The assistant does not load terminal output, workspace files or recorded Codex conversation bodies as context.
 
-Review each proposed document, Todo and dependency before clicking **Create planned threads** inside the **Planned Work Threads** block. New plans have no configured workspaces and start manually. In an unfinished thread’s **Agent** tab, expand **Save to…** to edit the latest reply before appending it to the saved document or adding a Todo. Finish and cleanup remain separate actions.
+A preview stays in the conversation across restarts. Select threads and their predecessors, then review each proposed document, Todo and dependency before clicking **Create planned threads** inside the **Planned Work Threads** block. New plans have no configured workspaces and start manually. In an unfinished thread’s **Agent** tab, expand **Save to…** to edit the latest reply before appending it to the saved document or adding a Todo. Finish and cleanup remain separate actions.
 
 ## Plan, pause, and continue
 
@@ -104,7 +120,7 @@ stateDiagram-v2
 | Action | When you return |
 | --- | --- |
 | Switch workspaces or close only the Mac window | The app stays running and can reattach to the original terminal. Reopening the window reloads browser pages |
-| Close a terminal tab | The session ends and the tab is removed. The working directory and other terminals are kept |
+| Close a terminal tab | If a running process is detected, SuperThread asks for confirmation in an app dialog. Confirming ends the session and removes the tab. The working directory and other terminals are kept |
 | Quit and relaunch the app | Workspaces, documents, and open tabs are kept. The app tries to start a new shell in the recorded directory |
 | Lose the SSH connection | Remote terminal jobs are cleaned up. Reconnecting starts a new shell. Port forwarding can reconnect independently |
 
@@ -116,7 +132,7 @@ SuperThread checks the local device on launch and automatically installs or upda
 
 ## Update Super Thread
 
-The app checks GitHub for stable releases on startup and while running. You can also choose **Check for Updates…** from the application menu. The source build provides instructions to pull and restart. In the installed app, confirming the update downloads and verifies the disk image for your Mac and opens the installer. Quit Super Thread, replace the old version in Applications, and reopen it. On quit, the app still checks for running terminals and unsaved documents.
+Each stable GitHub release includes macOS installers for Apple Silicon and Intel and a Windows x64 installer. The app checks for stable releases on startup and while running. You can also choose **Check for Updates…** from the application menu. The source build provides instructions to pull and restart. In the installed app, confirming the update downloads, verifies, and opens the installer for your platform. On quit, the app still checks for running terminals and unsaved documents.
 
 ## Finish work and clean up directories
 
@@ -136,10 +152,10 @@ flowchart TD
     W --> F
 ```
 
-- **Changes** shows commits on each workspace’s current branch that are absent from the merge request target, including local commits you haven’t pushed. It compares against the target on `origin` when available, otherwise the local base. Opening **Changes** checks each workspace once. Leave and reopen the tab to see newer commits. If a check fails, **Retry** checks only that workspace. The tab count sums the latest results across active workspaces. Current and saved commit lists include every commit, with one commit per line. Long messages are truncated with an ellipsis; hover over a message to read its full text. Click a commit hash to copy it.
+- **Changes** shows all commits reachable from the workspace HEAD since its fixed starting commit, including local commits you haven’t pushed and commits made directly on the base branch. The starting commit is captured when the workspace is created and stays unchanged after refresh, merge, and restart. Reading Changes does not fetch the target branch. Opening **Changes** checks each workspace once. Leave and reopen the tab to see newer commits. If a check fails, **Retry** checks only that workspace and previous results remain visible. The tab count sums the latest results across active workspaces. Current and saved commit lists include every commit, with one commit per line. Long messages are truncated with an ellipsis; hover over a message to read its full text. Click a commit hash to copy it. Older workspaces without a saved starting point infer it once from current Git history, persist it, and show a warning that earlier work may be missing. An unknown starting point or unreadable history reports an error instead of an empty result.
 - **Finish checks** show a green message for each workspace that passes deletion checks without warnings. Submodules start collapsed. When changes are detected, expand the summary to review them. Deletion risks remain visible even when the summary is collapsed.
 - **Finish progress** stays visible at the bottom of the dialog while checks and cleanup run. It shows the current operation, workspace name and position in each pass, then indicates when the thread outcome is being saved.
-- **Finish and Delete** save the branch comparison in **Changes**. Finished threads show the workspaces present at the start of the latest successful Finish. Expand **History** to see earlier deletions and previous finishes. History starts collapsed and includes all saved summaries for reopened threads and older threads without a saved workspace list. A normal merge into the target removes those commits from the comparison. Squash merges can leave the original commits listed even when the deletion check finds no remaining code to merge. Older summaries and submodule changes keep their original starting point.
+- **Finish and Delete** persist the fixed starting point, final HEAD, and full commit hashes and subjects in **Changes** before deleting directories or branches. Merging into the target does not remove these records. Finished threads show the workspaces present at the start of the latest successful Finish. Expand **History** to see earlier deletions and previous finishes. History starts collapsed and includes all saved summaries for reopened threads and older threads without a saved workspace list. History reads the saved summary after branch deletion and does not require the original Git objects. It retains commit summaries, without archiving full diffs. Existing saved summaries keep their original comparison semantics. Deletion safety remains a separate comparison against the current target, including squash-merge detection.
 - **Non-Git project directories** skip Git checks in Finish and Delete. SuperThread marks the workspace safe to remove and keeps the directory and its files.
 - **Before deleting a worktree**, SuperThread checks for uncommitted changes, untracked files, and unmerged commits. A remote base is refreshed first when available, and a failed refresh blocks forced cleanup. If cleanup fails partway through, the thread keeps its original status and a retry handles only the remaining workspaces.
 - **If a worktree directory was deleted outside the app**, you can still delete the workspace or finish the thread. If the Git registration matches the workspace, SuperThread removes the stale registration and branch. A leftover branch with unmerged commits still requires explicit confirmation. If the registration points to another branch or a detached HEAD, SuperThread removes the workspace record and preserves the Git registration and branch.

@@ -31,6 +31,10 @@ export class SshCredentialStore {
   async initialize(): Promise<void> {
     try { this.records = recordsSchema.parse(JSON.parse(await readFile(this.path, "utf8"))); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new Error("Could not read saved SSH credentials."); }
+    // The askpass broker is a Unix-domain socket and uses /bin/sh and curl.
+    // Windows local workspaces need no SSH, so do not fail application
+    // startup while preparing an SSH helper that cannot run on Windows.
+    if (process.platform === "win32") return;
     // A short path avoids Unix socket length limits on macOS.
     this.directory = await mkdtemp(join(tmpdir(), "st-ssh-"));
     await chmod(this.directory, 0o700);

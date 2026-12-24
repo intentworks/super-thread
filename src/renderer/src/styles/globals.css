@@ -21,8 +21,7 @@
   --space-6: 24px;
   --control-height: 34px;
   --chrome-control-height: 28px;
-  --workspace-header-height: 40px;
-  --window-titlebar-height: 52px;
+  --window-titlebar-height: 40px;
   --workspace-tab-height: 32px;
   --workspace-toolbar-height: 32px;
   --sidebar-row-height: 32px;
@@ -197,14 +196,45 @@ input, textarea, [contenteditable="true"], .selectable {
   line-height: 1.35;
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .app-frame {
+    --sidebar-motion: 200ms cubic-bezier(.2, .7, .3, 1);
+  }
+
+  .sidebar {
+    transition: margin-left var(--sidebar-motion);
+  }
+
+  .sidebar-title-actions {
+    transition: opacity 100ms ease 80ms;
+  }
+
+  .sidebar-is-collapsed .sidebar-title-actions {
+    opacity: 0;
+    transition: opacity 40ms ease;
+  }
+
+  :is(.workspace-header, .thread-document-header.drag, .empty-titlebar, .work-thread-page-header,
+      .device-page-header, .onboarding-header, .project-page-header) {
+    transition: padding-left var(--sidebar-motion), height var(--sidebar-motion), min-height var(--sidebar-motion);
+  }
+
+  .sidebar-reopen {
+    transition: opacity 100ms ease 100ms;
+
+    @starting-style {
+      opacity: 0;
+    }
+  }
+}
+
 .sidebar-title {
   position: relative;
-  height: 56px;
+  height: var(--window-titlebar-height);
   flex: none;
   display: flex;
   align-items: center;
   padding: 0 8px 0 76px;
-  border-bottom: 1px solid transparent;
 }
 
 .sidebar-title-actions {
@@ -249,7 +279,7 @@ input, textarea, [contenteditable="true"], .selectable {
 .sidebar-reopen {
   position: absolute;
   z-index: 1;
-  top: 11px;
+  top: calc((var(--window-titlebar-height) - var(--control-height)) / 2);
   left: 76px;
   width: var(--control-height);
   height: var(--control-height);
@@ -978,11 +1008,7 @@ input, textarea, [contenteditable="true"], .selectable {
   padding-left: 112px;
 }
 
-/* AppKit's 16px buttons with an 18px top margin have a 26px center. */
-.sidebar-is-collapsed .workspace-header,
 .sidebar-is-collapsed .thread-document-header.drag {
-  height: var(--window-titlebar-height);
-  min-height: var(--window-titlebar-height);
   border-bottom: 0;
   box-shadow: inset 0 -1px var(--border);
 }
@@ -1073,13 +1099,14 @@ input, textarea, [contenteditable="true"], .selectable {
 
 .workspace-header {
   position: relative;
-  height: var(--workspace-header-height);
+  height: var(--window-titlebar-height);
+  min-height: var(--window-titlebar-height);
   flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 0 var(--space-3);
-  border-bottom: 1px solid var(--border);
+  box-shadow: inset 0 -1px var(--border);
   background: var(--chrome);
   gap: var(--space-2);
 }
@@ -1299,6 +1326,30 @@ input, textarea, [contenteditable="true"], .selectable {
 
 .context-menu button:hover {
   background: var(--muted);
+}
+
+.clipboard-context-menu {
+  padding: var(--space-1);
+  border-color: var(--border-strong);
+}
+
+.clipboard-context-menu button {
+  grid-template-columns: 17px 1fr;
+  gap: var(--space-2);
+}
+
+.clipboard-context-menu button:disabled {
+  color: var(--control-disabled-foreground);
+  background: transparent;
+  cursor: default;
+}
+
+.clipboard-context-menu kbd {
+  margin-left: auto;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: var(--text-xs);
+  white-space: nowrap;
 }
 
 .context-menu .danger {
@@ -3755,8 +3806,8 @@ input, textarea, [contenteditable="true"], .selectable {
 
 .thread-document-header {
   position: relative;
-  height: var(--workspace-header-height);
-  min-height: var(--workspace-header-height);
+  height: var(--window-titlebar-height);
+  min-height: var(--window-titlebar-height);
   flex: none;
   display: flex;
   align-items: center;
@@ -5107,3 +5158,31 @@ input, textarea, [contenteditable="true"], .selectable {
   align-items: center;
   gap: 12px;
 }
+
+.agent-status { font-size: var(--text-control); color: var(--muted-foreground); }
+.agent-status[data-ready="true"] { color: var(--success); }
+.settings-form .plugin-controls { align-items: flex-end; }
+.settings-form :is(select, input, button) { -webkit-app-region: no-drag; }
+.agent-heading, .agent-toggle { display: flex; align-items: center; gap: var(--space-2); }
+.agent-heading { align-self: stretch; flex-wrap: wrap; justify-content: space-between; }
+.agent-toggle { min-height: 32px; cursor: pointer; -webkit-app-region: no-drag; }
+.agent-toggle input { appearance: none; margin: 0; width: 32px; height: 19px; border-radius: 12px; background: var(--accent); border: 1px solid var(--input-border); cursor: inherit; }
+.agent-toggle input::before { content: ""; display: block; margin: 2px; width: 13px; height: 13px; background: var(--primary); border-radius: 50%; }
+.agent-toggle input:checked { background: var(--success); }
+.agent-toggle input:checked::before { transform: translateX(13px); background: var(--muted); }
+.agent-toggle:has(:disabled) { opacity: .6; cursor: default; }
+.agent-progress { display: grid; align-self: stretch; min-width: 0; gap: var(--space-2); }
+.agent-progress .plugin-controls { align-items: center; justify-content: space-between; }
+.agent-progress pre { margin: 0; padding: var(--space-3); max-height: 130px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; background: var(--muted); border-radius: var(--radius-control); }
+.agent-settings-list { gap: var(--space-3); }
+.agent-settings-row { border-top: 1px solid var(--border); font-size: var(--text-control); }
+.agent-settings-row .agent-heading { min-height: 48px; flex-wrap: nowrap; }
+.agent-summary { display: flex; flex: 1; align-items: center; gap: var(--space-2); min-width: 0; height: 40px; padding: 0; color: var(--foreground); background: transparent; border: 0; font: inherit; }
+.agent-summary svg, .agent-summary .agent-status { flex: none; }
+.agent-summary svg, .agent-version { color: var(--muted-foreground); }
+.agent-summary[aria-expanded="true"] svg { transform: rotate(90deg); }
+.agent-summary strong, .agent-version { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-summary strong { flex-shrink: 0; max-width: min(44%, calc(100% - 132px)); }
+.agent-details, .agent-settings-row .agent-progress { padding: 0 0 var(--space-3) 22px; overflow-wrap: anywhere; }
+.agent-details { line-height: 1.8; color: var(--muted-foreground); user-select: text; }
+.agent-details code { color: var(--foreground); }

@@ -62,6 +62,21 @@ test("remote terminals use one SSH PTY and never schedule background probes", as
   assert.equal(runtime.has(session.id), false);
 });
 
+test("Agent launch commands use the interactive login shell and preserve arguments", async () => {
+  const terminal = fakePty();
+  let program = "";
+  let args: string[] = [];
+  const runtime = testRuntime(undefined, (nextProgram, nextArgs) => {
+    program = nextProgram;
+    args = nextArgs as string[];
+    return terminal.instance;
+  });
+  await runtime.create({ ...session, id: "agent-terminal" }, { ...workspace, path: "/tmp/agent workspace" }, { ...device, id: "local", type: "local" }, { ...connection, deviceId: "local", transport: "local", config: {} }, undefined, undefined, "'codex' '--profile' 'research mode'");
+  assert.equal(program, process.env.SHELL || "/bin/zsh");
+  assert.deepEqual(args.slice(0, 2), ["-lic", "'codex' '--profile' 'research mode'\nexec \"${SHELL:-/bin/sh}\" -l"]);
+  runtime.kill("agent-terminal");
+});
+
 test("runtime refuses removed managed kinds before spawning", async () => {
   let spawns = 0;
   const runtime = testRuntime(undefined, () => { spawns++; return fakePty().instance; });

@@ -1,6 +1,19 @@
 import type { MessageBoxOptions } from "electron";
+import type { TerminalCloseInspection } from "../../shared/domain";
 
-export interface TerminalCloseInspection { running: string[]; unchecked: string[]; }
+interface TerminalCloseService {
+  inspectTerminalPrograms(ids: string[]): Promise<TerminalCloseInspection>;
+  killSession(id: string): Promise<void>;
+}
+
+export async function requestTerminalClose(service: TerminalCloseService, id: string, force = false): Promise<TerminalCloseInspection | undefined> {
+  if (!force) {
+    const inspection = await service.inspectTerminalPrograms([id]);
+    if (inspection.running.length || inspection.unchecked.length) return inspection;
+  }
+  await service.killSession(id);
+  return undefined;
+}
 
 export function terminalCloseOptions(inspection: TerminalCloseInspection, action: "quit" | "close"): MessageBoxOptions | undefined {
   if (!inspection.running.length && !inspection.unchecked.length) return;

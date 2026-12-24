@@ -35,7 +35,10 @@ export interface WorkspaceChangeInspection {
   baseline: WorkspaceGitBaseline;
   /** Absent on summaries saved before repository commit collection was supported. */
   repository?: {
+    /** Present on legacy summaries that compared against a moving target. */
     comparison?: BranchComparison;
+    startingPoint?: WorkspaceGitBaseline;
+    branch?: string;
     currentCommit?: string;
     commits: Array<{ hash: string; subject: string }>;
     warning?: string;
@@ -46,7 +49,7 @@ export interface WorkspaceChangeInspection {
 export type RepositoryCommits = NonNullable<WorkspaceChangeInspection["repository"]>;
 
 export function comparisonKey(repository: RepositoryCommits): string {
-  return JSON.stringify([repository.comparison?.branch, repository.comparison?.base, repository.comparison?.baseCommit, repository.currentCommit]);
+  return JSON.stringify([repository.comparison?.branch, repository.comparison?.base, repository.comparison?.baseCommit, repository.currentCommit, repository.branch, repository.startingPoint?.commit, repository.startingPoint?.unborn, repository.startingPoint?.source, repository.warning]);
 }
 
 export type WorkspaceDeletionRecovery = "directory" | "missing" | "missing-with-changed-registration";
@@ -88,9 +91,12 @@ export function submoduleStateLabel(change: SubmoduleChange): string {
 const plain = (text: string): string => text.replace(/[\r\n]/g, " ").replace(/[\\`*_{}\[\]<>#|]/g, "\\$&");
 
 export function repositoryMarkdown(repository: RepositoryCommits): string {
-  const { comparison, currentCommit, commits, warning } = repository;
+  const { comparison, startingPoint, currentCommit, commits, warning } = repository;
   const lines = ["### Repository commits"];
-  if (comparison) {
+  if (startingPoint) {
+    lines.push(`- Starting commit: ${startingPoint.commit ?? (startingPoint.unborn ? "Empty repository" : "Unknown")}`);
+    if (repository.branch) lines.push(`- Branch: ${plain(repository.branch)}`);
+  } else if (comparison) {
     lines.push(`- Comparison: ${plain(comparison.branch || "HEAD")} → ${plain(comparison.base)}`);
     if (comparison.baseCommit) lines.push(`- Base commit: ${comparison.baseCommit}`);
   } else lines.push("Commits reachable from the current commit, excluding the starting history; includes merged commits and may include work by others.");

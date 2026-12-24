@@ -48,7 +48,7 @@ import type {
   SetupProjectInput,
   TerminalOutput,
   TerminalReplay,
-  TerminalProcessInspection, InspectTerminalActivityInput,
+  TerminalProcessInspection, TerminalCloseInspection, InspectTerminalActivityInput,
   UpdateProjectInput,
   UpdateRemoteDeviceInput
 } from "./domain";
@@ -199,7 +199,8 @@ export const channels = {
   renameSession: "session:rename",
   terminalOutput: "session:output",
   dataChanged: "app:data-changed",
-  menuAction: "menu:action"
+  menuAction: "menu:action",
+  initializeWindowsTerminal: "windows-terminal:initialize"
 } as const;
 
 export const sshTunnelSchema = z.object({
@@ -526,8 +527,11 @@ export const createSessionSchema = z.object({
   workspaceId: z.string().min(1),
   name: z.string().trim().min(1).max(80).optional(),
   kind: z.literal("shell").optional(),
-  terminalPresetId: z.string().min(1).optional()
-}).strict().refine((input) => !input.terminalPresetId || !input.kind || input.kind === "shell", "Custom terminals must use a shell");
+  terminalPresetId: z.string().min(1).optional(),
+  agentId: z.string().min(1).optional()
+}).strict()
+  .refine((input) => !input.terminalPresetId || !input.kind || input.kind === "shell", "Custom terminals must use a shell")
+  .refine((input) => !(input.terminalPresetId && input.agentId), "Choose either a custom terminal or an Agent Terminal");
 
 export const saveTerminalPresetSchema = z.object({
   deviceId: z.string().min(1),
@@ -588,6 +592,7 @@ export interface WorkspaceFileDownloadProgress { requestId: string; bytesWritten
 export type MenuAction = "settings" | "new-work-thread" | "new-workspace" | "add-project" | "add-device" | "new-terminal" | "close-tab" | "reload-tab";
 
 export interface DesktopBridge {
+  initializeWindowsTerminal(): Promise<void>;
   personalAgent(request: z.infer<typeof agentRequest>, onProgress?: (progress: AgentProgress) => void): Promise<AgentState>;
   plugins: import("./plugins/contract").PluginBridge;
   inspectTerminalActivity(input: InspectTerminalActivityInput): Promise<TerminalProcessInspection[]>;
@@ -682,7 +687,7 @@ export interface DesktopBridge {
   attachSession(id: string): Promise<TerminalReplay>;
   writeSession(id: string, data: string): void;
   resizeSession(id: string, cols: number, rows: number): void;
-  killSession(id: string, force?: boolean): Promise<void>;
+  killSession(id: string, force?: boolean): Promise<TerminalCloseInspection | undefined>;
   renameSession(input: RenameSessionInput): Promise<void>;
   onTerminalOutput(listener: (event: TerminalOutput) => void): () => void;
   onDataChanged(listener: () => void): () => void;

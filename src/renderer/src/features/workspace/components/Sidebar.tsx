@@ -10,7 +10,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import type { AppSnapshot, ReorderWorkThreadsInput, WorkThread, Workspace } from "@/shared/domain";
 import { useWorkbenchStore } from "../../../state/workbench-store";
-import { compareWorkThreads, workspaceProjectName } from "../selection";
+import { sidebarWorkThreads, workspaceProjectName } from "../selection";
 import { EditWorkspaceDialog } from "./EditWorkspaceDialog";
 import { WorkThreadAge } from "./WorkThreadAge";
 import { RenameWorkThreadDialog } from "./RenameWorkThreadDialog";
@@ -76,10 +76,7 @@ export function Sidebar({ snapshot }: { snapshot: AppSnapshot }): React.ReactNod
   const [footerExpanded, setFooterExpanded] = useState(false);
   const FooterChevron = footerExpanded ? ChevronDown : ChevronUp;
   const footerToggleLabel = footerExpanded ? "Collapse sidebar navigation" : "Expand sidebar navigation";
-  const sidebarThreads = useMemo(() => snapshot.workThreads
-    .filter((thread) => thread.status !== "finished")
-    .sort((left, right) => Number(left.status === "pending") - Number(right.status === "pending")
-      || compareWorkThreads(left, right)), [snapshot.workThreads]);
+  const sidebarThreads = useMemo(() => sidebarWorkThreads(snapshot.workThreads), [snapshot.workThreads]);
   const activeThreads = sidebarThreads.filter((thread) => thread.status === "active");
   const standaloneWorkspaces = snapshot.workspaces.filter((workspace) => workspace.workThreadId === undefined)
     .sort((left, right) => Number(Boolean(right.pinned)) - Number(Boolean(left.pinned)));
@@ -304,10 +301,9 @@ export function Sidebar({ snapshot }: { snapshot: AppSnapshot }): React.ReactNod
     );
   };
 
-  if (sidebarCollapsed) return null;
-
   return (
-    <aside className={`sidebar ${sidebarWidth < 216 ? "is-compact" : ""}`} style={{ width: sidebarWidth, minWidth: sidebarWidth }}>
+    <aside className={`sidebar ${sidebarWidth < 216 ? "is-compact" : ""}`} inert={sidebarCollapsed}
+      style={{ width: sidebarWidth, minWidth: sidebarWidth, marginLeft: sidebarCollapsed ? -sidebarWidth : 0 }}>
       <div className={`sidebar-title drag ${sidebarWidth < 216 ? "is-compact" : ""}`}>
         <div className="sidebar-title-actions no-drag">
           <button type="button" className="sidebar-activity-toggle" aria-label="Activity view" title="Activity view" aria-pressed={sidebarView === "activity"} onClick={() => {

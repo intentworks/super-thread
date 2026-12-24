@@ -1,3 +1,5 @@
+import { interactiveLoginShellCommand } from "../runtime/login-shell";
+import { powerShellArgs, windowsPowerShell } from "../runtime/windows-powershell";
 import { hostname } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import type {
@@ -30,6 +32,8 @@ interface DeviceDependencies {
   directory(device: Device, connection: DeviceConnection): WorkspaceDirectoryRuntime;
   runner(connection: DeviceConnection): CommandRunner;
   codexInstaller?: CodexDeviceInstaller;
+  prepareWindowsTerminal?(): Promise<void>;
+  usesPowerShell?(connection: DeviceConnection): boolean;
   prepareTerminal?(connection: DeviceConnection): Promise<void>;
   startMcp?(): Promise<void>;
   credentials?: Pick<SshCredentialStore, "prepare" | "remove">;
@@ -106,15 +110,19 @@ export class DeviceService {
   initializationStates(snapshot: AppSnapshot): DeviceInitialization[] {
     return snapshot.connections.flatMap(connection => {
       const setup = this.deviceSetups.get(connection.deviceId);
-      return setup?.connection === JSON.stringify(connection) ? [setup.state] : [];
+      return setup?.connection === this.initializationKey(connection) ? [setup.state] : [];
     });
+  }
+
+  private initializationKey(connection: DeviceConnection): string {
+    return JSON.stringify([connection, !!this.deps.usesPowerShell?.(connection)]);
   }
 
   initializeDevice(deviceId: string): Promise<void> {
     const snapshot = this.store.snapshot();
     requireDevice(snapshot, deviceId);
     const connection = requireConnection(snapshot, deviceId);
-    const signature = JSON.stringify(connection);
+    const signature = this.initializationKey(connection);
     const existing = this.deviceSetups.get(deviceId);
     if (existing?.connection === signature && (existing.state.status === "initializing" ||
       (existing.state.status === "ready" && (connection.transport === "local" || !this.deps.startMcp || this.managedTunnel(deviceId)?.status === "active")))) {
@@ -131,18 +139,20 @@ export class DeviceService {
 
   private async runInitialization(connection: DeviceConnection, setup: DeviceSetup): Promise<void> {
     const { deviceId, transport } = connection;
-    const { prepareTerminal, startMcp, codexInstaller } = this.deps;
+    const { prepareWindowsTerminal, prepareTerminal, startMcp, codexInstaller } = this.deps;
+    const nativeShell = this.deps.usesPowerShell?.(connection);
     const steps: [DeviceInitializationStep, () => Promise<void>][] = [];
     if (transport === "ssh") steps.push(["connection", () => this.probeConnection(connection)]);
-    if (prepareTerminal) steps.push(["terminal", () => prepareTerminal(connection)]);
-    if (codexInstaller) steps.push(["skill", () => this.ensurePlanningSkill(connection)]);
+    if (transport === "local" && prepareWindowsTerminal) steps.push(["windows-terminal", prepareWindowsTerminal]);
+    if (!nativeShell && prepareTerminal) steps.push(["terminal", () => prepareTerminal(connection)]);
+    if (!nativeShell && codexInstaller) steps.push(["skill", () => this.ensurePlanningSkill(connection)]);
     if (startMcp) steps.push(["mcp", async () => {
       await startMcp();
       if (transport === "ssh") await this.waitForMcpTunnel(deviceId, setup);
     }]);
     const assertCurrent = () => {
-      if (this.stopped || this.deviceSetups.get(deviceId) !== setup ||
-        JSON.stringify(this.store.snapshot().connections.find(item => item.deviceId === deviceId)) !== setup.connection) {
+      const current = this.store.snapshot().connections.find(item => item.deviceId === deviceId);
+      if (this.stopped || this.deviceSetups.get(deviceId) !== setup || !current || this.initializationKey(current) !== setup.connection) {
         throw new Error("The device connection changed during initialization. Retry with the current connection.");
       }
     };
@@ -322,6 +332,7 @@ export class DeviceService {
     const device = requireDevice(snapshot, deviceId);
     if (!device.codexRecordingEnabled) return;
     const connection = requireConnection(snapshot, deviceId);
+    if (this.deps.usesPowerShell?.(connection)) return;
     const operation = Symbol();
     this.recordingSetups.set(deviceId, operation);
     let setup: NonNullable<Device["codexRecordingSetup"]>;
@@ -344,7 +355,7 @@ export class DeviceService {
 
   private ensurePlanningSkill(connection: DeviceConnection): Promise<void> {
     const installer = this.deps.codexInstaller;
-    if (!installer) return Promise.resolve();
+    if (!installer || this.deps.usesPowerShell?.(connection)) return Promise.resolve();
     const deviceId = connection.deviceId;
     const signature = JSON.stringify(connection);
     const current = this.planningSkillChecks.get(deviceId);
@@ -427,6 +438,20 @@ export class DeviceService {
     } catch (error) {
       throw new Error(`Unable to list directories on ${device.name}: ${errorMessage(error)}`);
     }
+  }
+
+  async runCommand(deviceId: string, command: string, progress: import("../runtime/command-runner").CommandProgress = {}): Promise<string> {
+    const snapshot = this.store.snapshot();
+    requireDevice(snapshot, deviceId);
+    const connection = requireConnection(snapshot, deviceId);
+    const runner = this.deps.runner(connection);
+    const options = {
+      timeoutMs: progress.onOutput ? 600_000 : 30_000, preserveOutput: true,
+      signal: progress.signal ?? new AbortController().signal, onOutput: progress.onOutput
+    };
+    if (this.deps.usesPowerShell?.(connection)) return (await runner.run(windowsPowerShell, powerShellArgs(command), options)).stdout;
+    const result = await runner.run("sh", ["-c", interactiveLoginShellCommand(command)], options);
+    return result.stdout;
   }
 
   async saveTerminalPreset(input: SaveTerminalPresetInput): Promise<void> {

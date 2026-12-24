@@ -1,4 +1,3 @@
-import { mergeTargetBranch } from "./merge-request-runtime";
 import os from "node:os";
 import { lstat, realpath } from "node:fs/promises";
 import { basename, join, posix } from "node:path";
@@ -9,6 +8,7 @@ import { DeviceCommandRunner, type CommandRunner } from "./command-runner";
 import { DirectoryRuntime } from "./directory-runtime";
 import { SubmoduleChanges } from "./submodule-changes";
 import { comparisonKey, type RepositoryCommits, type SubmoduleChange, type WorkspaceChangeInspection, type WorkspaceDeletionRecovery, type WorkspaceGitBaseline } from "../../shared/workspace-changes";
+import { normalizeWindowsPath } from "./windows-paths";
 
 interface RefreshedBase { commit: string; ref?: string; }
 
@@ -34,14 +34,22 @@ export class GitRuntime {
     // Resolve the selected directory first: Git is optional, but an accessible directory is required.
     const root = await new DirectoryRuntime(this.device, this.connection, this.runner).resolve(repositoryPath);
     const name = (this.device.type === "remote" ? posix.basename(root) : basename(root)) || "project";
-    const gitRoot = await this.runner.run("sh", ["-c", "git rev-parse --show-toplevel 2>/dev/null || :"], { cwd: root }).then((result) => result.stdout);
+    const gitRoot = this.device.type === "local" && process.platform === "win32"
+      ? await this.runner.run("git", ["-C", root, "rev-parse", "--show-toplevel"], { cwd: root }).then(result => normalizeWindowsPath(result.stdout)).catch(() => "")
+      : await this.runner.run("sh", ["-c", "git rev-parse --show-toplevel 2>/dev/null || :"], { cwd: root }).then((result) => result.stdout);
     // Importing a subdirectory must preserve that directory, rather than silently selecting its parent repository.
-    if (gitRoot !== root) return { root, name };
-    const [remote, branch] = await Promise.all([
-      this.runner.run("sh", ["-c", "git remote get-url origin 2>/dev/null || :"], { cwd: root }).then((result) => result.stdout),
-      this.runner.run("sh", ["-c", "git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null || git branch --show-current"], { cwd: root })
-        .then((result) => result.stdout.replace(/^origin\//, ""))
-    ]);
+    if (gitRoot !== (this.device.type === "local" && process.platform === "win32" ? normalizeWindowsPath(root) : root)) return { root, name };
+    const [remote, branch] = this.device.type === "local" && process.platform === "win32"
+      ? await Promise.all([
+        this.runner.run("git", ["-C", root, "remote", "get-url", "origin"], { cwd: root }).then(result => result.stdout).catch(() => ""),
+        this.runner.run("git", ["-C", root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], { cwd: root })
+          .then(result => result.stdout.replace(/^origin\//, "")).catch(() => this.runner.run("git", ["-C", root, "branch", "--show-current"], { cwd: root }).then(result => result.stdout))
+      ])
+      : await Promise.all([
+        this.runner.run("sh", ["-c", "git remote get-url origin 2>/dev/null || :"], { cwd: root }).then((result) => result.stdout),
+        this.runner.run("sh", ["-c", "git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null || git branch --show-current"], { cwd: root })
+          .then((result) => result.stdout.replace(/^origin\//, ""))
+      ]);
     return { root, name, remote: remote || undefined, defaultBranch: branch || "HEAD" };
   }
 
@@ -186,6 +194,10 @@ ln -s "$source_path" "$target_path"
   }
 
   async hasGitMetadata(path: string): Promise<boolean> {
+    if (this.device.type === "local" && process.platform === "win32") {
+      try { await lstat(join(path, ".git")); return true; }
+      catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; throw error; }
+    }
     // Check the directory itself, without discovering a repository in a parent directory.
     const { stdout } = await this.runner.run("sh", ["-c",
       'if [ -e .git ] || [ -L .git ]; then echo git; else echo plain; fi'
@@ -211,47 +223,34 @@ ln -s "$source_path" "$target_path"
   }
 
   async inspectWorkspaceChanges(workspacePath: string, baseBranch: string, baseline?: WorkspaceGitBaseline, refreshed?: RefreshedBase): Promise<WorkspaceChangeInspection> {
-    const repository = await this.inspectBranchCommits(workspacePath, baseBranch, true, undefined, refreshed);
-    if (!repository) throw new Error("Missing branch comparison");
-    if (!repository.currentCommit && baseline?.unborn) return { baseline: { ...baseline }, repository, submodules: [] };
+    const repository = await this.inspectBranchCommits(workspacePath, baseBranch, true, undefined, baseline);
+    if (!repository?.startingPoint) throw new Error("Missing workspace history");
+    baseline = repository.startingPoint;
+    if (!repository.currentCommit && baseline.unborn) return { baseline, repository, submodules: [] };
     const changes = await new SubmoduleChanges(this.runner).inspect(workspacePath, refreshed?.commit ?? baseBranch, baseline, (path, branch, base) => this.isMergeAlreadyIncluded(path, branch, base));
     return { ...changes, repository };
   }
 
-  // A matching key lets live queries reuse the previous list without reading or transferring the log.
-  async inspectBranchCommits(workspacePath: string, baseBranch: string, refresh: boolean, previous?: string, refreshed?: RefreshedBase): Promise<RepositoryCommits | null> {
-    const [branch, currentCommit, remotes] = await Promise.all([
+  // The baseline is immutable. Refreshing Changes must never advance it with the merge target.
+  async inspectBranchCommits(workspacePath: string, baseBranch: string, _refresh: boolean, previous?: string, baseline?: WorkspaceGitBaseline): Promise<RepositoryCommits | null> {
+    const [branch, currentCommit] = await Promise.all([
       this.git(workspacePath, ["branch", "--show-current"]),
-      this.workspaceHead(workspacePath),
-      this.git(workspacePath, ["remote"])
+      this.workspaceHead(workspacePath)
     ]);
-    const origin = remotes.split("\n").includes("origin");
-    const target = await mergeTargetBranch(baseBranch, () => origin
-      ? this.git(workspacePath, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
-      : Promise.resolve("HEAD"));
-    const base = origin ? `origin/${target}` : target;
-    if (target === "HEAD" && !origin && currentCommit) throw new Error("Cannot determine the local base branch");
-    const unavailable = !branch ? "Detached HEAD" : !currentCommit ? "No commits yet" : branch === target ? "On base branch" : undefined;
-    if (unavailable) return { currentCommit, comparison: { branch, base, unavailable }, commits: [] };
-    const ref = origin ? `refs/remotes/${base}` : `refs/heads/${target}`;
-    let baseCommit: string;
-    if (refreshed?.ref === ref) baseCommit = refreshed.commit;
-    else if (origin && refresh) {
-      await this.git(workspacePath, ["check-ref-format", "--branch", target]);
-      try {
-        baseCommit = (await this.fetchBase(workspacePath, target, "origin", `refs/heads/${target}`, ref)).commit;
-      } catch (error) {
-        // A different configured upstream has already passed the mandatory deletion check.
-        if (!refreshed?.ref) throw error;
-        return { currentCommit, comparison: { branch, base, unavailable: "MR target unavailable" }, commits: [], warning: `Could not refresh ${base}. The deletion check used a different upstream.` };
-      }
-    } else {
-      baseCommit = await this.git(workspacePath, ["rev-parse", "--verify", `${ref}^{commit}`]);
+    if (!baseline) {
+      // Older workspaces have no recorded creation point. Callers persist this inference once.
+      baseline = currentCommit
+        ? { commit: await this.git(workspacePath, ["merge-base", baseBranch, currentCommit]), source: "inferred", capturedAt: new Date().toISOString(),
+            warning: "Starting point inferred from current Git history; the original creation point is not known. Earlier work may be missing." }
+        : { source: "inferred", unborn: true, capturedAt: new Date().toISOString(), warning: "No creation point was recorded. Tracking from the empty repository." };
     }
-    const repository: RepositoryCommits = { currentCommit, comparison: { branch, base, baseCommit }, commits: [] };
+    if (!baseline.commit && !baseline.unborn) throw new Error(baseline.warning ?? "Workspace starting point is unavailable");
+    const repository: RepositoryCommits = { currentCommit, startingPoint: baseline, commits: [],
+      ...(baseline.warning ? { warning: baseline.warning } : {}), branch };
     if (previous === comparisonKey(repository)) return null;
+    if (!currentCommit) return repository;
     try {
-      const range = `${baseCommit}..${currentCommit}`;
+      const range = baseline.unborn ? currentCommit : `${baseline.commit}..${currentCommit}`;
       const { stdout } = await this.runner.run("git", ["-C", workspacePath, "log", "--no-color", "--no-decorate", "--no-show-signature", "--no-notes", "--encoding=UTF-8", "--format=%H%x00%s", "-z", range, "--"], { preserveOutput: true });
       const fields = stdout.split("\0");
       if (fields.at(-1) === "") fields.pop();

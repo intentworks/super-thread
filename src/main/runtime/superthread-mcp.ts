@@ -1,19 +1,9 @@
 import { randomBytes, createHmac, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { z } from "zod";
-import { plannedThreadBatchLimits, type CreatedPlannedWorkThread } from "../../shared/contract";
-import type { SaveWorkThreadDocumentResult, WorkThread, WorkThreadDocumentVersion } from "../../shared/domain";
-import type { DocumentEdit } from "../application/thread-content-service";
+import { batchSchema, callTerminalTool, threadId, toolError, type CodexWorkThreadScope, type WorkToolBackend } from "../application/work-tools";
+export type { CodexWorkThreadScope } from "../application/work-tools";
 export type { DocumentEdit } from "../application/thread-content-service";
-
-interface SuperThreadMcpBackend {
-  read(threadId: string): WorkThreadDocumentVersion & { name: string };
-  edit(threadId: string, baseRevision: number, edit: DocumentEdit, authorized: () => boolean): Promise<SaveWorkThreadDocumentResult>;
-  listWorkThreads(afterId?: string): WorkThread[];
-  createPlannedThreads(scope: CodexWorkThreadScope, input: unknown, authorized: () => boolean): Promise<CreatedPlannedWorkThread[]>;
-}
-
-export type CodexWorkThreadScope = { workThreadId: string } | { workspaceId: string };
 
 function sameScope(left: CodexWorkThreadScope, right: CodexWorkThreadScope): boolean {
   if ("workThreadId" in left) return "workThreadId" in right && left.workThreadId === right.workThreadId;
@@ -35,18 +25,8 @@ interface Grant {
   preparedAt: number;
 }
 
-const threadId = z.string().regex(/^[A-Za-z0-9_-]{1,160}$/);
+
 const opaque = z.string().regex(/^[a-f0-9]{64}$/);
-const revision = z.number().int().nonnegative().safe();
-const readArgs = z.object({ offset: z.number().int().nonnegative().max(2_000_000).default(0), revision: revision.optional() }).strict();
-const markdown = z.string().max(65_536);
-const updateArgs = z.object({
-  baseRevision: revision,
-  edit: z.discriminatedUnion("kind", [
-    z.object({ kind: z.literal("append"), markdown: markdown.min(1) }).strict(),
-    z.object({ kind: z.literal("replace"), original: markdown.min(1), markdown }).strict()
-  ])
-}).strict();
 const prepare = z.object({ action: z.enum(["start", "resume", "fork"]), codexId: threadId.optional() }).strict();
 const confirm = z.object({ action: z.literal("confirm"), token: opaque, codexId: threadId }).strict();
 
@@ -88,34 +68,7 @@ const tools = [
       "The threads inherit the current Work Thread's checkout associations or the standalone Workspace's checkout. Creation leaves all threads Planned."
     ].join(" "),
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-    inputSchema: {
-      type: "object", required: ["threads"], additionalProperties: false,
-      properties: {
-        threads: {
-          type: "array", minItems: 1, maxItems: plannedThreadBatchLimits.threads,
-          items: {
-            type: "object", required: ["key", "name", "content"], additionalProperties: false,
-            properties: {
-              key: { type: "string", pattern: plannedThreadBatchLimits.keyPattern, description: "Unique batch key. The value 'current' is reserved." },
-              name: { type: "string", minLength: 1, maxLength: 80, description: "Unique Work Thread name." },
-              content: { type: "string", minLength: 1, maxLength: plannedThreadBatchLimits.content, description: "Work Thread Doc in Markdown." },
-              predecessor: { type: "string", pattern: plannedThreadBatchLimits.keyPattern, description: "An earlier batch key or 'current'. Omit for a standalone plan." },
-              activation: { type: "string", enum: ["manual", "automatic"], description: "Applies when there is a predecessor. Defaults to manual." },
-              todos: {
-                type: "array", maxItems: plannedThreadBatchLimits.todos,
-                items: {
-                  type: "object", required: ["title"], additionalProperties: false,
-                  properties: {
-                    title: { type: "string", minLength: 1, maxLength: 500 },
-                    date: { type: "string", format: "date", description: "Optional due date (YYYY-MM-DD)." }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    }
+    inputSchema: batchSchema(true)
   }
 ];
 
@@ -158,7 +111,7 @@ export class SuperThreadMcp {
   });
   port?: number;
 
-  constructor(private readonly backend: SuperThreadMcpBackend) {}
+  constructor(private readonly backend: WorkToolBackend) {}
 
   async start(): Promise<void> {
     await new Promise<void>((resolve, reject) => {
@@ -301,45 +254,11 @@ export class SuperThreadMcp {
     try {
       if (!authorized()) throw new Error("SuperThread MCP access is unavailable. Open Codex from a SuperThread Terminal.");
       const call = z.object({ name: z.string(), arguments: z.unknown().optional() }).parse(params);
-      if (call.name === "read_document") {
-        if (!workThreadId) throw new Error("This Workspace has no current Work Thread Document.");
-        const { offset, revision } = readArgs.parse(call.arguments ?? {});
-        const { name, content, revision: currentRevision } = this.backend.read(workThreadId);
-        if (revision !== undefined && revision !== currentRevision) return result({ status: "conflict", revision: currentRevision }, true);
-        let end = Math.min(content.length, offset + 12_000);
-        // Keep the two UTF-16 code units of a supplementary character on one page.
-        if (end < content.length && /[\uD800-\uDBFF]/.test(content.charAt(end - 1))) end--;
-        return result({ name, markdown: content.slice(offset, end), revision: currentRevision, nextOffset: end < content.length ? end : null });
-      }
-      if (call.name === "update_document") {
-        if (!workThreadId) throw new Error("This Workspace has no current Work Thread Document.");
-        const { baseRevision, edit } = updateArgs.parse(call.arguments);
-        const { status, revision } = await this.backend.edit(workThreadId, baseRevision, edit, authorized);
-        return result({ status, revision }, status === "conflict");
-      }
-      if (call.name === "list_work_threads") {
-        const { afterId } = z.object({ afterId: threadId.optional() }).strict().parse(call.arguments ?? {});
-        const pageSize = 25;
-        const page = this.backend.listWorkThreads(afterId).slice(0, pageSize + 1);
-        const threads = page.slice(0, pageSize).map(({ id, name, status, plan, document }) => ({
-          id, name, status, predecessorId: plan?.predecessorId ?? null,
-          documentExcerpt: (document ?? "").slice(0, 800).replace(/[\uD800-\uDBFF]$/, "")
-        }));
-        return result({ currentWorkThreadId: workThreadId ?? null, threads, nextAfterId: page.length > pageSize ? threads.at(-1)?.id : null });
-      }
-      if (call.name === "create_work_threads") {
-        try {
-          const threads = await this.backend.createPlannedThreads(grant.scope, call.arguments, authorized);
-          return result({ threads });
-        } catch (error) {
-          if (!(error instanceof z.ZodError)) throw error;
-          const issues = error.issues.slice(0, 10).map(({ path, message }) => ({ path, message }));
-          return result({ error: "Invalid Work Thread batch arguments.", issues }, true);
-        }
-      }
+      const response = await callTerminalTool(this.backend, grant.scope, call, authorized);
+      if (response) return result(response.data, response.isError);
       return { error: { code: -32602, message: "Unknown tool" } };
     } catch (error) {
-      return result({ error: error instanceof z.ZodError ? "Invalid SuperThread tool arguments." : error instanceof Error ? error.message : "SuperThread operation failed." }, true);
+      return result({ error: toolError(error) }, true);
     }
   }
 }

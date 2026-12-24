@@ -85,8 +85,9 @@ for (const remote of [false, true]) {
     await assert.rejects(() => f.finish(), /Permission denied/);
     const original = f.service.snapshot().workspaces[0]!.deletion!;
     assert.equal(original.outcome, "failed");
-    assert.deepEqual(original.changes?.repository?.commits, []);
-    assert.equal(original.changes?.repository?.comparison?.baseCommit, await f.git(f.repo, "rev-parse", "main"));
+    assert.deepEqual(original.changes?.repository?.commits.map(c => c.subject), ["Completed work 中文"]);
+    assert.equal(original.changes?.repository?.startingPoint?.commit, original.changes?.baseline.commit);
+    assert.equal(original.changes?.repository?.currentCommit, await f.git(f.repo, "rev-parse", "main"));
     assert.equal(f.service.snapshot().workThreads[0]!.status, "active");
     await f.restart();
     const before = f.service.snapshot();

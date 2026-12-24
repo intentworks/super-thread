@@ -7,7 +7,7 @@ export function useBranchChanges(snapshot: AppSnapshot, threadId: string, visibl
   const client = useQueryClient();
   const workspaces = snapshot.workspaces.filter((workspace) => workspace.workThreadId === threadId);
   const queries = useQueries({ queries: workspaces.map((workspace) => {
-    const queryKey = ["branch-commits", workspace.id, workspace.status, workspace.baseBranch, workspace.path];
+    const queryKey = ["branch-commits", workspace.id, workspace.status, workspace.baseBranch, workspace.path, workspace.gitBaseline?.commit, workspace.gitBaseline?.unborn];
     return {
       queryKey, enabled: visible, staleTime: 0, retry: false,
       refetchOnWindowFocus: false, refetchOnReconnect: false, networkMode: "always" as const,
@@ -34,7 +34,7 @@ export function useBranchChanges(snapshot: AppSnapshot, threadId: string, visibl
         <div className="creation-workspace-heading"><strong>{workspace.name}</strong>
           <span>{project?.name} · {device?.name}</span>
         </div>
-        {query.isFetching && <p role="status">Checking branches…</p>}
+        {query.isFetching && <p role="status">Checking workspace history…</p>}
         {query.error && !query.isFetching && <>
           <p role="alert" className="workspace-change-warning">{repository && "Showing previous results. "}{query.error.message}</p>
           <button className="button" type="button" onClick={() => void query.refetch()}>Retry</button>

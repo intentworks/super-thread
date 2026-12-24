@@ -6,6 +6,7 @@ const latestReleaseUrl = `https://api.github.com/repos/${repository}/releases/la
 const stableVersion = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 
 export type MacArchitecture = "arm64" | "x64";
+export type UpdatePlatform = "darwin" | "win32";
 export interface UpdateRelease {
   version: string;
   notesUrl: string;
@@ -80,4 +81,15 @@ export function selectUpdateAsset(release: UpdateRelease, arch: MacArchitecture 
     }
   }
   throw new Error("The release has no verifiable disk image for this Mac. Try again later or view the release notes.");
+}
+
+export function selectPlatformUpdateAsset(release: UpdateRelease, platform: UpdatePlatform, arch: string): UpdateAsset {
+  if (platform === "darwin") return selectUpdateAsset(release, macArchitecture(arch, false));
+  if (arch !== "x64") throw new Error("There is no Windows update for this architecture.");
+  const name = `SuperThread-${release.version}-x64.exe`;
+  for (const entry of release.assets) {
+    const result = assetSchema.safeParse(entry);
+    if (result.success && result.data.name === name) return { name, url: `${releasesUrl}/download/v${release.version}/${name}`, size: result.data.size, sha256: result.data.digest.slice("sha256:".length) };
+  }
+  throw new Error("The release has no verifiable Windows installer. Try again later or view the release notes.");
 }

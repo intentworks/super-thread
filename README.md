@@ -2,9 +2,9 @@
 
 **Switch projects. Keep your train of thought.**
 
-SuperThread is a macOS development workbench. Create a **Work Thread** for a goal and keep its terminals, browser tabs, Codex sessions, notes, and todos together across local projects and remote machines over SSH.
+SuperThread is a macOS and Windows development workbench. Create a **Work Thread** for a goal and keep its terminals, browser tabs, Codex sessions, notes, and todos together across local projects and remote machines over SSH.
 
-[Download for macOS](https://github.com/intentworks/super-thread/releases) · [Quick start](#quick-start) · [Interactive demo](https://intentworks.github.io/super-thread/) · [中文介绍](https://intentworks.github.io/super-thread/zh-CN/)
+[Download for macOS and Windows](https://github.com/intentworks/super-thread/releases) · [Quick start](#quick-start) · [Interactive demo](https://intentworks.github.io/super-thread/) · [中文介绍](https://intentworks.github.io/super-thread/zh-CN/)
 
 ## Your agents have context. What about you?
 
@@ -37,6 +37,12 @@ That note and your todos follow you across all three workspaces. When you come b
 
 ## Quick start
 
+### Windows 10 and 11
+
+Download the x64 installer (`.exe`) or the Windows x64 ZIP (`-windows-x64.zip`) from [GitHub Releases](https://github.com/intentworks/super-thread/releases). Local workspaces open directly in Windows PowerShell and use tools installed in Windows.
+
+### macOS
+
 1. Download the DMG from [GitHub Releases](https://github.com/intentworks/super-thread/releases). Choose `arm64` for Apple Silicon or `x64` for Intel.
 2. Open the DMG and drag **Super Thread** to Applications.
 3. Launch Super Thread, choose **Use This Mac**, and add a folder or Git repository. Follow the guide to create a thread and workspace, then click **Open Terminal**.
@@ -60,7 +66,7 @@ npm run dev
 
 ### Check for updates
 
-Super Thread checks for stable releases periodically. You can also choose **Check for Updates…** from the application menu. When running from source, the prompt provides a command you can copy. In the installed app, **Download Update** downloads and verifies the DMG before opening it. Follow the prompts to quit the app, replace the old version in Applications, and reopen it. Finish or save any terminal work before quitting.
+Super Thread checks for stable releases periodically. You can also choose **Check for Updates…** from the application menu. When running from source, the prompt provides a command you can copy. In the installed app, **Download Update** downloads, verifies, and opens the installer for your platform. Finish or save any terminal work before quitting.
 
 ## Contribute
 

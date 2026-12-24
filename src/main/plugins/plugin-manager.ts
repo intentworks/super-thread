@@ -1,6 +1,11 @@
+import type { Device } from "../../shared/domain";
+import { customAgentOwner, parseLaunch, type ConfiguredAgent } from "../../shared/plugins/agent-settings";
+import { quoteShellArgument } from "../runtime/login-shell";
+import { powerShellCommand } from "../runtime/windows-powershell";
 import { randomUUID } from "node:crypto";
 import type { PluginContext } from "../../../plugins/sdk";
 import type { BundledPluginManifest, BundledPluginStatus, ImportPreview, InstalledPlugin, RunActionInput } from "../../shared/plugins/contract";
+import { pluginAgents } from "../../shared/plugins/contract";
 import { actionPermissions, MAX_PLUGIN_INPUT_BYTES } from "../../shared/plugins/manifest";
 import { PluginStore, readBundle, type Bundle, type PageBundle, type PluginRecord } from "./plugin-store";
 import type { PluginRuntime } from "./plugin-runtime";
@@ -9,6 +14,18 @@ interface BundledPlugin {
   manifest: BundledPluginManifest;
   status(): BundledPluginStatus;
   setStatus(status: BundledPluginStatus, expected: BundledPluginStatus): Promise<void>;
+}
+
+const builtInAgents: ConfiguredAgent[] = [
+  { id: "openai.codex", name: "Codex", command: "codex", args: [], check: "codex --version", installCommand: "npm install -g @openai/codex", installCheck: "codex --version", pluginId: "superthread.agents", pluginRevision: "builtin", enabled: true },
+  { id: "feynman", name: "Feynman", command: "feynman", args: [], check: "feynman --version", installCommand: "curl -fsSL https://feynman.is/install | bash", installCheck: "feynman --version", pluginId: "superthread.agents", pluginRevision: "builtin", enabled: true }
+];
+
+type Installer = { command: string; check: string };
+function installerFor(install: Installer | Partial<Record<"linux" | "darwin" | "win32", Installer>> | undefined, device?: Device) {
+  if (!install || "command" in install) return install;
+  const platform = device?.type === "remote" ? "linux" : process.platform;
+  return install[platform === "darwin" || platform === "win32" ? platform : "linux"];
 }
 
 interface Entry { record: PluginRecord; error?: string }
@@ -33,7 +50,8 @@ export class PluginManager {
     private readonly context: (id: string) => PluginContext,
     private readonly changed: (id: string) => void,
     private readonly workspace?: WorkspaceInput,
-    private readonly bundled: readonly BundledPlugin[] = []
+    private readonly bundled: readonly BundledPlugin[] = [],
+    private readonly usesPowerShell: (device?: Device) => boolean = () => false
   ) {
     this.ready = this.restore().catch(error => { this.loadError = error; });
   }
@@ -64,11 +82,42 @@ export class PluginManager {
     return installed;
   }
 
+  async listAgents(device?: Device): Promise<ConfiguredAgent[]> {
+    const checkVersion = (command: string) => this.usesPowerShell(device)
+      ? powerShellCommand(command, "--version") : `${quoteShellArgument(command)} --version`;
+    const contributed = (await this.list()).filter(plugin => plugin.enabled).flatMap(pluginAgents)
+      .map(agent => {
+        const installer = installerFor(agent.install, device);
+        return { ...agent, installCommand: installer?.command ?? "", installCheck: installer?.check ?? agent.check };
+      });
+    const custom = (device?.agentSettings ?? []).flatMap(saved => {
+      if (saved.pluginId !== customAgentOwner || !saved.name) return [];
+      const [command, ...args] = parseLaunch(saved.launch);
+      if (!command) return [];
+      const check = checkVersion(command);
+      return [{ id: saved.agentId, name: saved.name, command, args, check, installCheck: check,
+        installCommand: saved.install, enabled: saved.enabled, pluginId: customAgentOwner, pluginRevision: "custom" }];
+    });
+    const agents = builtInAgents.map(agent => agent.id === "feynman" && this.usesPowerShell(device)
+      ? { ...agent, installCommand: "irm https://feynman.is/install.ps1 | iex" } : agent);
+    agents.push(...custom, ...contributed);
+    return agents.filter((agent, index) => agents.findIndex(item => item.id === agent.id) === index).map(agent => {
+      if (agent.pluginId === customAgentOwner) return agent;
+      const saved = device?.agentSettings?.find(item => item.pluginId === agent.pluginId && item.agentId === agent.id);
+      if (!saved) return agent;
+      const [command, ...args] = parseLaunch(saved.launch);
+      if (!command) return { ...agent, enabled: false };
+      const check = command === agent.command ? agent.check : checkVersion(command);
+      return { ...agent, enabled: saved.enabled, command, args, check, installCommand: saved.install,
+        installCheck: command === agent.command && saved.install === agent.installCommand ? agent.installCheck : check };
+    });
+  }
+
   async preview(folder: string): Promise<ImportPreview> {
     await this.ready;
     if (this.loadError) throw this.loadError;
     const bundle = await readBundle(folder);
-    if (this.bundledPlugin(bundle.manifest.id)) throw new Error("This plugin ID is reserved by SuperThread");
+    if (bundle.manifest.id === customAgentOwner || this.bundledPlugin(bundle.manifest.id)) throw new Error("This plugin ID is reserved by SuperThread");
     if ("source" in bundle) await this.runtime.execute({ source: bundle.source });
     const token = randomUUID();
     this.pending = { token, bundle };

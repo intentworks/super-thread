@@ -1,8 +1,15 @@
 import type { WorkspaceScope } from "../../state/workbench-store";
 import type { AppSnapshot, WorkThread, Workspace } from "@/shared/domain";
+import { sortedWorkThreads } from "@/shared/work-thread-order";
 
 export type { WorkspaceScope } from "../../state/workbench-store";
-export { compareWorkThreads, sortedWorkThreads } from "@/shared/work-thread-order";
+export { sortedWorkThreads };
+
+export function sidebarWorkThreads(threads: readonly WorkThread[]): WorkThread[] {
+  return ["active", "planned", "pending"].flatMap((status) =>
+    sortedWorkThreads(threads.filter((thread) => thread.status === status))
+  );
+}
 
 export function workThreadDocumentUpdate(thread: WorkThread): string {
   return thread.documentUpdatedAt ?? thread.createdAt;

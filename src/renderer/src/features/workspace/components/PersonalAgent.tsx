@@ -30,7 +30,7 @@ export function AgentButton() {
 
 export interface AgentTarget { node: HTMLElement; threadId: string }
 export const AgentSlot = createContext<(target?: AgentTarget) => void>(() => {});
-const disclosure = "Codex receives recent chat, preferences, work summaries and selected document excerpts across projects.";
+const disclosure = "Codex saves this conversation and receives your preferences and current thread context. It can request work summaries, todos and saved document excerpts across projects.";
 
 export function PersonalAgentPage({ snapshot, global, target }: {
   snapshot: AppSnapshot; global: boolean; target?: AgentTarget;

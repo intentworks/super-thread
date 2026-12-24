@@ -23,6 +23,7 @@ async function withFinishProgress<T>(report: ReportFinishProgress | undefined, i
 }
 
 const bridge: DesktopBridge = {
+  initializeWindowsTerminal: () => ipcRenderer.invoke(channels.initializeWindowsTerminal),
   plugins,
   async personalAgent(request, onProgress) {
     const id = ++agentRequestId;

@@ -12,9 +12,13 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { MAX_WORK_THREAD_DOCUMENT_LENGTH } from "@/shared/contract";
 import type { DocumentAutosave } from "../document-autosave";
+import type { EditorView } from "@milkdown/kit/prose/view";
+import { ClipboardContextMenu, clipboardShortcuts, type ClipboardMenuPosition } from "./ClipboardContextMenu";
 
 export function MarkdownEditor({ document, autoFocus }: { document: DocumentAutosave; autoFocus: boolean }): React.ReactNode {
   const host = useRef<HTMLDivElement>(null);
+  const view = useRef<EditorView | null>(null);
+  const [menu, setMenu] = useState<ClipboardMenuPosition | null>(null);
   const [error, setError] = useState(false);
   useEffect(() => {
     if (!host.current) return;
@@ -70,19 +74,61 @@ export function MarkdownEditor({ document, autoFocus }: { document: DocumentAuto
       unsubscribe = document.subscribe(synchronize);
       synchronize();
       editor.editor.action((ctx) => {
-        const view = ctx.get(editorViewCtx);
-        view.dom.setAttribute("aria-label", "Markdown document");
-        view.dom.setAttribute("role", "textbox");
-        view.dom.setAttribute("aria-multiline", "true");
-        if (autoFocus) view.focus();
+        const editorView = ctx.get(editorViewCtx);
+        view.current = editorView;
+        editorView.dom.setAttribute("aria-label", "Markdown document");
+        editorView.dom.setAttribute("role", "textbox");
+        editorView.dom.setAttribute("aria-multiline", "true");
+        if (autoFocus) editorView.focus();
       });
     }).catch(() => { if (!disposed) setError(true); });
     return () => {
       disposed = true;
+      view.current = null;
+      setMenu(null);
       unsubscribe?.();
       void document.flush();
       if (ready) void editor.destroy();
     };
   }, [document, autoFocus]);
-  return <>{error && <div role="alert">Could not open the editor. Reopen this document to retry.</div>}<div ref={host} className="markdown-editor" /></>;
+  const openMenu = (event: React.MouseEvent<HTMLDivElement>): void => {
+    if (!view.current) return;
+    event.preventDefault();
+    setMenu({ x: event.clientX, y: event.clientY });
+  };
+  const copy = async (cut: boolean): Promise<void> => {
+    const editorView = view.current;
+    if (!editorView || editorView.state.selection.empty) return;
+    const state = editorView.state;
+    const text = editorView.serializeForClipboard(state.selection.content()).text;
+    try {
+      await window.desktop.writeClipboard(text);
+      if (cut && editorView.state.doc.eq(state.doc) && editorView.state.selection.eq(state.selection)) {
+        editorView.focus();
+        editorView.dispatch(state.tr.deleteSelection());
+      }
+    } catch {
+      toast.error(cut ? "Could not cut document text." : "Could not copy document text.");
+    }
+  };
+  const paste = async (): Promise<void> => {
+    const editorView = view.current;
+    if (!editorView) return;
+    try {
+      const text = await navigator.clipboard.readText();
+      if (view.current !== editorView) return;
+      editorView.focus();
+      editorView.pasteText(text);
+    } catch {
+      toast.error("Could not paste document text.");
+    }
+  };
+  const hasSelection = Boolean(view.current && !view.current.state.selection.empty);
+  return <>
+    {error && <div role="alert">Could not open the editor. Reopen this document to retry.</div>}
+    <div ref={host} className="markdown-editor" onContextMenu={openMenu} />
+    {menu && <ClipboardContextMenu position={menu} canCopy={hasSelection} canCut={hasSelection}
+      shortcuts={clipboardShortcuts(window.desktop.platform, "document")}
+      onCopy={() => { void copy(false); }} onCut={() => { void copy(true); }} onPaste={() => { void paste(); }} onClose={() => setMenu(null)} />}
+  </>;
 }

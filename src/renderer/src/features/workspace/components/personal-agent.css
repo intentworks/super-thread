@@ -62,8 +62,10 @@
 }
 .agent-date:first-child { margin-top: 0; }
 .agent-row, .agent-edit { display: flex; align-items: center; border-radius: var(--radius-control); margin-bottom: 3px; }
-.agent-row:hover, .agent-row:focus-within, .agent-edit { background: var(--control-background); }
+.agent-row:hover:has(.agent-name:enabled), .agent-row:focus-within, .agent-edit { background: var(--control-background); }
 .agent-row:has([aria-current]) { background: var(--accent); color: var(--accent-foreground); }
+.agent-name:disabled { background: transparent; }
+.agent-name[aria-current]:disabled { color: inherit; }
 .agent-name {
   text-align: left;
   flex: 1;
@@ -88,7 +90,7 @@
 .agent-binding { min-width: 0; }
 .agent-header h1 { flex: none; }
 .agent-row .icon-button, .agent-edit .icon-button { flex: none; width: 25px; height: 26px; }
-.agent-row:not(:hover, :focus-within) .icon-button { position: absolute; opacity: 0; pointer-events: none; }
+.agent-row:not(:hover, :focus-within) .icon-button, .agent-row .icon-button:disabled { position: absolute; opacity: 0; pointer-events: none; }
 .agent-edit { padding: 6px; gap: 2px; }
 .agent-edit input { flex: 1; min-width: 0; padding-inline: 6px; }
 .agent-divider {

@@ -4,10 +4,12 @@ import { decodeClipboardWrite, installTerminalClipboard } from "../src/renderer/
 
 const encode = (text: string): string => Buffer.from(text).toString("base64");
 
-function setup(platform = "darwin") {
+function setup(platform = "darwin", readText: () => Promise<string> = async () => "clipboard text") {
   const host = new EventTarget();
   const writes: string[] = [];
   const input: string[] = [];
+  const pastes: string[] = [];
+  const errors: string[] = [];
   let selection = "";
   let live = true;
   let oscDisposed = false;
@@ -18,6 +20,7 @@ function setup(platform = "darwin") {
     buffer: { active: { type: "normal" } },
     modes: { mouseTrackingMode: "none" },
     input: (data: string) => { input.push(data); },
+    paste: (text: string) => { pastes.push(text); },
     attachCustomKeyEventHandler: (handler: typeof keyHandler) => { keyHandler = handler; },
     parser: { registerOscHandler: (id: number, handler: typeof oscHandler) => {
       assert.equal(id, 52);
@@ -26,14 +29,14 @@ function setup(platform = "darwin") {
     } }
   };
   const binding = installTerminalClipboard(terminal as Parameters<typeof installTerminalClipboard>[0], host as HTMLElement, {
-    platform, writeText: async (text) => { writes.push(text); }, isLive: () => live,
-    onError: () => assert.fail("unexpected clipboard write failure")
+    platform, writeText: async (text) => { writes.push(text); }, readText, isLive: () => live,
+    onError: (action) => { errors.push(action); }
   });
   const key = (patch: Partial<KeyboardEvent> = {}) => {
     const event = { type: "keydown", key: "c", metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, preventDefault: () => {}, ...patch } as KeyboardEvent;
     return keyHandler(event);
   };
-  return { host, terminal, writes, input, binding, key,
+  return { host, terminal, writes, input, pastes, errors, binding, key,
     select: (text: string) => { selection = text; },
     setLive: (value: boolean) => { live = value; },
     osc: (data: string) => oscHandler(data),
@@ -121,4 +124,74 @@ test("Ctrl+Shift+C remains the copy shortcut off macOS and cleanup releases hand
   assert.equal(state.key(), true);
   state.host.dispatchEvent(new Event("copy"));
   assert.deepEqual(state.writes, ["selection"]);
+});
+
+test("Windows Ctrl+C always reaches the shell interrupt handler, including with selected text", () => {
+  const state = setup("win32");
+  const control = { metaKey: false, ctrlKey: true };
+  let prevented = 0;
+  for (const screen of ["normal", "alternate"]) {
+    state.terminal.buffer.active.type = screen;
+    state.terminal.modes.mouseTrackingMode = screen === "normal" ? "none" : "drag";
+    for (const selection of ["", "PowerShell 中文"]) {
+      state.select(selection);
+      assert.equal(state.key({ ...control, preventDefault: () => { prevented++; } }), true);
+      assert.equal(state.key({ ...control, type: "keyup" }), true);
+    }
+  }
+  assert.equal(prevented, 0);
+  assert.deepEqual(state.writes, []);
+  assert.deepEqual(state.input, []);
+});
+
+test("Windows explicit copy shortcuts support selection and TUI copy requests", () => {
+  const state = setup("win32");
+  const shortcuts = [{ shiftKey: true }, { key: "Insert" }];
+  for (const shortcut of shortcuts) {
+    state.select("selected");
+    assert.equal(state.key({ metaKey: false, ctrlKey: true, ...shortcut }), false);
+    state.select("");
+    state.terminal.buffer.active.type = "alternate";
+    state.terminal.modes.mouseTrackingMode = "drag";
+    assert.equal(state.key({ metaKey: false, ctrlKey: true, ...shortcut }), false);
+  }
+  assert.deepEqual(state.writes, ["selected", "selected"]);
+  assert.deepEqual(state.input, ["\x1b[2;5~", "\x1b[2;5~"]);
+});
+
+test("Windows paste shortcuts call xterm paste once for newline and bracketed-paste handling", async () => {
+  const text = "中文\r\nsecond line\n";
+  const state = setup("win32", async () => text);
+  for (const shortcut of [{ ctrlKey: true }, { ctrlKey: true, shiftKey: true }, { key: "Insert", shiftKey: true }]) {
+    let prevented = 0;
+    const event = { key: "v", metaKey: false, ...shortcut, preventDefault: () => { prevented++; } };
+    assert.equal(state.key(event), false);
+    assert.equal(state.key({ ...event, type: "keyup" }), false);
+    assert.equal(prevented, 2);
+  }
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(state.pastes, [text, text, text]);
+  assert.deepEqual(state.input, []);
+  assert.deepEqual(state.errors, []);
+  for (const shortcut of [{ altKey: true, ctrlKey: true }, { metaKey: true, ctrlKey: true }, {}]) {
+    assert.equal(state.key({ key: "v", metaKey: false, ...shortcut }), true);
+  }
+});
+
+test("clipboard read failure reports paste and pending reads respect disposal and replay", async () => {
+  const failed = setup("win32", async () => { throw new Error("clipboard unavailable"); });
+  failed.key({ key: "v", metaKey: false, ctrlKey: true });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(failed.errors, ["paste"]);
+  assert.deepEqual(failed.pastes, []);
+  for (const dispose of [false, true]) {
+    let finish!: (text: string) => void;
+    const state = setup("win32", () => new Promise(resolve => { finish = resolve; }));
+    state.key({ key: "v", metaKey: false, ctrlKey: true });
+    if (dispose) state.binding.dispose();
+    else state.setLive(false);
+    finish("late clipboard text");
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(state.pastes, []);
+  }
 });

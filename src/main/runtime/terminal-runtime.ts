@@ -13,6 +13,7 @@ import type { SuperThreadMcpTerminal } from "./superthread-mcp";
 import { TerminalPidDecoder, terminalProcessArgs, terminalPrograms, terminalForegroundProcessArgs, terminalForegroundPrograms } from "./terminal-processes";
 import { REMOTE_HEARTBEAT_MS, remoteTerminalCommand, remoteTerminalControl, remoteTerminalInput, remoteTerminalStart } from "./remote-terminal";
 import { TerminalScripts, type DeployTerminalScripts } from "./terminal-scripts";
+import { powerShellArgs, powerShellProcessArgs, windowsPowerShell } from "./windows-powershell";
 
 interface LiveSession {
   pty: IPty;
@@ -23,7 +24,8 @@ interface LiveSession {
   probing: boolean;
   deviceId: string;
   connection: DeviceConnection;
-  remote: boolean;
+  supervised: boolean;
+  nativePowerShell: boolean;
   remoteReady?: boolean;
   shellPid?: number;
   heartbeatTimer?: NodeJS.Timeout;
@@ -57,7 +59,7 @@ export function sshTerminalArgs(connection: DeviceConnection, command: string): 
 }
 
 const runLocalProbe = async (program: string, args: string[]): Promise<string> =>
-  (await new ProcessCommandRunner().run(program, args, { timeoutMs: 1_500 })).stdout;
+  (await new ProcessCommandRunner().run(program, args, { timeoutMs: program === windowsPowerShell ? 6_000 : 1_500 })).stdout;
 const runRemoteProbe = async (connection: DeviceConnection, args = terminalProcessArgs): Promise<string> =>
   (await new DeviceCommandRunner(connection).run("ps", args, { timeoutMs: 6_000 })).stdout;
 
@@ -70,7 +72,8 @@ export class TerminalRuntime extends EventEmitter {
     private readonly spawnPty: typeof pty.spawn = pty.spawn,
     private readonly inspectRemote = runRemoteProbe,
     planningSkill?: string,
-    deployScripts?: DeployTerminalScripts
+    deployScripts?: DeployTerminalScripts,
+    private readonly usesPowerShell: (connection: DeviceConnection) => boolean = connection => process.platform === "win32" && connection.transport === "local"
   ) {
     super();
     this.scripts = new TerminalScripts(planningSkill, deployScripts);
@@ -80,25 +83,30 @@ export class TerminalRuntime extends EventEmitter {
     if (!await this.scripts.ensure(connection)) throw new Error("Install Python 3 on this device to prepare its terminal environment.");
   }
 
-  async create(session: Session, workspace: Workspace, device: Device, connection: DeviceConnection, codexResumeId?: string, document?: SuperThreadMcpTerminal): Promise<number> {
+  async create(session: Session, workspace: Workspace, device: Device, connection: DeviceConnection, codexResumeId?: string, document?: SuperThreadMcpTerminal, launchCommand?: string): Promise<number> {
     if (session.kind && session.kind !== "shell") throw new Error("Only shell terminal sessions are supported");
     if (this.sessions.has(session.id)) throw new Error("Terminal session is already running");
+    const nativePowerShell = this.usesPowerShell(connection);
     const remote = device.type === "remote";
+    const supervised = remote;
     const cwd = session.cwd || workspace.path;
-    const token = device.codexRecordingEnabled || document ? randomBytes(24).toString("hex") : undefined;
-    const scriptsAvailable = remote
+    const token = !nativePowerShell && (device.codexRecordingEnabled || document) ? randomBytes(24).toString("hex") : undefined;
+    const scriptsAvailable = supervised
       ? await this.scripts.ensure(connection)
       : token ? await this.scripts.ensure(connection).catch(() => false) : false;
-    if (remote && !scriptsAvailable) throw new Error("Remote terminal cleanup requires Python 3. Install python3 on this device and reconnect.");
+    if (supervised && !scriptsAvailable) throw new Error("Remote terminal cleanup requires Python 3. Install python3 on this device and reconnect.");
     if (this.sessions.has(session.id)) throw new Error("Terminal session is already running");
     const record = !!device.codexRecordingEnabled;
-    const startupCommand = codexResumeId ? `codex resume ${quoteShellArgument(codexResumeId)}` : undefined;
+    const startupCommand = launchCommand ?? (codexResumeId ? `codex resume ${quoteShellArgument(codexResumeId)}` : undefined);
     const shellArgs = loginShellArgs(startupCommand);
-    const nonce = remote ? randomBytes(24).toString("hex") : undefined;
+    const nonce = supervised ? randomBytes(24).toString("hex") : undefined;
     let program = process.env.SHELL || "/bin/zsh";
     let args = shellArgs;
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("SUPERTHREAD_") && key !== "BASH_FUNC_codex%%")) as Record<string, string>;
-    if (nonce) {
+    if (nativePowerShell) {
+      program = windowsPowerShell;
+      args = powerShellArgs(launchCommand, true);
+    } else if (nonce) {
       program = "ssh";
       args = sshTerminalArgs(connection, `cd ${quoteShellArgument(cwd)} && ${remoteTerminalCommand(this.scripts.directory, nonce)}`);
     } else if (token && scriptsAvailable) {
@@ -116,8 +124,8 @@ export class TerminalRuntime extends EventEmitter {
     });
     const live: LiveSession = {
       pty: instance, buffer: "", sequence: 0,
-      activityStatus: remote ? "unknown" : "idle", probing: false,
-      deviceId: device.id, connection, remote, shellPid: remote ? undefined : instance.pid, cols: 100, rows: 30
+      activityStatus: supervised || nativePowerShell ? "unknown" : "idle", probing: false,
+      deviceId: device.id, connection, supervised, nativePowerShell, shellPid: supervised ? undefined : instance.pid, cols: 100, rows: 30
     };
     this.sessions.set(session.id, live);
     const decoder = token && record ? new CodexRecordingDecoder(token, (event) => this.emit("codex-recording", { ...event, terminalId: session.id })) : undefined;
@@ -132,7 +140,7 @@ export class TerminalRuntime extends EventEmitter {
     }, () => {
       if (live.remoteReady || live.closing || this.sessions.get(session.id) !== live) return;
       live.remoteReady = true;
-      instance.write(remoteTerminalStart(nonce, { cols: live.cols, rows: live.rows, record, token, document, resumeId: codexResumeId }));
+      instance.write(remoteTerminalStart(nonce, { cols: live.cols, rows: live.rows, record, token, document, resumeId: codexResumeId, command: launchCommand }));
     }) : undefined;
     instance.onData((data) => {
       data = pidDecoder ? pidDecoder.feed(data) : data;
@@ -145,14 +153,14 @@ export class TerminalRuntime extends EventEmitter {
     instance.onExit(({ exitCode }) => {
       if (live.activityTimer) clearInterval(live.activityTimer);
       if (live.heartbeatTimer) clearInterval(live.heartbeatTimer);
-      if (remote && !live.remoteReady) this.scripts.forget(connection);
+      if (supervised && !live.remoteReady) this.scripts.forget(connection);
       if (this.sessions.get(session.id) !== live) return;
       this.sessions.delete(session.id);
       this.emit("exit", { sessionId: session.id, exitCode } satisfies TerminalExitEvent);
     });
-    // After provisioning, only the interactive SSH connection owns the terminal.
+    // SSH uses the supervised Linux shell PID.
     // Close/quit inspection is on demand.
-    if (!remote) {
+    if (!supervised && !nativePowerShell) {
       const probe = (): void => { void this.probeActivity(session.id, live); };
       live.activityTimer = setInterval(probe, 1_000);
       live.activityTimer.unref();
@@ -177,13 +185,14 @@ export class TerminalRuntime extends EventEmitter {
       let error: string | undefined;
       try {
         if (!live.shellPid) throw new Error("Terminal is still connecting; shell PID is not available");
-        const key = live.remote ? `remote:${live.deviceId}` : "local";
+        const key = live.nativePowerShell ? "powershell" : live.supervised ? `remote:${live.deviceId}` : "local";
         let snapshot = snapshots.get(key);
         if (!snapshot) {
-          snapshot = live.remote ? this.inspectRemote(live.connection, args) : this.runProbe("ps", args);
+          snapshot = live.nativePowerShell ? this.runProbe(windowsPowerShell, powerShellProcessArgs)
+            : live.supervised ? this.inspectRemote(live.connection, args) : this.runProbe("ps", args);
           snapshots.set(key, snapshot);
         }
-        programs = parse(await snapshot, live.shellPid);
+        programs = (live.nativePowerShell ? terminalPrograms : parse)(await snapshot, live.shellPid);
       } catch (cause) {
         error = cause instanceof Error ? cause.message : String(cause);
       }

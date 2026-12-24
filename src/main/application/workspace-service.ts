@@ -1,6 +1,7 @@
+import { customAgentOwner, type AgentSettingsInput } from "../../shared/plugins/agent-settings";
 import { DeviceService, type DeviceTunnelRuntime, type WorkspaceDirectoryRuntime } from "./device-service";
 export type { DeviceTunnelRuntime, WorkspaceDirectoryRuntime } from "./device-service";
-import { TerminalSessionService } from "./terminal-session-service";
+import { TerminalSessionService, type AgentLaunch } from "./terminal-session-service";
 import { WorkThreadLifecycleService } from "./work-thread-lifecycle-service";
 import { ProjectService } from "./project-service";
 import { ThreadContentService } from "./thread-content-service";
@@ -65,6 +66,7 @@ import { SshTunnelSupervisor } from "../runtime/ssh-tunnel-supervisor";
 import { TerminalRuntime } from "../runtime/terminal-runtime";
 import type { CodexDeviceInstaller, CodexRecordingEvent } from "../runtime/codex-recording";
 import { SuperThreadMcp, type CodexWorkThreadScope } from "../runtime/superthread-mcp";
+import type { WindowsTerminalService } from "./windows-terminal-service";
 
 export interface WorkspaceGitRuntime {
   inspect(repositoryPath: string): Promise<RepositoryInfo>;
@@ -74,7 +76,7 @@ export interface WorkspaceGitRuntime {
   linkWorktreePaths(checkoutPath: string, workspacePath: string, paths: string[]): Promise<void>;
   hasGitMetadata?(path: string): Promise<boolean>;
   captureWorkspaceBaseline?(workspacePath: string): Promise<WorkspaceGitBaseline>;
-  inspectBranchCommits?(path: string, base: string, refresh: boolean, previous?: string): Promise<RepositoryCommits | null>;
+  inspectBranchCommits?(path: string, base: string, refresh: boolean, previous?: string, baseline?: WorkspaceGitBaseline): Promise<RepositoryCommits | null>;
   inspectWorkspaceChanges?(workspacePath: string, baseBranch: string, baseline?: WorkspaceGitBaseline): Promise<WorkspaceChangeInspection>;
   inspectWorkspaceDeleteRisk(checkoutPath: string, workspacePath: string, branch: string, baseBranch: string, baseline?: WorkspaceGitBaseline): Promise<WorkspaceDeleteRisk>;
   deleteWorktree(checkoutPath: string, workspacePath: string, branch: string, force: boolean): Promise<void>;
@@ -110,7 +112,8 @@ export class WorkspaceService extends EventEmitter {
     codexInstaller?: CodexDeviceInstaller,
     gitHosting?: GitHostingService,
     sshCredentials?: SshCredentialStore,
-    enableSuperThreadMcp = false
+    enableSuperThreadMcp = false,
+    private readonly windowsTerminal?: WindowsTerminalService
   ) {
     super();
     const changed = () => this.changed();
@@ -148,6 +151,8 @@ export class WorkspaceService extends EventEmitter {
     this.devices = new DeviceService(store, {
       tunnels, directory: directoryRuntimeFactory, runner: commandRunnerFactory,
       codexInstaller, credentials: sshCredentials, documentPort: () => this.superThreadMcp?.port,
+      prepareWindowsTerminal: windowsTerminal && (() => windowsTerminal.prepare()),
+      usesPowerShell: windowsTerminal?.usesPowerShell,
       prepareTerminal: this.superThreadMcp ? connection => terminals.prepareDevice(connection) : undefined,
       startMcp: this.superThreadMcp ? () => this.startSuperThreadMcp() : undefined,
       tunnelsChanged: () => this.emit("tunnels-changed"), changed
@@ -155,8 +160,10 @@ export class WorkspaceService extends EventEmitter {
     this.sessions = new TerminalSessionService(store, terminals, {
       threads: this.threads, mcp: this.superThreadMcp, isDeletingWorkspace,
       documentPort: device => this.devices.documentPort(device),
+      usesPowerShell: windowsTerminal?.usesPowerShell,
       initializeDevice: this.superThreadMcp ? deviceId => this.devices.initializeDevice(deviceId) : undefined,
       browseDirectory: input => this.devices.browseDirectory(input),
+      checkAgent: async (deviceId, command) => { await this.devices.runCommand(deviceId, command); },
       output: event => this.emit("terminal-output", event), changed
     });
   }
@@ -169,8 +176,43 @@ export class WorkspaceService extends EventEmitter {
       this.sessions.reconcile(draft);
     });
     await this.startSuperThreadMcp().catch((error) => console.error("Could not start SuperThread MCP", error));
+    if (!this.windowsTerminal) await this.startDevices();
+  }
+
+  initializeWindowsDevice(): Promise<void> {
+    if (!this.windowsTerminal) return Promise.reject(new Error("Windows setup unavailable"));
+    const local = this.store.snapshot().devices.find(device => device.type === "local")!;
+    return this.windowsTerminal.start(() => this.devices.initializeDevice(local.id).then(() => this.startDevices()));
+  }
+
+  private async startDevices() {
     await this.devices.start();
     await this.sessions.restoreInterruptedSessions();
+  }
+
+  setAgentResolver(resolve: (id: string, deviceId: string) => Promise<AgentLaunch | undefined>): void {
+    this.sessions.setAgentResolver(resolve);
+  }
+
+  async removeCustomAgent(deviceId: string, agentId: string): Promise<void> {
+    await this.store.update(draft => {
+      const device = requireDevice(draft, deviceId);
+      device.agentSettings = device.agentSettings?.filter(item => item.agentId !== agentId || item.pluginId !== customAgentOwner);
+    });
+  }
+
+  async saveAgent(deviceId: string, settings: AgentSettingsInput): Promise<void> {
+    await this.store.update(draft => {
+      const device = requireDevice(draft, deviceId);
+      if (settings.name && device.agentSettings?.some(item => item.agentId !== settings.agentId &&
+        item.name?.toLowerCase() === settings.name?.toLowerCase())) throw new Error("This Agent name is already in use.");
+      device.agentSettings = [...(device.agentSettings ?? []).filter(item =>
+        item.agentId !== settings.agentId || item.pluginId !== settings.pluginId), settings];
+    });
+  }
+
+  runDeviceCommand(deviceId: string, command: string, progress?: import("../runtime/command-runner").CommandProgress): Promise<string> {
+    return this.devices.runCommand(deviceId, command, progress);
   }
 
   private startSuperThreadMcp(): Promise<void> {
@@ -276,7 +318,9 @@ export class WorkspaceService extends EventEmitter {
     if (checkout?.isGit === false) return { comparison: { branch: "", base: "", unavailable: "Not a Git repository" }, commits: [] };
     const runtime = this.git(snapshot, requireDevice(snapshot, workspace.deviceId));
     if (!runtime.inspectBranchCommits) throw new Error("Branch comparison unavailable");
-    return runtime.inspectBranchCommits(workspace.path, workspace.baseBranch || "HEAD", refresh, previous);
+    const result = await runtime.inspectBranchCommits(workspace.path, workspace.baseBranch || "HEAD", refresh, previous, workspace.gitBaseline);
+    if (!workspace.gitBaseline && result?.startingPoint) await this.persistInferredBaseline(workspace.id, result.startingPoint);
+    return result;
   }
 
   inspectWorkThreadFinish(workThreadId: string, report?: ReportFinishProgress) { return this.threads.inspectWorkThreadFinish(workThreadId, report); }
@@ -354,6 +398,7 @@ export class WorkspaceService extends EventEmitter {
           inspection.changes = await runtime.inspectWorkspaceChanges?.(workspace.path, workspace.baseBranch || "HEAD", workspace.gitBaseline);
         }
       }
+      if (!workspace.gitBaseline && inspection.changes?.baseline.source === "inferred") await this.persistInferredBaseline(workspace.id, inspection.changes.baseline);
     } catch (error) { inspection.error = errorMessage(error); }
     return inspection;
   }
@@ -460,6 +505,11 @@ export class WorkspaceService extends EventEmitter {
     const { session } = await this.createSession({ workspaceId, name: "Terminal 1" });
     const initialized = this.store.snapshot().sessions.find((item) => item.id === session.id);
     if (initialized?.status !== "running") throw new Error(initialized?.restoreError ?? "The default terminal exited during workspace initialization.");
+  }
+
+  private async persistInferredBaseline(workspaceId: string, baseline: WorkspaceGitBaseline): Promise<void> {
+    await this.store.update((draft) => { requireWorkspace(draft, workspaceId).gitBaseline ??= structuredClone(baseline); });
+    this.changed();
   }
 
   private async captureWorkspaceBaseline(workspaceId: string, path: string): Promise<void> {

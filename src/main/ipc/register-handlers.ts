@@ -1,3 +1,5 @@
+import { AgentInstalls } from "../application/agent-installs";
+import { agentSettingsSchema, customAgentId, customAgentOwner } from "../../shared/plugins/agent-settings";
 import { setWorkspaceShortcutCount } from "../windows/workspace-shortcuts";
 import type { BrowserRuntime } from "../runtime/browser-runtime";
 import type { WorkspaceFileInput } from "../../shared/domain";
@@ -47,7 +49,7 @@ import {
 } from "../../shared/contract";
 import type { WorkspaceService } from "../application/workspace-service";
 import { vscodeWorkspaceUrl } from "../runtime/vscode-workspace";
-import { terminalCloseOptions } from "../application/terminal-close-confirmation";
+import { requestTerminalClose } from "../application/terminal-close-confirmation";
 import type { PluginPages } from "../plugins/plugin-pages";
 import type { PluginData } from "../plugins/plugin-data";
 import { configurationSchema, pageOpenSchema, pluginPageChannels as pages, workspaceKey } from "../../shared/plugins/page-contract";
@@ -83,7 +85,67 @@ export function registerIpcHandlers(service: WorkspaceService, finishDocumentClo
       listener(event, ...args);
     });
   };
+  handle(channels.initializeWindowsTerminal, () => service.initializeWindowsDevice());
   handle(pluginChannels.list, () => plugins.list());
+  const installs = new AgentInstalls((...args) => service.runDeviceCommand(...args));
+  app.once("will-quit", () => installs.shutdown());
+  const agentTarget = z.object({ deviceId: z.string().min(1), agentId: pluginId }).strict();
+  handle(pluginChannels.agentInstalls, (_event, raw) => installs.list(z.string().min(1).parse(raw)));
+  handle(pluginChannels.cancelAgentInstall, (_event, raw) => {
+    const { deviceId, agentId } = agentTarget.parse(raw);
+    installs.cancel(deviceId, agentId);
+  });
+  const agentsFor = (deviceId: string) => {
+    const device = service.snapshot().devices.find(item => item.id === deviceId);
+    if (!device) throw new Error("Device not found");
+    return plugins.listAgents(device);
+  };
+  handle(pluginChannels.agents, (_event, raw) => agentsFor(z.string().min(1).parse(raw)));
+  handle(pluginChannels.removeCustomAgent, async (_event, raw) => {
+    const { deviceId, agentId } = agentTarget.extend({ agentId: customAgentId }).parse(raw);
+    installs.clear(deviceId, agentId);
+    await service.removeCustomAgent(deviceId, agentId);
+  });
+  handle(pluginChannels.saveAgent, async (_event, raw) => {
+    const { deviceId, settings } = z.object({ deviceId: z.string().min(1), settings: agentSettingsSchema }).strict().parse(raw);
+    const agents = await agentsFor(deviceId);
+    if (settings.pluginId === customAgentOwner) {
+      if (agents.some(item => item.id === settings.agentId && item.pluginId !== customAgentOwner)) throw new Error("Agent ID in use");
+      if (agents.some(item => item.id !== settings.agentId && item.name.toLowerCase() === settings.name?.toLowerCase())) {
+        throw new Error("This Agent name is already in use.");
+      }
+    } else if (!agents.some(item => item.id === settings.agentId && item.pluginId === settings.pluginId)) {
+      throw new Error("Agent unavailable");
+    }
+    installs.clear(deviceId, settings.agentId);
+    await service.saveAgent(deviceId, settings);
+  });
+  handle(pluginChannels.verifyAgent, async (_event, raw) => {
+    const input = agentTarget.parse(raw);
+    const agent = (await agentsFor(input.deviceId)).find(item => item.id === input.agentId);
+    if (!agent) throw new Error("Agent is unavailable");
+    try {
+      const output = await service.runDeviceCommand(input.deviceId, agent.check);
+      return { agentId: agent.id, status: "installed", message: output.trim() } as const;
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause);
+      if (/command not found|no such file or directory|: not found|not recognized|exited with 127|enoent/i.test(message)) {
+        return { agentId: agent.id, status: "missing", message } as const;
+      }
+      return { agentId: agent.id, status: "error", message } as const;
+    }
+  });
+  handle(pluginChannels.installAgent, async (_event, raw) => {
+    const input = agentTarget.parse(raw);
+    const agent = (await agentsFor(input.deviceId)).find(item => item.id === input.agentId);
+    if (!agent?.installCommand) throw new Error("This Agent does not provide an automatic installer");
+    const installed = await installs.install(input.deviceId, agent);
+    if (installed && !agent.enabled) {
+      const saved = service.snapshot().devices.find(item => item.id === input.deviceId)?.agentSettings
+        ?.find(item => item.agentId === agent.id && item.pluginId === agent.pluginId);
+      if (saved) await service.saveAgent(input.deviceId, { ...saved, enabled: true });
+    }
+  });
   handle(pluginChannels.importFromFolder, async event => {
     const owner = BrowserWindow.fromWebContents(event.sender)!;
     const result = await dialog.showOpenDialog(owner, { title: "Import plugin folder", properties: ["openDirectory"] });
@@ -306,18 +368,13 @@ export function registerIpcHandlers(service: WorkspaceService, finishDocumentClo
   on(channels.writeSession, (_event, id, data) => service.writeSession(sessionIdSchema.parse(id), z.string().parse(data)));
   on(channels.resizeSession, (_event, id, cols, rows) => service.resizeSession(sessionIdSchema.parse(id), z.number().int().min(2).parse(cols), z.number().int().min(1).parse(rows)));
   const closingTerminals = new Set<string>();
-  handle(channels.killSession, async (event, input) => {
+  handle(channels.killSession, async (_event, input, forceInput) => {
     const id = sessionIdSchema.parse(input);
+    const force = z.boolean().optional().parse(forceInput) ?? false;
     if (closingTerminals.has(id)) return;
     closingTerminals.add(id);
     try {
-      const options = terminalCloseOptions(await service.inspectTerminalPrograms([id]), "close");
-      if (options) {
-        const owner = BrowserWindow.fromWebContents(event.sender);
-        if (!owner || owner.isDestroyed()) return;
-        if ((await dialog.showMessageBox(owner, options)).response !== 0) return;
-      }
-      await service.killSession(id);
+      return await requestTerminalClose(service, id, force);
     } finally {
       closingTerminals.delete(id);
     }

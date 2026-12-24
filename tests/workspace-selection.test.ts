@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { resolveWorkspacePage } from "../src/renderer/src/features/workspace/use-workspace-page";
-import { workspaceOverview, formatDocumentUpdate, workThreadDocumentUpdate, workThreadsByDocumentUpdate, resolveSelectionId, sortedWorkThreads, visibleWorkspaces, workspaceProjectName } from "../src/renderer/src/features/workspace/selection";
+import { workspaceOverview, formatDocumentUpdate, workThreadDocumentUpdate, workThreadsByDocumentUpdate, resolveSelectionId, sidebarWorkThreads, sortedWorkThreads, visibleWorkspaces, workspaceProjectName } from "../src/renderer/src/features/workspace/selection";
 import { emptySnapshot, type Workspace } from "../src/shared/domain";
 
 test("workspace selection adopts the first project added after the dialog mounts", () => {
@@ -29,6 +29,19 @@ test("work threads sort pinned first and keep creation order otherwise", () => {
   const custom = threads.map((thread, index) => ({ ...thread, sidebarOrder: index }));
   assert.deepEqual(sortedWorkThreads(custom).map((thread) => thread.id), ["pinned-new", "pinned-old", "plain-new", "plain-old"]);
   assert.deepEqual(workThreadsByDocumentUpdate(custom).map((thread) => thread.id), workThreadsByDocumentUpdate(threads).map((thread) => thread.id));
+});
+
+test("sidebar orders Active, Planned, then Pending before applying pins and manual order within each status", () => {
+  const thread = { name: "Thread", pinned: false, createdAt: "now", updatedAt: "now" };
+  const rows = sidebarWorkThreads([
+    { ...thread, id: "pending", status: "pending", pinned: true },
+    { ...thread, id: "planned", status: "planned" },
+    { ...thread, id: "planned-pin", status: "planned", pinned: true },
+    { ...thread, id: "second", status: "active", sidebarOrder: 2 },
+    { ...thread, id: "first", status: "active", sidebarOrder: 1 },
+    { ...thread, id: "done", status: "finished", pinned: true }
+  ]);
+  assert.deepEqual(rows.map((row) => row.id), ["first", "second", "planned-pin", "planned", "pending"]);
 });
 
 const workspace = (id: string, workThreadId: string | undefined, projectId: string): Workspace => ({

@@ -42,3 +42,14 @@ test("Check for Updates runs in the application menu without a renderer action",
   check.click({} as MenuItem, undefined, {} as KeyboardEvent);
   assert.equal(checks, 1);
 });
+
+test("Windows edit accelerators reach the focused control while menu actions stay available", () => {
+  for (const platform of ["win32", "darwin"] as const) {
+    const menu = applicationMenuTemplate("Super Thread", () => {}, () => {}, platform);
+    const edit = menu.find(item => item.label === "Edit");
+    assert.ok(Array.isArray(edit?.submenu));
+    const roles = edit.submenu.filter(item => item.role);
+    assert.deepEqual(roles.map(item => item.role), ["undo", "redo", "cut", "copy", "paste", "selectAll"]);
+    for (const item of roles) assert.equal(item.registerAccelerator, platform !== "win32");
+  }
+});

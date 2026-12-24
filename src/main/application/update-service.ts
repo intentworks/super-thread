@@ -2,7 +2,7 @@ import { app, clipboard, dialog, net, session, shell, type BrowserWindow, type M
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { downloadTo, prepareUpdateImage } from "../runtime/update-download";
-import { findUpdate, macArchitecture, selectUpdateAsset, type UpdateRelease } from "./update-release";
+import { findUpdate, selectPlatformUpdateAsset, type UpdateAsset, type UpdateRelease } from "./update-release";
 
 const hour = 60 * 60_000;
 const updateCommands = "git switch main && git pull --ff-only && npm install && npm run dev";
@@ -90,8 +90,12 @@ export class UpdateService {
   private async install(release: UpdateRelease): Promise<void> {
     for (;;) {
       try {
-        const asset = selectUpdateAsset(release, macArchitecture(process.arch, app.runningUnderARM64Translation));
-        if (!await this.openImage(asset)) return;
+        const asset = selectPlatformUpdateAsset(release, process.platform === "win32" ? "win32" : "darwin", process.arch);
+        if (process.platform === "win32") {
+          const path = await this.downloadInstaller(asset);
+          const error = await shell.openPath(path);
+          if (error) throw new Error(error);
+        } else if (!await this.openImage(asset)) return;
       } catch (error) {
         const result = await this.show({
           type: "error",
@@ -117,7 +121,7 @@ export class UpdateService {
     }
   }
 
-  private async openImage(asset: ReturnType<typeof selectUpdateAsset>): Promise<boolean> {
+  private async openImage(asset: UpdateAsset): Promise<boolean> {
     const transfer = new AbortController();
     const prompt = new AbortController();
     const window = this.getWindow();
@@ -149,6 +153,13 @@ export class UpdateService {
     const error = await shell.openPath(image);
     if (error) throw new Error(error);
     return true;
+  }
+
+  private async downloadInstaller(asset: UpdateAsset): Promise<string> {
+    const destination = join(app.getPath("userData"), "updates", asset.name);
+    await downloadTo(this.downloadSession, asset, fraction => this.getWindow()?.setProgressBar(fraction))(destination, new AbortController().signal);
+    this.getWindow()?.setProgressBar(-1);
+    return destination;
   }
 
   private show(options: MessageBoxOptions) {

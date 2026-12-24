@@ -1,7 +1,8 @@
 import { PluginSettings } from "../../plugins/PluginSettings";
+import { AgentSettings } from "../../plugins/AgentSettings";
 import { useOnboardingStore } from "../../../state/onboarding-store";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowLeft, Bell, Check, CircleHelp, GitFork, Puzzle, SlidersHorizontal } from "lucide-react";
+import { ArrowLeft, Bot, Bell, Check, CircleHelp, GitFork, Puzzle, SlidersHorizontal } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import type { AppSettings } from "@/shared/domain";
@@ -15,6 +16,7 @@ const sections = [
   { id: "work-threads", title: "Work threads", description: "Define new work threads and choose when to revisit longer-running work.", icon: SlidersHorizontal },
   { id: "code-hosting", title: "Code hosting", description: "Manage connections to GitHub and GitLab on this Mac.", icon: GitFork },
   { id: "plugins", title: "Plugins", description: "Add local tools to the Workspace actions menu on this Mac.", icon: Puzzle },
+  { id: "agents", title: "Agents", description: "Install and configure Agent terminals for your Workspaces.", icon: Bot },
   { id: "getting-started", title: "Getting started", description: "Connect a device, add a project, and create your first workspace.", icon: CircleHelp }
 ] as const;
 type SettingsSection = typeof sections[number]["id"];
@@ -96,6 +98,7 @@ export function SettingsPage({ settings }: { settings: AppSettings }): React.Rea
           </form>}
           {section === "code-hosting" && <GitHostingSettings />}
           {section === "plugins" && <PluginSettings />}
+          {section === "agents" && <AgentSettings />}
           {section === "getting-started" && <section className="settings-group"><h3>Getting Started Guide</h3><p className="settings-hint">Connect a device, add a project, and create a work thread and workspace.</p><button type="button" className="button" onClick={() => {
             const onboarding = useOnboardingStore.getState();
             if (onboarding.progress?.status !== "completed") onboarding.update({ status: "active" });

@@ -1,7 +1,9 @@
 import type { MenuItemConstructorOptions } from "electron";
 import type { MenuAction } from "../../shared/contract";
 
-export function applicationMenuTemplate(appName: string, send: (action: MenuAction) => void, checkForUpdates: () => void): MenuItemConstructorOptions[] {
+export function applicationMenuTemplate(appName: string, send: (action: MenuAction) => void, checkForUpdates: () => void, platform: NodeJS.Platform = process.platform): MenuItemConstructorOptions[] {
+  // Let focused Windows controls handle editing keys, including terminal control characters.
+  const editItem = (role: MenuItemConstructorOptions["role"]): MenuItemConstructorOptions => ({ role, registerAccelerator: platform !== "win32" });
   return [
     {
       label: appName,
@@ -28,7 +30,7 @@ export function applicationMenuTemplate(appName: string, send: (action: MenuActi
         { role: "close", label: "Close Window", accelerator: "CmdOrCtrl+Shift+W" }
       ]
     },
-    { label: "Edit", submenu: [{ role: "undo" }, { role: "redo" }, { type: "separator" }, { role: "cut" }, { role: "copy" }, { role: "paste" }, { role: "selectAll" }] },
+    { label: "Edit", submenu: [editItem("undo"), editItem("redo"), { type: "separator" }, editItem("cut"), editItem("copy"), editItem("paste"), editItem("selectAll")] },
     {
       label: "View",
       submenu: [

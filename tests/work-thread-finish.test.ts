@@ -436,3 +436,20 @@ test("Finish and Delete skip Git for plain project directories, including stale 
   assert.equal(service.snapshot().workThreads[0]!.status, "finished");
   assert.ok(service.snapshot().workThreads[0]!.workspaceChanges!.every(record => record.gitSkipped));
 });
+
+test("live Changes persists an inferred baseline once and reuses it after restart", async () => {
+  const baseline = { commit: "a".repeat(40), source: "inferred" as const, capturedAt: "then", warning: "Starting point inferred; earlier work may be missing." };
+  const seen: unknown[] = [];
+  const runtime: Partial<WorkspaceGitRuntime> = { inspectBranchCommits: async (_path, _base, _refresh, _previous, start) => {
+    seen.push(start);
+    return { startingPoint: start ?? baseline, currentCommit: "b".repeat(40), commits: [{ hash: "b".repeat(40), subject: "Work" }] };
+  } };
+  const f = await fixture(runtime);
+  await f.service.inspectBranchCommits("one", true);
+  assert.deepEqual((await new JsonStore(f.statePath).load()).workspaces.find(w => w.id === "one")!.gitBaseline, baseline);
+  await f.service.inspectBranchCommits("one", true);
+  const restarted = new WorkspaceService(new JsonStore(f.statePath), f.terminals, () => ({ ...runtime } as WorkspaceGitRuntime));
+  await restarted.initialize();
+  await restarted.inspectBranchCommits("one", true);
+  assert.deepEqual(seen, [undefined, baseline, baseline]);
+});
