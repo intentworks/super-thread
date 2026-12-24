@@ -13,7 +13,7 @@ import type { SuperThreadMcpTerminal } from "./superthread-mcp";
 import { TerminalPidDecoder, terminalProcessArgs, terminalPrograms, terminalForegroundProcessArgs, terminalForegroundPrograms } from "./terminal-processes";
 import { REMOTE_HEARTBEAT_MS, remoteTerminalCommand, remoteTerminalControl, remoteTerminalInput, remoteTerminalStart } from "./remote-terminal";
 import { TerminalScripts, type DeployTerminalScripts } from "./terminal-scripts";
-import { powerShellArgs, powerShellProcessArgs, windowsPowerShell } from "./windows-powershell";
+import { powerShellProcessArgs, powerShellTerminalArgs, windowsPowerShell } from "./windows-powershell";
 
 interface LiveSession {
   pty: IPty;
@@ -105,7 +105,7 @@ export class TerminalRuntime extends EventEmitter {
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("SUPERTHREAD_") && key !== "BASH_FUNC_codex%%")) as Record<string, string>;
     if (nativePowerShell) {
       program = windowsPowerShell;
-      args = powerShellArgs(launchCommand, true);
+      args = powerShellTerminalArgs(cwd, launchCommand);
     } else if (nonce) {
       program = "ssh";
       args = sshTerminalArgs(connection, `cd ${quoteShellArgument(cwd)} && ${remoteTerminalCommand(this.scripts.directory, nonce)}`);

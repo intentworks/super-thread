@@ -1,3 +1,4 @@
+import { DeleteWorkThreadDialog } from "./DeleteWorkThreadDialog";
 import { AgentSlot } from "./PersonalAgent";
 import { AgentMenu, type MenuAnchor } from "./AgentMenu";
 import { openConfiguration, WorkspaceSetupStatus } from "./ThreadEnvironment";
@@ -8,7 +9,7 @@ import { WorkThreadOpenButton } from "./WorkThreadOpenButton";
 import { WorkThreadAge } from "./WorkThreadAge";
 import { TodoHistoryButton, TodoList } from "./TodoList";
 import { MarkdownEditor } from "./MarkdownEditor";
-import { Ellipsis, ArrowLeft, CalendarMinus, CalendarPlus, Pause, Check, CircleCheck, FileText, Loader2, Plus, Settings2, X } from "lucide-react";
+import { Ellipsis, ArrowLeft, CalendarMinus, CalendarPlus, Pause, Check, CircleCheck, FileText, Loader2, Plus, Settings2, Trash2, X } from "lucide-react";
 import { useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type FocusEvent, type PointerEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -55,8 +56,10 @@ export function WorkThreadDocument({ thread, snapshot, onClose, backToList = fal
   const [tab, setTab] = useState<(typeof contentTabs | typeof secondaryTabs)[number]["id"]>("document");
   const [more, setMore] = useState<MenuAnchor>();
   const showAgent = useContext(AgentSlot);
+  const agentActions = useRef<HTMLDivElement>(null);
+  const [deleting, setDeleting] = useState(false);
   const mountAgent = useCallback((node: HTMLDivElement | null) => {
-    showAgent(node ? {node, threadId: thread.id} : undefined);
+    showAgent(node && agentActions.current ? {node, actions: agentActions.current, threadId: thread.id} : undefined);
   }, [showAgent, thread.id]);
   const secondary = secondaryTabs.find(item => item.id === tab);
   const [showTodoHistory, setShowTodoHistory] = useState(false);
@@ -132,6 +135,8 @@ export function WorkThreadDocument({ thread, snapshot, onClose, backToList = fal
           {thread.status !== "finished" && <button className={!onClose && thread.status === "planned" ? "button" : "icon-button"} data-tooltip="Plan previous work thread" aria-label="Plan previous work thread" onClick={() => planNextThread(snapshot, thread, true)}><CalendarMinus size={16} />{!onClose && thread.status === "planned" && "Plan previous"}</button>}
           {thread.status !== "finished" && <button type="button" className="icon-button" data-tooltip="Plan next work thread" aria-label="Plan next work thread" onClick={() => planNextThread(snapshot, thread)}><CalendarPlus size={16} aria-hidden="true" /></button>}
           {thread.status === "active" && <button className="icon-button" data-tooltip="Pending work thread" aria-label="Pending work thread" onClick={() => useWorkbenchStore.getState().openPendingWorkThread(thread.id)}><Pause size={16} /></button>}
+          {thread.status === "planned" && <button type="button" className="icon-button" data-tooltip="Delete work thread" aria-label="Delete work thread"
+            onClick={() => setDeleting(true)}><Trash2 size={16} aria-hidden="true" /></button>}
           {thread.status === "finished" && <WorkThreadContinueButton thread={thread} threads={snapshot.workThreads} />}
           {(thread.status === "active" || thread.status === "pending") && <button className="icon-button" data-tooltip="Finish work thread" aria-label="Finish work thread" onClick={() => useWorkbenchStore.getState().openFinishWorkThread(thread.id)}><CircleCheck size={16} /></button>}
           <WorkThreadAge thread={thread} iconOnly />
@@ -189,12 +194,13 @@ export function WorkThreadDocument({ thread, snapshot, onClose, backToList = fal
             const rect = e.currentTarget.getBoundingClientRect();
             setMore({x:rect.left, y:rect.bottom + 4, opener:e.currentTarget});
           }}>
-          {secondary && <span>{secondary.label} ({tabCounts[secondary.id]})</span>}<Ellipsis size={15}/>
+          {secondary && <span>{secondary.label}{tabCounts[secondary.id] !== undefined && ` (${tabCounts[secondary.id]})`}</span>}<Ellipsis size={15}/>
         </button>
+        {tab === "agent" && <div className="thread-agent-actions" ref={agentActions} />}
         {more && <AgentMenu anchor={more} close={() => setMore(undefined)}>
           {secondaryTabs.map(({id,label}) => <button key={id} role="menuitemradio" aria-checked={tab === id}
             onClick={() => { void document.flush(); setTab(id); setMore(undefined); more.opener.focus(); }}>
-            {label} ({tabCounts[id]}) {tab === id && <Check size={14}/>}
+            {label}{tabCounts[id] !== undefined && ` (${tabCounts[id]})`} {tab === id && <Check size={14}/>}
           </button>)}
         </AgentMenu>}
       </div>
@@ -242,6 +248,7 @@ export function WorkThreadDocument({ thread, snapshot, onClose, backToList = fal
         {!live.panel && !thread.workspaceChanges?.length && <p className="creation-note">No workspace changes yet.</p>}
       </div>}
       {tab === "codex" && <div className="codex-sessions-panel no-drag" role="tabpanel" id={`codex-panel-${thread.id}`} aria-labelledby={`more-tab-${thread.id}`}><CodexSessionList thread={thread} snapshot={snapshot} /></div>}
+      {deleting && <DeleteWorkThreadDialog thread={thread} onClose={() => setDeleting(false)} onDeleted={onClose} />}
       {linkRequest && <div onKeyDown={(event) => event.stopPropagation()}>
         <Modal open title="Open link in Browser" description="Choose a workspace for this link." busy={openingBrowser}
           submitLabel="Open" submitDisabled={!browserWorkspaces.some((workspace) => workspace.id === linkRequest.workspaceId)}

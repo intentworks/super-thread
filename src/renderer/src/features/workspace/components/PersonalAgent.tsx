@@ -28,7 +28,7 @@ export function AgentButton() {
   </div>;
 }
 
-export interface AgentTarget { node: HTMLElement; threadId: string }
+export interface AgentTarget { node: HTMLElement; actions: HTMLElement; threadId: string }
 export const AgentSlot = createContext<(target?: AgentTarget) => void>(() => {});
 const disclosure = "Codex saves this conversation and receives your preferences and current thread context. It can request work summaries, todos and saved document excerpts across projects.";
 
@@ -53,6 +53,7 @@ export function PersonalAgentPage({ snapshot, global, target }: {
   const preferencesButton = useRef<HTMLButtonElement>(null);
   const [error,setError] = useState("");
   const [pending,setPending] = useState<Request["action"]>();
+  const [includeTodos, setIncludeTodos] = useState(false);
   const [keys,setKeys] = useState<string[]>([]);
   const [partial, setPartial] = useState<AgentProgress>({answer:"", phase:"preparing"});
   const latest = state?.turns.at(-1);
@@ -62,7 +63,7 @@ export function PersonalAgentPage({ snapshot, global, target }: {
     setPending(request.action);
     if (request.action === "send") setPartial({answer:"", phase:"preparing"});
     try {
-      const scoped = request.action === "open" || request.action === "apply" || request.action === "send";
+      const scoped = request.action === "open" || request.action === "apply" || request.action === "applyThreadChange" || request.action === "send";
       const result = await window.desktop.personalAgent(scoped ? {...request, threadId:focus} : request,
         request.action === "send" ? setPartial : undefined);
       if (result.chatId !== state?.chatId) {
@@ -70,12 +71,14 @@ export function PersonalAgentPage({ snapshot, global, target }: {
         if (oldKey) drafts.current.set(oldKey, draft);
         setDraft(result.chatId ? drafts.current.get(result.chatId) ?? "" : "");
         setInfo(false);
+        setRelations(false);
       }
       if (request.action === "delete") drafts.current.delete(request.id);
       setLoaded(scope);
       setState(result);
       if (request.action === "send") setDraft("");
       if (request.action === "send" || result.chatId !== state?.chatId) {
+        setIncludeTodos(false);
         setKeys(result.turns.at(-1)?.plan?.threads.map(t => t.key) ?? []);
       }
       return true;
@@ -119,7 +122,6 @@ export function PersonalAgentPage({ snapshot, global, target }: {
       onClick={() => void window.desktop.personalAgent({action:"cancel"})}>Stop</button></> : "Opening conversation…"}
   </div> : (
       <div className="agent-conversation">
-        {!global && <div className="agent-conversation-toolbar no-drag">{relatedButton}</div>}
         {relations && state && <AgentRelations key={state.chatId} references={state.references ?? []} snapshot={snapshot}
           onClose={() => setRelations(false)} onCloseAutoFocus={event => {
             event.preventDefault();
@@ -146,6 +148,29 @@ export function PersonalAgentPage({ snapshot, global, target }: {
             </div>}
           </>}
           plan={turn => <>
+              {turn.threadChange && <section className="agent-plan no-drag" aria-label="Work thread change">
+                <h3>{turn.threadChange.kind === "delete" ? "Delete" : "Update"} {turn.threadChange.threadName}</h3>
+                {turn.threadChange.kind === "delete" ? <>
+                  <p>Deletes this thread, its document, and its todos permanently.</p>
+                  {turn.threadChange.successors.length > 0 && <p>Can start independently after deletion: {turn.threadChange.successors.map(next => next.name).join(", ")}.</p>}
+                </> : <>
+                  {turn.threadChange.name && <p>New name: {turn.threadChange.name}</p>}
+                  {turn.threadChange.edit && <article>
+                    {turn.threadChange.edit.kind === "replace" && <>
+                      <h4>Replace</h4><PlanMarkdown text={turn.threadChange.edit.original} />
+                    </>}
+                    <h4>{turn.threadChange.edit.kind === "replace" ? "With" : "Append to Doc"}</h4>
+                    <PlanMarkdown text={turn.threadChange.edit.markdown} />
+                  </article>}
+                </>}
+                {turn.threadChangeApplied ? <small>{turn.threadChange.kind === "delete" ? "Deleted" : "Updated"}</small>
+                  : turn.id === latest?.id && <footer className="agent-plan-actions">
+                    <button type="button" className={turn.threadChange.kind === "delete" ? "button danger-button" : "button primary"}
+                      disabled={!!pending} onClick={() => void run({ action: "applyThreadChange", id: turn.id })}>
+                      {turn.threadChange.kind === "delete" ? "Delete work thread" : "Apply update"}
+                    </button>
+                  </footer>}
+              </section>}
               {turn.created ? <small>Created · {turn.created.join(", ")}</small> : turn.plan && <section className="agent-plan no-drag" aria-label="Planned Work Threads">
                 <h3>Planned Work Threads</h3>
                 {turn.plan.threads.map(t =>
@@ -157,11 +182,13 @@ export function PersonalAgentPage({ snapshot, global, target }: {
                   {t.todos.map((todo,i) => <div key={i}>□ {todo.title} {todo.date}</div>)}
                 </article>)}
                 {turn.id === latest?.id && <footer className="agent-plan-actions">
+                  {turn.plan.threads.some(thread => keys.includes(thread.key) && thread.todos.length > 0) &&
+                    <label><input type="checkbox" checked={includeTodos} onChange={event => setIncludeTodos(event.target.checked)} disabled={!!pending} /> Include the proposed todos</label>}
                   {turn.plan.threads.some(t => keys.includes(t.key) && t.predecessor && !keys.includes(t.predecessor)) &&
                     <small role="status">Select the preceding threads as well.</small>}
                   <button type="button" className="button primary"
                     disabled={!keys.length || !!pending || turn.plan.threads.some(t => keys.includes(t.key) && t.predecessor && !keys.includes(t.predecessor))}
-                    onClick={() => void run({action:"apply", id:turn.id, keys})}>
+                    onClick={() => void run({action:"apply", id:turn.id, keys, includeTodos})}>
                     {pending === "apply" ? "Creating planned threads…" : `Create ${keys.length} planned ${keys.length === 1 ? "thread" : "threads"}`}
                   </button>
                 </footer>}
@@ -193,7 +220,7 @@ export function PersonalAgentPage({ snapshot, global, target }: {
         </form>}
       </div>
   );
-  if (!global && target) return createPortal(conversation, target.node);
+  if (!global && target) return <>{createPortal(relatedButton, target.actions)}{createPortal(conversation, target.node)}</>;
   const label = collapsed ? "Show chats" : "Hide chats";
   return <main className="work-thread-page agent-page">
     <header className="work-thread-page-header agent-header drag">

@@ -1,18 +1,17 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
+import type { FilePreviewTab } from "@/shared/plugins/file-preview";
 import type { Workspace, WorkspaceFileEntry } from "@/shared/domain";
-import { useWorkbenchStore } from "../../../state/workbench-store";
-import { desktopError } from "../desktop-error";
-import { FileDownloadProgress, useWorkspaceFileDownload } from "./FileDownload";
-import { Modal } from "./Modal";
-import { WorkspaceFilePicker } from "./WorkspaceFilePicker";
+import { useWorkbenchStore } from "@/renderer/src/state/workbench-store";
+import { desktopError } from "@/renderer/src/features/workspace/desktop-error";
+import { FileDownloadProgress, useWorkspaceFileDownload } from "@/renderer/src/features/workspace/components/FileDownload";
+import { Modal } from "@/renderer/src/features/workspace/components/Modal";
+import { WorkspaceFilePicker } from "@/renderer/src/features/workspace/components/WorkspaceFilePicker";
 
-export function WorkspaceFilesDialog({ workspace, preview, initialFilter = "all", initialDirectory, title = "Files", onClose, restoreFocus }: {
+export function FilesDialog({ workspace, canOpenPreview = true, tab, onClose, restoreFocus }: {
   workspace: Workspace;
-  preview?: { open(path: string): Promise<{ id: string }>; disabled?: boolean };
-  initialFilter?: "all" | "preview";
-  initialDirectory?: string;
-  title?: string;
+  canOpenPreview?: boolean;
+  tab?: FilePreviewTab;
   onClose(): void;
   restoreFocus?(event: Event): void;
 }): React.ReactNode {
@@ -28,14 +27,16 @@ export function WorkspaceFilesDialog({ workspace, preview, initialFilter = "all"
   }, []);
 
   const openPreview = async (): Promise<void> => {
-    if (!file?.fileType || !preview || preview.disabled || opening) return;
+    if (!file?.fileType || !canOpenPreview || opening) return;
     setOpening(true);
     setError("");
     try {
-      const tab = await preview.open(file.path);
+      const opened = tab
+        ? await window.desktop.plugins.filePreview.navigate({ id: tab.id, path: file.path })
+        : await window.desktop.plugins.filePreview.open({ workspaceId: workspace.id, path: file.path });
       await query.invalidateQueries({ queryKey: ["snapshot"] });
       if (!alive.current) return;
-      useWorkbenchStore.getState().setActiveSession(workspace.id, tab.id);
+      useWorkbenchStore.getState().setActiveSession(workspace.id, opened.id);
       onClose();
     } catch (cause) {
       if (alive.current) setError(desktopError(cause));
@@ -48,20 +49,20 @@ export function WorkspaceFilesDialog({ workspace, preview, initialFilter = "all"
     setError("");
     if (await transfer.download({ workspaceId: workspace.id, path: file.path })) onClose();
   };
-  const previewPrimary = initialFilter === "preview" && Boolean(file?.fileType) && preview && !preview.disabled;
-  return <Modal open title={title} description={`Choose a file in ${workspace.name}.`} busy={opening || Boolean(transfer.progress)}
+  const previewPrimary = Boolean(tab && file?.fileType && canOpenPreview);
+  return <Modal open title="Files" description={`Choose a file in ${workspace.name}.`} busy={opening || Boolean(transfer.progress)}
     onClose={onClose} onCloseAutoFocus={restoreFocus} onSubmit={event => event.preventDefault()}
     footer={transfer.progress
       ? <button type="button" className="button" disabled={transfer.progress.cancelling} onClick={() => void transfer.cancel()}>Cancel download</button>
       : <>
           <button type="button" className="button" disabled={opening} onClick={onClose}>Cancel</button>
-          {preview && file?.fileType && <button type="button" className={previewPrimary ? "button primary" : "button"} disabled={preview.disabled || opening}
-            title={preview.disabled ? "Continue this work thread before opening new tabs" : undefined} onClick={() => void openPreview()}>
+          {file?.fileType && <button type="button" className={previewPrimary ? "button primary" : "button"} disabled={!canOpenPreview || opening}
+            title={!canOpenPreview ? "Continue this work thread before opening new tabs" : undefined} onClick={() => void openPreview()}>
             {opening ? "Opening…" : "Preview"}
           </button>}
           <button type="button" className={previewPrimary ? "button" : "button primary"} disabled={!file || opening} onClick={() => void download()}>Download…</button>
         </>}>
-    <WorkspaceFilePicker workspace={workspace} initialDirectory={initialDirectory} initialFilter={initialFilter} showFilter={Boolean(preview)}
+    <WorkspaceFilePicker workspace={workspace} initialDirectory={tab?.path.split("/").slice(0, -1).join("/")} initialFilter={tab ? "preview" : "all"} showFilter
       selectedFile={file} disabled={opening || Boolean(transfer.progress)}
       onBrowse={() => { setFile(undefined); setError(""); }} onFile={entry => { setFile(entry); setError(""); }} />
     {error && <p className="field-error selectable" role="alert">{error}</p>}

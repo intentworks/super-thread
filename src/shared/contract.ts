@@ -69,7 +69,8 @@ export const agentRequest = z.discriminatedUnion("action", [
   z.object({ action: z.literal("rename"), id: z.string().uuid(), title: z.string().trim().min(1).max(100) }).strict(),
   z.object({ action: z.literal("delete"), id: z.string().uuid() }).strict(),
   agentPreferences.extend({ action: z.literal("preferences") }),
-  z.object({ action: z.literal("apply"), threadId: z.string().min(1).optional(), id: z.string().uuid(), keys: z.array(z.string().max(64)).min(1).max(20) }),
+  z.object({ action: z.literal("applyThreadChange"), threadId: z.string().min(1).optional(), id: z.string().uuid() }).strict(),
+  z.object({ action: z.literal("apply"), includeTodos: z.boolean().optional(), threadId: z.string().min(1).optional(), id: z.string().uuid(), keys: z.array(z.string().max(64)).min(1).max(20) }),
   z.object({ action: z.literal("send"), threadId: z.string().min(1).optional(), text: z.string().trim().min(1).max(16000) })
 ]);
 export type AgentPhase = "preparing" | "starting" | "connecting" | "thinking" | "writing" | "generating-plan";
@@ -77,6 +78,15 @@ export interface AgentProgress {
   answer: string;
   phase: AgentPhase;
 }
+export type AgentThreadChange = {
+  threadId: string;
+  threadName: string;
+  updatedAt: string;
+  baseRevision: number;
+} & (
+  | { kind: "update"; name?: string; edit?: { kind: "append"; markdown: string } | { kind: "replace"; original: string; markdown: string } }
+  | { kind: "delete"; successors: Array<{ id: string; name: string }> }
+);
 export interface AgentTurn {
   id: string;
   question: string;
@@ -84,6 +94,8 @@ export interface AgentTurn {
   answer: string;
   plan?: z.infer<typeof createPlannedWorkThreadsSchema>;
   created?: string[];
+  threadChange?: AgentThreadChange;
+  threadChangeApplied?: boolean;
 }
 export interface AgentEntityReference {
   type: "work-thread" | "todo";

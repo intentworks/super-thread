@@ -1,3 +1,4 @@
+import { DeleteWorkThreadDialog } from "./DeleteWorkThreadDialog";
 import { AgentButton } from "./PersonalAgent";
 import { desktopError } from "../desktop-error";
 import { useShallow } from "zustand/react/shallow";
@@ -5,7 +6,7 @@ import { planNextThread } from "../work-thread-draft";
 import { planDescription } from "./WorkThreadPlanFields";
 import { WorkThreadContinueButton } from "./WorkThreadState";
 import { useOnboardingStore } from "../../../state/onboarding-store";
-import { ArrowUpRight, ListFilter, ListTodo, Pause, CalendarClock, CalendarPlus, CirclePause, CircleCheck, ChevronDown, ChevronRight, ChevronUp, FolderGit2, Laptop, Layers, MessagesSquare, MonitorCog, PanelLeftClose, Pencil, Plus, Server, Settings } from "lucide-react";
+import { ArrowUpRight, ListFilter, ListTodo, Pause, CalendarClock, CalendarPlus, CirclePause, CircleCheck, ChevronDown, ChevronRight, ChevronUp, FolderGit2, Laptop, Layers, MessagesSquare, MonitorCog, PanelLeftClose, Pencil, Plus, Server, Settings, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import type { AppSnapshot, ReorderWorkThreadsInput, WorkThread, Workspace } from "@/shared/domain";
@@ -68,6 +69,7 @@ export function Sidebar({ snapshot }: { snapshot: AppSnapshot }): React.ReactNod
   const [dropTarget, setDropTarget] = useState<ReorderWorkThreadsInput | null>(null);
   const threadMenuRef = useRef<HTMLDivElement>(null);
   const workspaceMenuRef = useRef<HTMLDivElement>(null);
+  const [deletingThread, setDeletingThread] = useState<WorkThread>();
   const [threadMenu, setThreadMenu] = useState<WorkThreadMenuState | null>(null);
   const [workspaceMenu, setWorkspaceMenu] = useState<WorkspaceMenuState | null>(null);
   const [editingWorkspaceId, setEditingWorkspaceId] = useState<string | null>(null);
@@ -392,6 +394,8 @@ export function Sidebar({ snapshot }: { snapshot: AppSnapshot }): React.ReactNod
         <div className="context-menu-separator" />
         <button type="button" disabled={threadMenuBusy} onClick={() => { planNextThread(snapshot, threadMenu.thread, true); setThreadMenu(null); }}><CalendarPlus size={13} /><span>Plan previous thread…</span></button>
         <button type="button" disabled={threadMenuBusy} onClick={() => { planNextThread(snapshot, threadMenu.thread); setThreadMenu(null); }}><CalendarPlus size={13} /><span>Plan next work thread…</span></button>
+        {threadMenu.thread.status === "planned" && <button type="button" className="danger-button" disabled={threadMenuBusy}
+          onClick={() => { setDeletingThread(threadMenu.thread); setThreadMenu(null); }}><Trash2 size={13} /><span>Delete work thread…</span></button>}
         {threadMenu.thread.status !== "planned" && <button type="button" disabled={threadMenuBusy} onClick={() => { const id = threadMenu.thread.id; setThreadMenu(null); useWorkbenchStore.getState().openFinishWorkThread(id); }}><CircleCheck size={13} /><span>Finish work thread…</span></button>}
         {threadMenu.thread.status === "active" ? <button type="button" disabled={threadMenuBusy} onClick={() => { const id = threadMenu.thread.id; setThreadMenu(null); useWorkbenchStore.getState().openPendingWorkThread(id); }}><Pause size={13} /><span>Pending work thread…</span></button> : <WorkThreadContinueButton thread={threadMenu.thread} threads={snapshot.workThreads} onSuccess={() => setThreadMenu(null)} />}
       </div>}
@@ -407,6 +411,7 @@ export function Sidebar({ snapshot }: { snapshot: AppSnapshot }): React.ReactNod
       </div>}
       <div className="sidebar-resize no-drag" onPointerDown={(event) => { resizing.current = true; event.currentTarget.setPointerCapture(event.pointerId); }} />
       <EditWorkspaceDialog snapshot={snapshot} workspace={editingWorkspace} onClose={() => setEditingWorkspaceId(null)} />
+      {deletingThread && <DeleteWorkThreadDialog thread={deletingThread} onClose={() => setDeletingThread(undefined)} />}
       <RenameWorkThreadDialog thread={renamingThread} onClose={() => setRenamingThreadId(null)} />
     </aside>
   );

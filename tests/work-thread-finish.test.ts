@@ -111,7 +111,7 @@ test("Finish keeps earlier deletions in history outside the final workspace list
   await f.service.finishWorkThread(f.input());
   const thread = (await new JsonStore(f.statePath).load()).workThreads[0]!;
   assert.deepEqual(thread.completion?.workspaceIds, ["two", "main"]);
-  assert.deepEqual(thread.workspaceChanges?.map(record => record.workspaceId), ["one", "two", "main"]);
+  assert.deepEqual(thread.workspaceChanges?.map(record => record.workspaceId), ["one", "two"]);
 });
 
 test("Pending does not infer a Finish outcome", async () => {
@@ -245,7 +245,7 @@ test("partial deletion failure keeps thread active and retry touches only remain
   assert.deepEqual(f.calls.map((item) => item.path), ["/work/one", "/work/two"]);
   assert.equal(f.service.snapshot().workThreads[0]!.status, "finished");
   const reloaded = await new JsonStore(f.statePath).load();
-  assert.equal(reloaded.workThreads[0]!.workspaceChanges?.length, 3);
+  assert.equal(reloaded.workThreads[0]!.workspaceChanges?.length, 2);
   assert.ok(reloaded.workThreads[0]!.workspaceChanges!.every((record) => record.outcome === "deleted" && !record.error));
 });
 
@@ -273,7 +273,7 @@ test("deletion retains structured submodule evidence independently of Doc autosa
 });
 
 for (const outcome of ["completed", "cancelled"] as const) {
-  test(`${outcome} Finish saves repository commits before cleanup and retains local, remote and main histories through failure, retry and restart`, async () => {
+  test(`${outcome} Finish saves repository commits before cleanup and retains local and remote worktree histories through failure, retry and restart`, async () => {
     const f = await fixture();
     const changes: WorkspaceChangeInspection = { baseline: { source: "created", capturedAt: "start", commit: "a".repeat(40) },
       repository: { currentCommit: "b".repeat(40), commits: [{ hash: "b".repeat(40), subject: "期间工作" }] }, submodules: [] };
@@ -282,7 +282,7 @@ for (const outcome of ["completed", "cancelled"] as const) {
     f.failedDeletes.add("/work/two");
     const before = f.service.snapshot();
     const preview = await f.service.inspectWorkThreadFinish(f.threadId);
-    assert.ok(preview.workspaces.every((workspace) => workspace.changes?.repository?.commits.length === 1));
+    assert.ok(preview.workspaces.every(workspace => workspace.keepsDirectory ? workspace.gitSkipped : workspace.changes?.repository?.commits.length === 1));
     assert.deepEqual(f.service.snapshot(), before);
     await assert.rejects(() => f.service.finishWorkThread({ ...f.input(), outcome }), /1 workspace\(s\) deleted/);
     const partial = await new JsonStore(f.statePath).load();
@@ -296,7 +296,7 @@ for (const outcome of ["completed", "cancelled"] as const) {
     const thread = loaded.workThreads[0]!;
     assert.equal(thread.document, "Keep this draft");
     assert.equal(thread.completion?.outcome, outcome);
-    assert.equal(thread.workspaceChanges!.length, 3);
+    assert.equal(thread.workspaceChanges!.length, 2);
     assert.ok(thread.workspaceChanges!.every((record) => record.outcome === "deleted"));
     assert.ok(thread.workspaceChanges!.every((record) => JSON.stringify(record.changes) === JSON.stringify(changes)));
   });
@@ -409,7 +409,7 @@ test("deletion stops a live PTY even if its session metadata has not reconciled 
   assert.ok(f.killed.includes("session-one"));
 });
 
-test("Finish and Delete skip Git for plain project directories, including stale remote checkout metadata", async () => {
+test("Finish and Delete skip Git and history for local and remote project directories", async () => {
   const probes: string[] = [];
   const f = await fixture({
     hasGitMetadata: async (path: string) => { probes.push(path); return false; },
@@ -418,7 +418,7 @@ test("Finish and Delete skip Git for plain project directories, including stale 
   });
   const { service } = f;
   await f.store.update((draft) => {
-    draft.checkouts[0]!.isGit = false;
+    draft.checkouts[0]!.isGit = true;
     draft.workspaces = draft.workspaces.filter((w) => w.id !== "one");
     const remote = draft.workspaces.find((w) => w.id === "two")!;
     Object.assign(remote, { kind: "main", path: "/remote/project" });
@@ -430,11 +430,11 @@ test("Finish and Delete skip Git for plain project directories, including stale 
     assert.equal(item.error, undefined);
     assert.deepEqual(item.risks, []);
   }
-  assert.deepEqual(probes, ["/remote/project"]);
+  assert.deepEqual(probes, []);
   assert.equal((await service.inspectWorkspaceDeletion("main")).gitSkipped, true);
   await service.finishWorkThread(f.input());
   assert.equal(service.snapshot().workThreads[0]!.status, "finished");
-  assert.ok(service.snapshot().workThreads[0]!.workspaceChanges!.every(record => record.gitSkipped));
+  assert.equal(service.snapshot().workThreads[0]!.workspaceChanges, undefined);
 });
 
 test("live Changes persists an inferred baseline once and reuses it after restart", async () => {

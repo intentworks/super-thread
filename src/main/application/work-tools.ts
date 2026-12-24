@@ -1,6 +1,7 @@
 import { z } from "zod";
-import { createPlannedWorkThreadsSchema, plannedThreadBatchLimits, type CreatedPlannedWorkThread } from "../../shared/contract";
+import { createPlannedWorkThreadsSchema, plannedThreadBatchLimits, type AgentThreadChange, type CreatedPlannedWorkThread } from "../../shared/contract";
 import type { AppSnapshot, SaveWorkThreadDocumentResult, WorkThread, WorkThreadDocumentVersion } from "../../shared/domain";
+import { waitingThreads } from "../../shared/work-thread-plan";
 import type { DocumentEdit } from "./thread-content-service";
 import { canonicalName, requireWorkThread } from "./records";
 
@@ -17,13 +18,11 @@ export const threadId = z.string().regex(/^[A-Za-z0-9_-]{1,160}$/);
 const revision = z.number().int().nonnegative().safe();
 const readArgs = z.object({ offset: z.number().int().nonnegative().max(2_000_000).default(0), revision: revision.optional() }).strict();
 const markdown = z.string().max(65_536);
-const updateArgs = z.object({
-  baseRevision: revision,
-  edit: z.discriminatedUnion("kind", [
+const documentEdit = z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("append"), markdown: markdown.min(1) }).strict(),
     z.object({ kind: z.literal("replace"), original: markdown.min(1), markdown }).strict()
-  ])
-}).strict();
+  ]);
+const updateArgs = z.object({ baseRevision: revision, edit: documentEdit }).strict();
 
 export function batchSchema(terminal: boolean) {
   return {
@@ -36,11 +35,11 @@ export function batchSchema(terminal: boolean) {
           properties: {
             key: { type: "string", pattern: plannedThreadBatchLimits.keyPattern, description: "Unique batch key. The value 'current' is reserved." },
             name: { type: "string", minLength: 1, maxLength: 80, description: "Unique Work Thread name." },
-            content: { type: "string", minLength: 1, maxLength: plannedThreadBatchLimits.content, description: "Work Thread Doc in Markdown." },
+            content: { type: "string", minLength: 1, maxLength: plannedThreadBatchLimits.content, description: "A short user-facing Markdown guide with the goal and a concrete finish point. Omit implementation details." },
             predecessor: { type: "string", pattern: plannedThreadBatchLimits.keyPattern, description: terminal ? "An earlier batch key or 'current'. Omit for a standalone plan." : "An earlier batch key." },
             ...(terminal ? { activation: { type: "string", enum: ["manual", "automatic"], description: "Applies when there is a predecessor. Defaults to manual." } } : {}),
             todos: {
-              type: "array", maxItems: plannedThreadBatchLimits.todos,
+              type: "array", maxItems: plannedThreadBatchLimits.todos, description: "Include only when the user explicitly requests native Todos.",
               items: {
                 type: "object", required: ["title"], additionalProperties: false,
                 properties: {
@@ -96,6 +95,28 @@ function query(name: string, description: string, properties: object, required =
   return { type: "function", name, description, inputSchema: { type: "object", properties, required, additionalProperties: false } };
 }
 
+const threadChange = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("update"), threadId, name: z.string().trim().min(1).max(80).optional(), edit: documentEdit.optional(), baseRevision: revision.optional() }).strict(),
+  z.object({ kind: z.literal("delete"), threadId }).strict()
+]);
+
+export function proposeThreadChange(snapshot: AppSnapshot, raw: unknown): AgentThreadChange {
+  const change = threadChange.parse(raw);
+  const thread = requireWorkThread(snapshot, change.threadId);
+  const common = { threadId: thread.id, threadName: thread.name, updatedAt: thread.updatedAt, baseRevision: thread.documentRevision ?? 0 };
+  if (change.kind === "delete") {
+    if (snapshot.workspaces.some(workspace => workspace.workThreadId === thread.id)) {
+      throw new Error("Remove every workspace from this work thread before deleting it.");
+    }
+    const successors = waitingThreads(snapshot.workThreads, thread.id).map(({id, name}) => ({id, name}));
+    if (successors.length && thread.status !== "planned") throw new Error("Unlink waiting work threads before deleting this thread.");
+    return { ...common, kind: "delete", successors };
+  }
+  if (!change.name && !change.edit) throw new Error("Provide a new name or a document edit.");
+  if (change.edit && change.baseRevision !== common.baseRevision) throw new Error("Read the current document revision before proposing an edit.");
+  return { ...common, kind: "update", name: change.name, edit: change.edit };
+}
+
 export const agentTools = [
   query("search_work_threads", "Find threads by keyword or status. Returns IDs and names, newest first.",
     { query: { type: "string", maxLength: 128 }, status: { type: "string", enum: statuses }, limit }, []),
@@ -105,9 +126,18 @@ export const agentTools = [
   query("list_todos", "List open Todos by default. Omit threadId for standalone Todos.",
     { threadId: id, state: { type: "string", enum: todoStates }, limit }, []),
   query("get_progress", "Get Todo counts, recent commits and Codex session titles for one thread.", { threadId: id }),
-  query("request_preview_confirmation", "Mark a summary for confirmation. Ask the user whether to draft a preview in your reply.", {}, []),
+  query("request_preview_confirmation", "Mark a summary for confirmation. Ask the user whether to draft a preview in your reply.", { includeTodos: { type: "boolean", description: "True only when the user explicitly asked to create native Todos." } }, []),
   { type: "function", name: "propose_work_threads", description: "Submit one preview only after the user approves drafting it. Creates nothing.",
-    inputSchema: batchSchema(false) }
+    inputSchema: batchSchema(false) },
+  query("propose_work_thread_change", "Preview a requested rename, Doc edit, or deletion. The user must apply it in SuperThread. Read the document first for Doc edits.",
+    {
+      threadId: id, kind: { type: "string", enum: ["update", "delete"] },
+      name: { type: "string", maxLength: 80 }, baseRevision: { type: "integer", minimum: 0 },
+      edit: { type: "object", required: ["kind", "markdown"], additionalProperties: false, properties: {
+        kind: { type: "string", enum: ["append", "replace"] }, original: { type: "string", description: "Exact unique passage for a replacement." },
+        markdown: { type: "string" }
+      } }
+    }, ["threadId", "kind"])
 ];
 
 const target = z.object({ threadId }).strict();

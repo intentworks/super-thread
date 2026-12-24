@@ -103,8 +103,8 @@ test("PowerShell opens a native Windows workspace and retains its ConPTY across 
   await output("launch argument’s $literal");
   runtime.resize(session.id, 90, 25);
   const before = runtime.attach(session.id);
-  runtime.write(session.id, "[Console]::WriteLine(('cwd ' + (Get-Location).ProviderPath))\r");
-  await output(/cwd .*文 档's \[work\]/);
+  runtime.write(session.id, "Write-Output ('cwd ' + (Get-Location).ProviderPath)\r");
+  await output(/^cwd .*文 档's \[work\]\r?$/m);
   assert.ok(runtime.attach(session.id).sequence > before.sequence);
   assert.deepEqual(await runtime.inspectPrograms([session.id]), [{ sessionId: session.id, programs: [], error: undefined }]);
   const exited = new Promise(resolve => runtime.once("exit", resolve));

@@ -93,7 +93,7 @@ test("deletion follows the base branch's configured remote and differently named
   const risk = await f.inspect();
   assert.equal(risk.unmergedCommitCount, 0);
   assert.match(risk.changes?.repository?.warning ?? "", /inferred/);
-  assert.equal(risk.changes?.repository?.comparison, undefined);
+  assert.equal(risk.changes?.repository?.comparison?.base, "upstream/release/stable");
   assert.equal(await f.git(f.checkout, "rev-parse", "master"), f.initial);
 });
 

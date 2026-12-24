@@ -1,10 +1,9 @@
-import { desktopError } from "../desktop-error";
+import { DeleteWorkThreadDialog } from "./DeleteWorkThreadDialog";
 import { planNextThread } from "../work-thread-draft";
 import { planDescription } from "./WorkThreadPlanFields";
 import { WorkThreadContinueButton } from "./WorkThreadState";
 import { FolderGit2, MessagesSquare, Plus, Search, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { toast } from "sonner";
 import type { AppSnapshot, WorkThread, WorkThreadStatus } from "@/shared/domain";
 import { useWorkbenchStore } from "../../../state/workbench-store";
 import { formatDocumentUpdate, workThreadDocumentUpdate } from "../selection";
@@ -70,7 +69,7 @@ export function WorkThreadList({ snapshot }: { snapshot: AppSnapshot }): React.R
   const listScroll = useRef(0);
   const documentTrigger = useRef<HTMLButtonElement | null>(null);
   const restoreListFocus = useRef(false);
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [deletingThread, setDeletingThread] = useState<WorkThread>();
   const openDialog = useWorkbenchStore((state) => state.openDialog);
   const documentThread = snapshot.workThreads.find((thread) => thread.id === documentId);
   const drawerPresent = Boolean(documentThread);
@@ -126,16 +125,6 @@ export function WorkThreadList({ snapshot }: { snapshot: AppSnapshot }): React.R
     }
   }, [drawerPresent]);
 
-  const remove = async (id: string, name: string): Promise<void> => {
-    if (!confirm(`Permanently delete work thread “${name}”?\n\nIts document and all TODOs will also be deleted. This cannot be undone.`)) return;
-    setBusyId(id);
-    try {
-      await window.desktop.deleteWorkThread(id);
-      toast.success(`${name} deleted`);
-    } catch (error) { toast.error(desktopError(error)); }
-    finally { setBusyId(null); }
-  };
-
   const openDocument = (trigger: HTMLButtonElement | null, thread: WorkThread): void => {
     restoreListFocus.current = false;
     listScroll.current = list.current?.scrollTop ?? 0;
@@ -190,7 +179,7 @@ export function WorkThreadList({ snapshot }: { snapshot: AppSnapshot }): React.R
                 : <div className="work-thread-list-empty"><MessagesSquare size={28} /><h2>No {status === "all" ? "" : `${status} `}work threads</h2><p>{status === "finished" ? "Finished work threads will appear here." : status === "planned" ? "Choose Plan for later when creating a new work thread." : status === "pending" ? "Pending work threads wait here until you continue." : "Create a work thread to group one or more workspaces."}</p></div>)}
               {threads.map(({ thread, name, excerpt }) => {
                 const workspaces = snapshot.workspaces.filter((workspace) => workspace.workThreadId === thread.id);
-                const busy = busyId === thread.id;
+                const busy = deletingThread?.id === thread.id;
                 return (
                   <article className={`work-thread-card ${drawerOpen && documentId === thread.id ? "document-is-open" : ""}`} key={thread.id} onClick={(event) => {
                     if (event.target instanceof Element && event.target.closest(".work-thread-card-main, .work-thread-card-actions")) return;
@@ -216,7 +205,7 @@ export function WorkThreadList({ snapshot }: { snapshot: AppSnapshot }): React.R
                     </button>
                     <div className="work-thread-card-actions">
                       <WorkThreadContinueButton thread={thread} threads={snapshot.workThreads} />
-                      <WorkThreadActions name={thread.name} onPlanNext={before => planNextThread(snapshot, thread, before)} onEditPlan={() => useWorkbenchStore.getState().openPendingWorkThread(thread.id, true)} status={thread.status} busy={busy} hasWorkspaces={workspaces.length > 0} onFinish={() => useWorkbenchStore.getState().openFinishWorkThread(thread.id)} onPending={() => useWorkbenchStore.getState().openPendingWorkThread(thread.id)} onDelete={() => void remove(thread.id, thread.name)} />
+                      <WorkThreadActions name={thread.name} onPlanNext={before => planNextThread(snapshot, thread, before)} onEditPlan={() => useWorkbenchStore.getState().openPendingWorkThread(thread.id, true)} status={thread.status} busy={busy} hasWorkspaces={workspaces.length > 0} onFinish={() => useWorkbenchStore.getState().openFinishWorkThread(thread.id)} onPending={() => useWorkbenchStore.getState().openPendingWorkThread(thread.id)} onDelete={() => setDeletingThread(thread)} />
                     </div>
                   </article>
                 );
@@ -232,6 +221,7 @@ export function WorkThreadList({ snapshot }: { snapshot: AppSnapshot }): React.R
           </aside>}
         </div>
       </div>
+      {deletingThread && <DeleteWorkThreadDialog thread={deletingThread} onClose={() => setDeletingThread(undefined)} />}
     </main>
   );
 }

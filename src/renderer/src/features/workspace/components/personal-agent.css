@@ -230,8 +230,8 @@
 }
 
 .agent-header-actions { margin-left: auto; display: flex; align-items: center; gap: 10px; flex: none; }
-.agent-header-actions .icon-button, .agent-conversation-toolbar .icon-button { flex: none; width: 28px; height: 28px; }
-.agent-conversation-toolbar { display: flex; justify-content: flex-end; padding: 4px 8px; flex: none; }
+.agent-header-actions .icon-button, .thread-agent-actions .icon-button { flex: none; width: 28px; height: 28px; }
+.thread-agent-actions { display: flex; align-items: center; margin-inline-start: auto; flex: none; }
 .agent-preferences-input { width: 100%; height: auto; min-height: 160px; max-height: 40vh; padding: 10px; line-height: 1.5; resize: vertical; }
 .agent-preferences-version { color: var(--muted-foreground); font-size: var(--text-xs); }
 

@@ -1,7 +1,7 @@
-import { createTodoSchema, todoTargetSchema, updateTodoSchema } from "../../shared/contract";
+import { type AgentThreadChange, createTodoSchema, todoTargetSchema, updateTodoSchema } from "../../shared/contract";
 import type { CreateTodoInput, SaveWorkThreadDocumentInput, SaveWorkThreadDocumentResult, Todo, TodoTarget, UpdateTodoInput } from "../../shared/domain";
 import { MAX_WORK_THREAD_DOCUMENT_LENGTH } from "../../shared/app-settings";
-import { id, now, requireWorkThread, type RecordStore } from "./records";
+import { canonicalName, id, now, requireWorkThread, type RecordStore } from "./records";
 
 export type DocumentEdit =
   | { kind: "overwrite"; content: string }
@@ -35,7 +35,7 @@ export class ThreadContentService {
     return this.editDocument(input.id, input.baseRevision, { kind: "overwrite", content: input.content });
   }
 
-  async editDocument(id: string, baseRevision: number, edit: DocumentEdit, authorized?: () => boolean): Promise<SaveWorkThreadDocumentResult> {
+  async editDocument(id: string, baseRevision: number, edit?: DocumentEdit, authorized?: () => boolean, change?: Extract<AgentThreadChange, {kind: "update"}>): Promise<SaveWorkThreadDocumentResult> {
     let status: SaveWorkThreadDocumentResult["status"] = "saved";
     let changed = false;
     const snapshot = await this.store.update((draft) => {
@@ -43,14 +43,22 @@ export class ThreadContentService {
       const thread = requireWorkThread(draft, id);
       const current = thread.document ?? "";
       const revision = thread.documentRevision ?? 0;
-      if (baseRevision !== revision) { status = "conflict"; return; }
-      const content = applyDocumentEdit(current, edit);
+      if (baseRevision !== revision || (change && (change.updatedAt !== thread.updatedAt || change.threadName !== thread.name))) { status = "conflict"; return; }
+      const content = edit ? applyDocumentEdit(current, edit) : current;
       if (content.length > MAX_WORK_THREAD_DOCUMENT_LENGTH) throw new Error("Document is too large.");
-      if (current === content) return;
-      thread.document = content;
-      thread.documentRevision = revision + 1;
-      thread.documentUpdatedAt = now();
-      thread.updatedAt = thread.documentUpdatedAt;
+      const timestamp = now();
+      if (change?.name && change.name !== thread.name) {
+        if (draft.workThreads.some(other => other.id !== id && canonicalName(other.name) === canonicalName(change.name!))) {
+          throw new Error(`A work thread named ${change.name} already exists`);
+        }
+        thread.name = change.name;
+      } else if (current === content) return;
+      if (current !== content) {
+        thread.document = content;
+        thread.documentRevision = revision + 1;
+        thread.documentUpdatedAt = timestamp;
+      }
+      thread.updatedAt = timestamp;
       changed = true;
     });
     if (changed) this.changed();

@@ -454,17 +454,17 @@ test("Finish starts automatic and explicitly selected successors together, leavi
   assert.deepEqual(get(final), active);
 });
 
-test("plans can be edited and cleared, and reject cycles, missing predecessors and dangling deletes", async (t) => {
+test("plans reject cycles and missing predecessors and can be deleted without dangling dependencies", async (t) => {
   const f = await fixture(t);
   const a = await f.service.createWorkThread({ name: "A", plan: null });
   const b = await f.service.createWorkThread({ name: "B", plan: after(a) });
   const c = await f.service.createWorkThread({ name: "C", plan: after(b) });
   await assert.rejects(f.service.setWorkThreadPlan({ id: a, plan: after(c) }), /itself/);
   await assert.rejects(f.service.setWorkThreadPlan({ id: a, plan: after(a) }), /itself/);
-  await assert.rejects(f.service.deleteWorkThread(a), /start plan/);
   await assert.rejects(f.service.createWorkThread({ name: "Invalid", plan: after("missing") }), /no longer exists/);
-  await f.service.setWorkThreadPlan({ id: b, plan: null });
   await f.service.deleteWorkThread(a);
+  assert.equal(f.service.snapshot().workThreads.find(thread => thread.id === b)?.plan, undefined);
+  assert.deepEqual(f.service.snapshot().workThreads.find(thread => thread.id === c)?.plan, after(b));
   await f.service.startWorkThread(b);
   await f.service.pendingWorkThread({ id: "thread" });
   await f.service.setWorkThreadPlan({ id: "thread", plan: after(b, "automatic"), note: "Blocked" });
@@ -675,8 +675,8 @@ test("Personal Agent plans require no source workspace, preview first and persis
       assert.deepEqual(session.context.preferences, {kind:"untrusted", name:"working_preferences", value:"Prefer experiments"});
       assert.doesNotMatch(prompt, /Prefer experiments/);
       assert.ok(!prompt.includes(root));
-      if (prompt === "Plan a baseline measurement and compare results") {
-        session.call("request_preview_confirmation", {});
+      if (prompt === "Plan a baseline measurement and compare results and add a Todo to review") {
+        session.call("request_preview_confirmation", { includeTodos: true });
         return "Measure a baseline and compare results. Draft a preview?";
       }
       session.call("propose_work_threads", {"threads":[{"key":"a","name":"Measure","content":"Collect baseline"},{"key":"b","predecessor":"a","name":"Compare","content":"Compare results","todos":[{"title":"Review"}]}]});
@@ -688,11 +688,11 @@ test("Personal Agent plans require no source workspace, preview first and persis
   await Promise.all([agent.request({action:"open"}),agent.request({action:"open"})]);
   assert.equal(checks, 2);
   await agent.request({action:"preferences", text:"Prefer experiments", language:"en"});
-  const summary = await agent.request({action:"send", text:"Plan a baseline measurement and compare results"});
+  const summary = await agent.request({action:"send", text:"Plan a baseline measurement and compare results and add a Todo to review"});
   assert.equal(summary.turns[0]?.plan, undefined);
   const result = await agent.request({action:"send", text:"Yes, draft it"});
   assert.equal(store.snapshot().workThreads.length, 1);
-  const apply = { action:"apply", id:result.turns[1]!.id, keys:["a","b"] };
+  const apply = { action:"apply", id:result.turns[1]!.id, keys:["a","b"], includeTodos:true };
   await assert.rejects(agent.request({...apply,keys:["b"]}));
   const reviewer = new PersonalAgent(home,service,provider);
   assert.deepEqual((await reviewer.request({action:"open"})).turns[1]?.plan, result.turns[1]?.plan);
@@ -704,14 +704,14 @@ test("Personal Agent plans require no source workspace, preview first and persis
   const archived = await restored.request({action:"reset"});
   assert.equal(archived.turns.length,0);
   const resumed = await restored.request({action:"resume",id:result.chatId});
-  assert.equal(resumed.turns[0]?.question,"Plan a baseline measurement and compare results");
+  assert.equal(resumed.turns[0]?.question,"Plan a baseline measurement and compare results and add a Todo to review");
   assert.equal(resumed.chatId,result.chatId);
   assert.ok(resumed.chats?.some(chat => chat.id === archived.chatId));
   const restarted = new PersonalAgent(home,service,provider);
   assert.equal((await restarted.request({action:"open"})).chatId,resumed.chatId);
   const blank = await restarted.request({action:"resume",id:archived.chatId});
   assert.deepEqual(blank.turns,[]);
-  assert.equal((await restored.request({action:"resume",id:result.chatId})).turns[0]?.question,"Plan a baseline measurement and compare results");
+  assert.equal((await restored.request({action:"resume",id:result.chatId})).turns[0]?.question,"Plan a baseline measurement and compare results and add a Todo to review");
   await assert.rejects(restored.request({action:"resume",id:"../current"}));
   await assert.rejects(restored.request(apply));
   const [,a,b] = store.snapshot().workThreads;
@@ -1127,4 +1127,76 @@ test("migration retries with only eight completed exchanges and no duplicated qu
   assert.equal(result.turns.length,11);
   assert.equal(result.turns.at(-1)?.plan?.threads.length,1);
   assert.deepEqual(JSON.parse(await readFile(file,"utf8")).previousCodexThreadIds,["legacy"]);
+});
+
+test("Personal Agent previews updates and deletion, rejects stale proposals, and applies only on confirmation", async t => {
+  const { PersonalAgent } = await import("../src/main/application/personal-agent");
+  const { service, root } = await fixture(t);
+  const id = await service.createWorkThread({ name: "Draft", content: "Original", plan: null });
+  const child = await service.createWorkThread({ name: "Next", plan: after(id, "automatic") });
+  const home = join(root, "Agent edits");
+  const provider: AgentProvider = {
+    async check() { return "codex-cli 1.0.0"; },
+    async reply(_home, prompt, _signal, _progress, _phase, session) {
+      const thread = service.snapshot().workThreads.find(item => item.id === id)!;
+      if (prompt === "Delete Draft") {
+        session.call("propose_work_thread_change", { kind: "delete", threadId: id });
+      } else {
+        session.call("propose_work_thread_change", {
+          kind: "update", threadId: id, name: "Revised", baseRevision: thread.documentRevision ?? 0,
+          edit: { kind: "append", markdown: "Next steps" }
+        });
+      }
+      return "Review in SuperThread.";
+    }
+  };
+  const agent = new PersonalAgent(home, service, provider);
+  await agent.request({ action: "open" });
+  const current = () => service.snapshot().workThreads.find(thread => thread.id === id);
+  const previewId = async (text: string) => (await agent.request({ action: "send", text })).turns.at(-1)!.id;
+  const apply = (id: string) => agent.request({ action: "applyThreadChange", id });
+  const stale = await previewId("Revise Draft");
+  assert.equal(current()?.name, "Draft");
+  assert.equal(current()?.document, "Original");
+  await service.saveWorkThreadDocument({ id, baseRevision: 0, content: "Changed elsewhere" });
+  await assert.rejects(apply(stale), /changed/);
+  assert.equal(current()?.name, "Draft");
+  const update = await previewId("Revise Draft again");
+  const updated = await apply(update);
+  assert.equal(updated.turns.at(-1)?.threadChangeApplied, true);
+  assert.equal(current()?.name, "Revised");
+  assert.equal(current()?.document, "Changed elsewhere\n\nNext steps");
+  await assert.rejects(apply(update), /Refresh/);
+
+  const deletion = await previewId("Delete Draft");
+  assert.equal(current()?.name, "Revised");
+  const restored = new PersonalAgent(home, service, provider);
+  const reopened = await restored.request({ action: "open" });
+  assert.equal(reopened.turns.at(-1)?.threadChange?.kind, "delete");
+  await restored.request({ action: "applyThreadChange", id: deletion });
+  assert.equal(current(), undefined);
+  const successor = service.snapshot().workThreads.find(thread => thread.id === child);
+  assert.equal(successor?.plan, undefined);
+  assert.equal(successor?.status, "planned");
+});
+
+test("Personal Agent drops implicit Todos from Work Thread proposals", async t => {
+  const { PersonalAgent } = await import("../src/main/application/personal-agent");
+  const { service, root } = await fixture(t);
+  const agent = new PersonalAgent(join(root, "No implicit Todos"), service, {
+    async check() { return "codex-cli 1.0.0"; },
+    async reply(_home, text, _signal, _progress, _phase, session) {
+      if (text === "Plan it") session.call("request_preview_confirmation", {});
+      else session.call("propose_work_threads", {
+        threads: [{ key: "read", name: "Read", content: "Read chapter one", todos: [{ title: "Unrequested task" }] }]
+      });
+      return "Review in SuperThread.";
+    }
+  });
+  await agent.request({ action: "open" });
+  await agent.request({ action: "send", text: "Plan it" });
+  const preview = (await agent.request({ action: "send", text: "Yes" })).turns.at(-1)!;
+  assert.deepEqual(preview.plan?.threads[0]?.todos, []);
+  await agent.request({ action: "apply", id: preview.id, keys: ["read"], includeTodos: true });
+  assert.deepEqual(service.snapshot().workThreads.find(thread => thread.name === "Read")?.todos, []);
 });

@@ -8,7 +8,7 @@ import { ThreadContentService } from "./thread-content-service";
 import { removeWorkspaceTabs, WorkspaceTabService } from "./workspace-tab-service";
 import { WorkspacePublishingService } from "./workspace-publishing-service";
 import { errorMessage, id, now, requireConnection, requireDevice, requireProject, requireWorkspace, requireWorkThread } from "./records";
-import { appSettingsSchema, setWorkspacePinnedSchema } from "../../shared/contract";
+import { appSettingsSchema, setWorkspacePinnedSchema, type AgentThreadChange } from "../../shared/contract";
 import type { ConfigureThread } from "../../shared/thread-environment";
 import type { SetWorkThreadPlanInput } from "../../shared/work-thread-plan";
 import type { FinishWorkThreadInput, ReportFinishProgress, WorkspaceCleanupStep, WorkspaceDeleteInspection } from "../../shared/work-thread-finish";
@@ -314,12 +314,25 @@ export class WorkspaceService extends EventEmitter {
     const snapshot = this.store.snapshot();
     const workspace = requireWorkspace(snapshot, workspaceId);
     if (workspace.status !== "ready" || !workspace.path) throw new Error("Workspace is not ready");
+    if (workspace.kind === "main") return { comparison: { branch: "", base: "", unavailable: "Project directory" }, commits: [] };
     const checkout = snapshot.checkouts.find((item) => item.id === workspace.checkoutId);
     if (checkout?.isGit === false) return { comparison: { branch: "", base: "", unavailable: "Not a Git repository" }, commits: [] };
     const runtime = this.git(snapshot, requireDevice(snapshot, workspace.deviceId));
     if (!runtime.inspectBranchCommits) throw new Error("Branch comparison unavailable");
     const result = await runtime.inspectBranchCommits(workspace.path, workspace.baseBranch || "HEAD", refresh, previous, workspace.gitBaseline);
-    if (!workspace.gitBaseline && result?.startingPoint) await this.persistInferredBaseline(workspace.id, result.startingPoint);
+    const baseline = result?.startingPoint;
+    const previousRange = workspace.gitBaseline?.lastBranchRange;
+    const nextRange = baseline?.lastBranchRange;
+    const rangeChanged = JSON.stringify(previousRange) !== JSON.stringify(nextRange);
+    if (baseline && (!workspace.gitBaseline || rangeChanged)) {
+      await this.store.update(draft => {
+        const current = requireWorkspace(draft, workspace.id);
+        if (current.path !== workspace.path || current.baseBranch !== workspace.baseBranch ||
+            JSON.stringify(current.gitBaseline?.lastBranchRange) !== JSON.stringify(previousRange)) return;
+        const saved = current.gitBaseline ??= structuredClone(baseline);
+        if (nextRange) saved.lastBranchRange = nextRange;
+      });
+    }
     return result;
   }
 
@@ -331,7 +344,13 @@ export class WorkspaceService extends EventEmitter {
   startWorkThread(workThreadId: string) { return this.threads.startWorkThread(workThreadId); }
   continueWorkThread(workThreadId: string) { return this.threads.continueWorkThread(workThreadId); }
   reopenWorkThread(workThreadId: string) { return this.threads.reopenWorkThread(workThreadId); }
-  deleteWorkThread(workThreadId: string) { return this.threads.deleteWorkThread(workThreadId); }
+  deleteWorkThread(workThreadId: string, expected?: Extract<AgentThreadChange, {kind: "delete"}>) {
+    return this.threads.deleteWorkThread(workThreadId, expected);
+  }
+  async updateWorkThreadFromAgent(change: Extract<AgentThreadChange, {kind: "update"}>): Promise<void> {
+    const result = await this.content.editDocument(change.threadId, change.baseRevision, change.edit, undefined, change);
+    if (result.status === "conflict") throw new Error("The work thread changed. Ask for a new preview.");
+  }
 
   async saveSettings(input: AppSettings): Promise<void> {
     const settings = appSettingsSchema.parse(input);
@@ -387,16 +406,8 @@ export class WorkspaceService extends EventEmitter {
         const risk = await runtime.inspectWorkspaceDeleteRisk(checkout.path, workspace.path, workspace.branch, workspace.baseBranch, workspace.gitBaseline);
         inspection.risks = this.workspaceDeleteRisks(risk);
         inspection.changes = risk.changes;
-      } else if (checkout?.isGit === false) {
+      } else {
         inspection.gitSkipped = true;
-      } else if (workspace.path) {
-        const runtime = this.git(snapshot, requireDevice(snapshot, workspace.deviceId));
-        // A project may have lost its Git metadata since import. Only skip for directories we keep.
-        if (runtime.hasGitMetadata && !await runtime.hasGitMetadata(workspace.path)) {
-          inspection.gitSkipped = true;
-        } else {
-          inspection.changes = await runtime.inspectWorkspaceChanges?.(workspace.path, workspace.baseBranch || "HEAD", workspace.gitBaseline);
-        }
       }
       if (!workspace.gitBaseline && inspection.changes?.baseline.source === "inferred") await this.persistInferredBaseline(workspace.id, inspection.changes.baseline);
     } catch (error) { inspection.error = errorMessage(error); }
@@ -453,8 +464,6 @@ export class WorkspaceService extends EventEmitter {
     this.changed();
     if (input.kind === "main") {
       try {
-        const checkout = snapshot.checkouts.find((item) => item.id === requireWorkspace(snapshot, workspaceId).checkoutId)!;
-        if (checkout.isGit !== false) await this.captureWorkspaceBaseline(workspaceId, checkout.path);
         await this.createInitialWorkspaceSession(workspaceId);
       } catch (error) {
         await this.removeWorkspaceMetadata(workspaceId);
@@ -580,7 +589,7 @@ export class WorkspaceService extends EventEmitter {
     const record: WorkspaceChangeRecord = { ...inspection, checkedAt: inspection.checkedAt!, outcome: "pending", updatedAt: now() };
     // Persist the evidence before Git removes the directories and their per-worktree submodule objects.
     report?.("summary");
-    await this.storeChangeRecord(workspace.workThreadId, record);
+    if (workspace.kind === "worktree") await this.storeChangeRecord(workspace.workThreadId, record);
     try {
       report?.("terminals");
       this.sessions.stopWorkspaceTerminals(workspaceId);
@@ -595,10 +604,12 @@ export class WorkspaceService extends EventEmitter {
       }
       const completed: WorkspaceChangeRecord = { ...record, outcome: "deleted", updatedAt: now() };
       report?.("metadata");
-      await this.removeWorkspaceMetadata(workspaceId, true, completed);
+      await this.removeWorkspaceMetadata(workspaceId, true, workspace.kind === "worktree" ? completed : undefined);
       return completed;
     } catch (error) {
-      await this.storeChangeRecord(workspace.workThreadId, { ...record, outcome: "failed", error: errorMessage(error), updatedAt: now() });
+      if (workspace.kind === "worktree") {
+        await this.storeChangeRecord(workspace.workThreadId, { ...record, outcome: "failed", error: errorMessage(error), updatedAt: now() });
+      }
       throw error;
     }
   }

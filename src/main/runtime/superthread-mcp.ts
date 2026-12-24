@@ -62,7 +62,7 @@ const tools = [
     description: [
       "Create one or more Planned Work Threads in SuperThread in a single batch.",
       "Use list_work_threads to check the plan against existing work before proposing it and again before saving. Use the user's OKR or a current Document they ask you to read. Ask about missing constraints that affect the plan.",
-      "Give each thread an independently verifiable outcome, Markdown covering the goal, relevant key result, scope, deliverable and completion criteria, and actionable native TODOs.",
+      "Give each thread a short Markdown guide for the user with its goal, useful next steps, and a concrete finish point. Omit implementation details. Include native TODOs only when explicitly requested.",
       "Show the full batch, including dependencies, activation modes, and any TODO dates, and wait for the user's approval of that plan in chat before calling this tool.",
       "By default the first thread can start independently and each later thread waits for the previous one in manual mode. Use 'current' only when the approved plan depends on the current Work Thread.",
       "The threads inherit the current Work Thread's checkout associations or the standalone Workspace's checkout. Creation leaves all threads Planned."

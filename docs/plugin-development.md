@@ -1,8 +1,8 @@
 # SuperThread Plugin Development Guide
 
-## Official File Preview plugin
+## Official Files plugin
 
-File Preview ships enabled. Open it from **＋** in the workspace tab bar to preview Markdown, HTML, or PDF. You can disable or remove it in **Settings → Plugins** and bring it back with **Restore File Preview**. File Preview uses the app’s native preview view. The import workflow and SDK below apply to v1 and v2 plugins. [File Preview source](../plugins/official/file-preview)
+Files ships enabled. Open **⋯ → Files…** in a workspace to browse and download files or preview Markdown, HTML, and PDF. You can disable or remove the plugin in **Settings → Plugins** and bring it back with **Restore Files**. Files uses the app’s native preview view. The import workflow and SDK below apply to v1 and v2 plugins. [Files plugin source](../plugins/official/file-preview)
 
 ## What v1 plugins can do
 

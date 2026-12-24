@@ -122,7 +122,7 @@ export class CodexTurn {
           params?.turnId === this.turn && params.threadId === this.thread && !params.namespace &&
           agentTools.some(t => t.name === params.tool) && this.calls < 8) {
         this.calls++;
-        const proposal = params.tool === "propose_work_threads";
+        const proposal = params.tool === "propose_work_threads" || params.tool === "propose_work_thread_change";
         const lookup = !proposal && params.tool !== "request_preview_confirmation";
         if (lookup) this.queries++;
         let text: string;

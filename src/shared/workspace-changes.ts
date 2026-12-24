@@ -6,6 +6,7 @@ export interface WorkspaceGitBaseline {
   capturedAt: string;
   submodules?: Array<{ path: string; commit: string; dirty?: boolean }>;
   warning?: string;
+  lastBranchRange?: { branch: string; baseCommit: string; headCommit: string };
 }
 
 export interface SubmoduleChange {
@@ -49,7 +50,7 @@ export interface WorkspaceChangeInspection {
 export type RepositoryCommits = NonNullable<WorkspaceChangeInspection["repository"]>;
 
 export function comparisonKey(repository: RepositoryCommits): string {
-  return JSON.stringify([repository.comparison?.branch, repository.comparison?.base, repository.comparison?.baseCommit, repository.currentCommit, repository.branch, repository.startingPoint?.commit, repository.startingPoint?.unborn, repository.startingPoint?.source, repository.warning]);
+  return JSON.stringify([repository.comparison?.branch, repository.comparison?.base, repository.comparison?.baseCommit, repository.currentCommit, repository.branch, repository.startingPoint?.commit, repository.startingPoint?.unborn, repository.startingPoint?.source, repository.startingPoint?.lastBranchRange?.baseCommit, repository.startingPoint?.lastBranchRange?.headCommit, repository.warning]);
 }
 
 export type WorkspaceDeletionRecovery = "directory" | "missing" | "missing-with-changed-registration";
@@ -93,7 +94,7 @@ const plain = (text: string): string => text.replace(/[\r\n]/g, " ").replace(/[\
 export function repositoryMarkdown(repository: RepositoryCommits): string {
   const { comparison, startingPoint, currentCommit, commits, warning } = repository;
   const lines = ["### Repository commits"];
-  if (startingPoint) {
+  if (!comparison && startingPoint) {
     lines.push(`- Starting commit: ${startingPoint.commit ?? (startingPoint.unborn ? "Empty repository" : "Unknown")}`);
     if (repository.branch) lines.push(`- Branch: ${plain(repository.branch)}`);
   } else if (comparison) {

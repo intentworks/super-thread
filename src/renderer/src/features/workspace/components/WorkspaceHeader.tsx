@@ -11,7 +11,7 @@ import type { AppSnapshot, Workspace } from "@/shared/domain";
 import { useWorkbenchStore } from "../../../state/workbench-store";
 import { SidebarReopenButton } from "../../../workbench/WorkbenchFrame";
 import { EditWorkspaceDialog } from "./EditWorkspaceDialog";
-import { WorkspaceFilesDialog } from "./WorkspaceFilesDialog";
+import { FilesDialog } from "../../../../../../plugins/official/file-preview/renderer/FilesDialog";
 import { mergeRequestIsRunning } from "@/shared/merge-request";
 import { parseGitRemote } from "@/shared/git-hosting";
 import { useMergeRequestOperation } from "../merge-request-queries";
@@ -32,7 +32,7 @@ export function WorkspaceHeader({ snapshot, workspace }: { snapshot: AppSnapshot
     trigger.focus();
   };
   const pluginList = usePlugins();
-  const previewEnabled = pluginList.data?.some(item => item.manifest.id === FILE_PREVIEW_PLUGIN_ID && item.enabled);
+  const filesEnabled = pluginList.data?.some(item => item.manifest.id === FILE_PREVIEW_PLUGIN_ID && item.enabled);
   const [pluginModal, setPluginModal] = useState<string>();
   const plugin = usePluginAction(workspace, restoreMenuFocus);
   const scope = useWorkbenchStore(state => state.scope);
@@ -104,8 +104,8 @@ export function WorkspaceHeader({ snapshot, workspace }: { snapshot: AppSnapshot
       {attentionCount > 0 && <div className="session-summary no-drag" role="img" aria-label={sessionSummary} title={sessionSummary}><i className={failedRestoreCount ? "failed" : waitingCount ? "waiting" : "busy"} /><span>{attentionCount}</span></div>}
       <div className="header-actions no-drag">
         <div ref={menuAnchor} className="menu-anchor"><button className="icon-button" onClick={() => { setMenu((open) => !open); setDetails(false); }} aria-label="Workspace actions" title="Workspace actions" aria-expanded={menu}><MoreHorizontal size={17} /></button>{menu && <div className="context-menu">
-          <button disabled={workspace.status !== "ready" || Boolean(workspace.deletion)}
-            onClick={() => { setMenu(false); setFilesOpen(true); }}><FolderOpen size={14} /> Files…</button>
+          {filesEnabled && <button disabled={workspace.status !== "ready" || Boolean(workspace.deletion)}
+            onClick={() => { setMenu(false); setFilesOpen(true); }}><FolderOpen size={14} /> Files…</button>}
           <button disabled={workspace.status !== "ready" || openingInVSCode} onClick={() => void openInVSCode()}><Code2 size={14} /> {openingInVSCode ? "Opening…" : "Open in VS Code"}</button>
           {canOpenMergeRequest && <button onClick={openMergeRequest}><GitPullRequest size={14} /> {creatingMergeRequest ? `View ${requestLabel} progress…` : `Push & create ${requestLabel}…`}</button>}
           <button onClick={() => { setMenu(false); openWorkspaceDialog(scope.type === "work-thread" ? scope.id : undefined); }}><Plus size={14} /> New Workspace</button>
@@ -127,10 +127,7 @@ export function WorkspaceHeader({ snapshot, workspace }: { snapshot: AppSnapshot
       {pluginModal && <PluginPage key={pluginModal} workspace={workspace} modal
         plugin={pluginList.data?.find(item => item.manifest.id === pluginModal)}
         close={() => setPluginModal(undefined)} restoreFocus={restoreMenuFocus} />}
-      {filesOpen && <WorkspaceFilesDialog workspace={workspace} preview={previewEnabled ? {
-        open: path => window.desktop.plugins.filePreview.open({ workspaceId: workspace.id, path }),
-        disabled: !!workspace.workThreadId && workThread?.status !== "active"
-      } : undefined}
+      {filesOpen && filesEnabled && <FilesDialog workspace={workspace} canOpenPreview={!workspace.workThreadId || workThread?.status === "active"}
         onClose={() => setFilesOpen(false)} restoreFocus={restoreMenuFocus} />}
       {editing && <EditWorkspaceDialog snapshot={snapshot} workspace={workspace} onClose={() => setEditing(false)} />}
     </header>

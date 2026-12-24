@@ -291,9 +291,11 @@ test("removed submodules and uncertain historical starting versions are explicit
   const risk = await f.runtime.inspectWorkspaceDeleteRisk(f.repo, f.work, "work/test", "main", baseline);
   assert.equal(risk.submodules?.[0]?.activity, "removed");
   assert.equal(risk.submodules?.[0]?.currentCommit, undefined);
-  for (const source of ["unknown", "created"] as const) {
-    await assert.rejects(() => f.runtime.inspectWorkspaceDeleteRisk(f.repo, f.work, "work/test", "main", { ...baseline, source, commit: "1".repeat(40), submodules: [] }), /Could not collect repository commits/);
-  }
+  const unknown = await f.runtime.inspectWorkspaceDeleteRisk(f.repo, f.work, "work/test", "main", {
+    source: "unknown", capturedAt: "then"
+  });
+  assert.equal(unknown.changes?.baseline.source, "unknown");
+  assert.deepEqual(unknown.changes?.repository?.commits.map(commit => commit.subject), ["Remove dependency"]);
 });
 
 test("staged submodule version updates remain visible when its checked-out HEAD has not changed", async (t) => {

@@ -4,7 +4,6 @@ import { pluginPasteModes } from "../../plugins/PluginPrompts";
 import { usePlugins } from "../../plugins/use-plugins";
 import { BrowserPane } from "./BrowserPane";
 import { FilePreviewPane } from "../../../../../../plugins/official/file-preview/renderer/FilePreviewPane";
-import { WorkspaceFilesDialog } from "./WorkspaceFilesDialog";
 import { FitAddon } from "@xterm/addon-fit";
 import { useQueryClient } from "@tanstack/react-query";
 import { Terminal } from "@xterm/xterm";
@@ -206,7 +205,6 @@ export function TerminalPane({ snapshot, workspace, visible }: { snapshot: AppSn
   const { rows: agentRows } = useAgents(workspace.deviceId, visible && createMenu);
   const verifiedAgents = agentRows.filter(row => row.status === "Ready").map(row => row.agent);
   const [customDialog, setCustomDialog] = useState(false);
-  const [fileDialog, setFileDialog] = useState<{ previewId?: string; initialDirectory?: string } | null>(null);
   const [creating, setCreating] = useState(false);
   const [terminalCloseRequest, setTerminalCloseRequest] = useState<{ session: Session; inspection: TerminalCloseInspection } | null>(null);
   const [closingTerminal, setClosingTerminal] = useState(false);
@@ -225,7 +223,7 @@ export function TerminalPane({ snapshot, workspace, visible }: { snapshot: AppSn
   // Runtime snapshot updates must not restart the Command hold timer.
   const shortcutTabsRef = useRef(shortcutTabs);
   shortcutTabsRef.current = shortcutTabs;
-  const shortcutsEnabled = visible && !dialog && !customDialog && !fileDialog && !terminalCloseRequest;
+  const shortcutsEnabled = visible && !dialog && !customDialog && !terminalCloseRequest;
   useEffect(() => {
     if (!visible) return;
     window.desktop.setWorkspaceShortcutCount(shortcutsEnabled ? Math.min(shortcutTabs.length, 9) : 0);
@@ -235,6 +233,7 @@ export function TerminalPane({ snapshot, workspace, visible }: { snapshot: AppSn
     if (!shortcutsEnabled) { setShortcutHintsVisible(false); return; }
     const hints = new WorkspaceShortcutHints(setShortcutHintsVisible);
     const unsubscribe = window.desktop.onWorkspaceShortcut((shortcut) => {
+      if (document.querySelector(".dialog-overlay")) { hints.clear(); return; }
       hints.update(shortcut);
       const target = shortcut.tabIndex === undefined ? undefined : shortcutTabsRef.current[shortcut.tabIndex];
       if (target) setActiveSession(workspace.id, target.id);
@@ -244,9 +243,6 @@ export function TerminalPane({ snapshot, workspace, visible }: { snapshot: AppSn
   }, [shortcutsEnabled, workspace.id, setActiveSession]);
   const shortcutHint = (index: number): React.ReactNode => shortcutHintsVisible && index < 9
     ? <kbd className="workspace-shortcut-hint" aria-label={`Command ${index + 1}`}>⌘{index + 1}</kbd> : null;
-  useEffect(() => {
-    if (!previewEnabled) setFileDialog(null);
-  }, [previewEnabled]);
   const activeStoredSession = sessions.find((item) => item.id === activeSessionId);
   const active = tabs.find((item) => item.id === activeSessionId) ?? pendingForWorkspace.find((item) => item.id === activeSessionId) ?? sessions.find((item) => item.status === "running") ?? pendingForWorkspace[0] ?? tabs[0];
   useEffect(() => {
@@ -275,7 +271,7 @@ export function TerminalPane({ snapshot, workspace, visible }: { snapshot: AppSn
     };
   }, [activeStoredSession?.id, activeStoredSession?.resultUnread, visible]);
   useEffect(() => {
-    if (!visible) { setCreateMenu(false); setCustomDialog(false); setFileDialog(null); }
+    if (!visible) { setCreateMenu(false); setCustomDialog(false); }
   }, [visible]);
   useEffect(() => {
     if (!createMenu) return;
@@ -381,7 +377,6 @@ export function TerminalPane({ snapshot, workspace, visible }: { snapshot: AppSn
   };
   const openPlugin = async (pluginId: string) => {
     setCreateMenu(false);
-    if (pluginId === FILE_PREVIEW_PLUGIN_ID) { setFileDialog({}); return; }
     const existing = pluginTabs.find(tab => tab.pluginId === pluginId);
     if (existing) { setActiveSession(workspace.id, existing.id); return; }
     const plugin = plugins.data?.find(item => item.manifest.id === pluginId);
@@ -418,30 +413,20 @@ export function TerminalPane({ snapshot, workspace, visible }: { snapshot: AppSn
           </div> : "url" in session ? <div key={session.id} role="button" tabIndex={0} draggable className={`terminal-tab ${active?.id === session.id ? "active" : ""}`} onDragStart={(event) => { setDraggingId(session.id); event.dataTransfer.effectAllowed = "move"; }} onDragOver={(event) => { if (draggingId) event.preventDefault(); }} onDrop={() => void reorder(session.id)} onDragEnd={() => setDraggingId(null)} onClick={() => setActiveSession(workspace.id, session.id)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") setActiveSession(workspace.id, session.id); }} title={session.url || "Browser"}><Globe size={13} /><span>{session.title}</span>{shortcutHint(index)}{active?.id === session.id && <button type="button" className="tab-close" title="Close browser" onClick={(event) => { event.stopPropagation(); void close(session.id); }}><X size={12} /></button>}</div> : <div key={session.id} role="button" tabIndex={0} draggable className={`terminal-tab ${active?.id === session.id ? "active" : ""} ${session.resultUnread ? "unread" : ""}`} onDragStart={(event) => { setDraggingId(session.id); event.dataTransfer.effectAllowed = "move"; }} onDragOver={(event) => { if (draggingId) event.preventDefault(); }} onDrop={() => void reorder(session.id)} onDragEnd={() => setDraggingId(null)} onClick={() => setActiveSession(workspace.id, session.id)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") setActiveSession(workspace.id, session.id); }}>{sessionIcon()}{editingId === session.id ? <input className="terminal-tab-name-input" value={draftName} onChange={(event) => setDraftName(event.target.value)} onClick={(event) => event.stopPropagation()} onBlur={() => void saveRename()} onKeyDown={(event) => { if (event.key === "Enter") void saveRename(); if (event.key === "Escape") { setEditingId(null); setDraftName(""); } }} autoFocus maxLength={80} required /> : <span onDoubleClick={(event) => { event.stopPropagation(); beginRename(session); }}>{session.name}</span>}{shortcutHint(index)}<i title={session.activityStatus === "unknown" ? "Connected · activity unavailable" : undefined} className={session.status === "running" ? session.activityStatus ?? "running" : session.status} />{active?.id === session.id && <button type="button" className="tab-close" title="Close terminal" onClick={(event) => { event.stopPropagation(); void close(session.id); }}><X size={12} /></button>}</div>)}{pendingForWorkspace.map((pending, index) => <div key={pending.id} role="button" tabIndex={0} className={`terminal-tab pending ${active?.id === pending.id ? "active" : ""}`} onClick={() => setActiveSession(workspace.id, pending.id)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") setActiveSession(workspace.id, pending.id); }}>{sessionIcon()}<span>{pending.name}</span>{shortcutHint(tabs.length + index)}<i className={pending.status} />{active?.id === pending.id && <button type="button" className="tab-close" title="Close terminal" onClick={(event) => { event.stopPropagation(); closePending(pending.id); }}><X size={12} /></button>}</div>)}</div>
         <div ref={createMenuAnchor} className="terminal-add-menu">
           <button className="icon-button terminal-add" disabled={creating || !canStart} onClick={() => setCreateMenu(!createMenu)} title={canStart ? "New tab" : "Continue this work thread before opening new tabs"} aria-label="New tab"><Plus size={15} /></button>
-          {createMenu && <div className="terminal-kind-menu">{agentRows.some(row => row.status === "Checking…") && <button disabled>Checking agents…</button>}{verifiedAgents.map(agent => <button key={agent.id} disabled={creating} onClick={() => void create("shell", undefined, undefined, agent.id)}><TerminalSquare size={14} /><span>{agent.name}</span></button>)}{plugins.data?.filter(item => item.enabled && item.manifest.apiVersion !== 1 && item.manifest.display === "tab")
-            .map(({ manifest }) => <button key={manifest.id} onClick={() => void openPlugin(manifest.id)}>{manifest.id === FILE_PREVIEW_PLUGIN_ID ? <FileText size={14} /> : <Puzzle size={14} />}<span>{manifest.name}</span></button>)}<button onClick={() => void createBrowser()}><Globe size={14} /> Browser</button><button disabled={creating} onClick={() => void create("shell")}><TerminalSquare size={14} /> Terminal</button><div className="context-menu-separator" />{terminalPresets.map((preset) => <button key={preset.id} disabled={creating} title={preset.path} onClick={() => void create("shell", undefined, preset.id)}><TerminalSquare size={14} /><span>{preset.name}</span></button>)}<button disabled={creating || !device} onClick={() => { setCreateMenu(false); setCustomDialog(true); }}><Plus size={14} /> Custom…</button></div>}
+          {createMenu && <div className="terminal-kind-menu">{agentRows.some(row => row.status === "Checking…") && <button disabled>Checking agents…</button>}{verifiedAgents.map(agent => <button key={agent.id} disabled={creating} onClick={() => void create("shell", undefined, undefined, agent.id)}><TerminalSquare size={14} /><span>{agent.name}</span></button>)}{plugins.data?.filter(item => item.enabled && item.manifest.apiVersion === 2 && item.manifest.display === "tab")
+            .map(({ manifest }) => <button key={manifest.id} onClick={() => void openPlugin(manifest.id)}><Puzzle size={14} /><span>{manifest.name}</span></button>)}<button onClick={() => void createBrowser()}><Globe size={14} /> Browser</button><button disabled={creating} onClick={() => void create("shell")}><TerminalSquare size={14} /> Terminal</button><div className="context-menu-separator" />{terminalPresets.map((preset) => <button key={preset.id} disabled={creating} title={preset.path} onClick={() => void create("shell", undefined, preset.id)}><TerminalSquare size={14} /><span>{preset.name}</span></button>)}<button disabled={creating || !device} onClick={() => { setCreateMenu(false); setCustomDialog(true); }}><Plus size={14} /> Custom…</button></div>}
         </div>
         {hasDocument && <button className={`icon-button workspace-document-toggle ${documentCollapsed ? "" : "active"}`} title={documentCollapsed ? "Show Doc" : "Hide Doc"} aria-label={documentCollapsed ? "Show Doc" : "Hide Doc"} aria-expanded={!documentCollapsed} aria-controls="workspace-document-drawer" onClick={() => useWorkbenchStore.getState().setWorkspaceDocumentCollapsed(!documentCollapsed)}><PanelRight size={15} /></button>}
       </div>
       <div className="terminal-stage">
         {visible && active && "pluginId" in active && (
           isFilePreviewTab(active) && previewEnabled
-            ? <FilePreviewPane key={active.id} tab={active} shortcutsEnabled={shortcutsEnabled}
-                onChooseFile={() => setFileDialog({ previewId: active.id, initialDirectory: active.path.split("/").slice(0, -1).join("/") })} />
+            ? <FilePreviewPane key={active.id} tab={active} workspace={workspace} shortcutsEnabled={shortcutsEnabled} />
             : <PluginPage key={active.id} tab={active} workspace={workspace}
                 plugin={plugins.data?.find(item => item.manifest.id === active.pluginId)} />
         )}
         {visible && active && "url" in active && <BrowserPane key={active.id} tab={active} shortcutsEnabled={shortcutsEnabled} />}
         {tabs.length + pendingForWorkspace.length > 0 ? <>{sessions.map((session) => <TerminalView key={session.id} session={session} active={visible && active?.id === session.id} resuming={resumingId === session.id} onResume={() => void resume(session.id)} onCreate={(kind) => void create(kind)} />)}{pendingForWorkspace.map((pending) => <PendingTerminalView key={pending.id} pending={pending} active={visible && active?.id === pending.id} onRetry={() => void create(pending.kind, pending.id, pending.terminalPresetId, pending.agentId)} onClose={() => closePending(pending.id)} />)}</> : <div className="terminal-empty"><TerminalSquare size={30} /><h3>No terminal sessions</h3><div className="terminal-empty-actions"><button className="button primary" disabled={creating} onClick={() => void create("shell")}><Plus size={14} /> {creating ? "Creating…" : "Terminal"}</button></div></div>}</div>
-      {visible && previewEnabled && fileDialog && <WorkspaceFilesDialog workspace={workspace} initialFilter="preview"
-        title={fileDialog.previewId ? "Switch preview file" : "Open file preview"} initialDirectory={fileDialog.initialDirectory}
-        preview={{
-          disabled: !fileDialog.previewId && !canStart,
-          open: path => fileDialog.previewId
-            ? window.desktop.plugins.filePreview.navigate({ id: fileDialog.previewId, path })
-            : window.desktop.plugins.filePreview.open({ workspaceId: workspace.id, path })
-        }}
-        onClose={() => setFileDialog(null)} />}
       {customDialog && device && <CustomTerminalDialog device={device} onClose={() => setCustomDialog(false)} />}
       {terminalCloseRequest && <Modal open title={terminalCloseRequest.inspection.running.length ? "Close terminal with running processes?" : "Terminal activity could not be checked"} description={terminalCloseRequest.session.name} busy={closingTerminal} onClose={() => setTerminalCloseRequest(null)} onSubmit={event => {
         event.preventDefault();

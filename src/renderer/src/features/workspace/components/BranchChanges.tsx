@@ -5,7 +5,7 @@ import { CommitList } from "./WorkspaceChangeDetails";
 
 export function useBranchChanges(snapshot: AppSnapshot, threadId: string, visible: boolean) {
   const client = useQueryClient();
-  const workspaces = snapshot.workspaces.filter((workspace) => workspace.workThreadId === threadId);
+  const workspaces = snapshot.workspaces.filter((workspace) => workspace.workThreadId === threadId && workspace.kind === "worktree");
   const queries = useQueries({ queries: workspaces.map((workspace) => {
     const queryKey = ["branch-commits", workspace.id, workspace.status, workspace.baseBranch, workspace.path, workspace.gitBaseline?.commit, workspace.gitBaseline?.unborn];
     return {

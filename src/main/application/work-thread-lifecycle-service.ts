@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   configureThreadSchema, createPlannedWorkThreadsSchema, createWorkThreadSchema, finishWorkThreadSchema,
-  pendingNoteSchema, pendingWorkThreadSchema, setWorkThreadPlanSchema, type CreatedPlannedWorkThread
+  pendingNoteSchema, pendingWorkThreadSchema, setWorkThreadPlanSchema, type AgentThreadChange, type CreatedPlannedWorkThread
 } from "../../shared/contract";
 import type {
   AppSnapshot, CreateWorkThreadInput, CreateWorkspaceInput, DeviceConnection, PendingWorkThreadInput,
@@ -537,16 +537,27 @@ export class WorkThreadLifecycleService {
     thread.updatedAt = timestamp;
   }
 
-  async deleteWorkThread(workThreadId: string): Promise<void> {
+  async deleteWorkThread(workThreadId: string, expected?: Extract<AgentThreadChange, {kind: "delete"}>): Promise<void> {
     await this.store.update((draft) => {
       this.assertThreadNotFinishing(workThreadId);
       this.assertThreadNotCreating(workThreadId);
       const thread = requireWorkThread(draft, workThreadId);
       if (thread.plan) this.assertThreadNotFinishing(thread.plan.predecessorId);
-      const dependent = waitingThreads(draft.workThreads, workThreadId)[0];
-      if (dependent) throw new Error(`Edit the start plan for “${dependent.name}” before deleting its previous work thread.`);
+      const successors = waitingThreads(draft.workThreads, workThreadId);
+      const dependent = successors[0];
+      if (expected && (expected.updatedAt !== thread.updatedAt || expected.threadName !== thread.name ||
+          expected.baseRevision !== (thread.documentRevision ?? 0) || expected.successors.length !== successors.length ||
+          successors.some(next => !expected.successors.some(saved => saved.id === next.id && saved.name === next.name)))) {
+        throw new Error("The work thread or its dependencies changed. Ask for a new preview.");
+      }
+      if (dependent && thread.status !== "planned") throw new Error(`Edit the start plan for “${dependent.name}” before deleting its previous work thread.`);
       if (draft.workspaces.some((workspace) => workspace.workThreadId === workThreadId)) {
         throw new Error("Remove every workspace from this work thread before deleting it");
+      }
+      for (const successor of successors) {
+        this.assertThreadNotFinishing(successor.id);
+        delete successor.plan;
+        successor.updatedAt = now();
       }
       draft.workThreads = draft.workThreads.filter((item) => item.id !== workThreadId);
     });

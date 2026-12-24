@@ -88,8 +88,8 @@ export function PluginSettings() {
       {data && !data.some(item => item.manifest.id === FILE_PREVIEW_PLUGIN_ID) && <button type="button" className="button" disabled={busy || !!error}
         onClick={() => void perform(async () => {
           await plugins.restoreBundled(FILE_PREVIEW_PLUGIN_ID);
-          setNotice("File Preview restored");
-        })}>Restore File Preview</button>}
+          setNotice("Files restored");
+        })}>Restore Files</button>}
       {data?.length === 0 && <div className="settings-hint">No plugins installed. Choose a local plugin folder containing manifest.json.</div>}
       <details className="plugin-guide"><summary>Development guide</summary><pre className="plugin-text selectable">{guide}</pre></details>
     </section>
@@ -112,7 +112,7 @@ export function PluginSettings() {
     {configure && <PluginConfiguration manifest={configure} close={() => setConfigure(undefined)} />}
     {remove && <Modal open busy={busy} title="Remove plugin?" submitLabel="Remove" onClose={() => setRemove(undefined)} onSubmit={e => { e.preventDefault(); void confirm(); }}>
       <div className="plugin-details">{remove.apiVersion === "native"
-        ? "Remove File Preview and close its workspace tabs? You can restore it from Plugins settings."
+        ? "Remove the Files plugin and close its preview tabs? You can restore it from Plugins settings."
         : `Remove the installed copy of ${remove.name} (${remove.id})? Your original folder will be kept.`}</div>
       {remove.apiVersion === 2 && <>
         <p className="settings-hint">Saved secrets and additional network origins are removed.</p>

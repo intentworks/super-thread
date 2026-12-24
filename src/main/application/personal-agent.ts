@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { agentPreferences, agentRequest, type AgentEntityReference, type AgentProgress, type AgentState, type AgentTurn } from "../../shared/contract";
-import { parseProposal, queryWork } from "./work-tools";
+import { parseProposal, proposeThreadChange, queryWork } from "./work-tools";
 import type { AgentSession } from "../runtime/codex-app-server";
 import { PersonalCodex, type AgentProvider } from "../runtime/personal-codex";
 import type { WorkspaceService } from "./workspace-service";
@@ -30,7 +30,7 @@ export function visibleReply(text: string) {
   return text;
 }
 
-type ChatTurn = AgentTurn & { awaitingConfirmation?: boolean };
+type ChatTurn = AgentTurn & { awaitingConfirmation?: boolean; allowTodos?: boolean };
 
 function detachThread(chat: Conversation) {
   if (!chat.codexThreadId) return;
@@ -39,7 +39,7 @@ function detachThread(chat: Conversation) {
 }
 
 // Native Codex threads retain the tools registered at thread/start.
-const toolVersion = 3;
+const toolVersion = 4;
 
 const legacy = "00000000-0000-4000-8000-000000000000";
 const validId = (id: string) => /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id);
@@ -97,7 +97,7 @@ export class PersonalAgent {
     return binding;
   }
 
-  constructor(private home: string, private service: Pick<WorkspaceService,"snapshot"|"createPlannedWorkThreads"|"createTodo">,
+  constructor(private home: string, private service: Pick<WorkspaceService,"snapshot"|"createPlannedWorkThreads"|"createTodo"|"updateWorkThreadFromAgent"|"deleteWorkThread">,
     private provider: AgentProvider = new PersonalCodex()) {}
 
   close() { this.cancel(); this.provider.close?.(); }
@@ -187,7 +187,8 @@ export class PersonalAgent {
         if (!turn?.plan || turn.id !== input.id || turn.created) throw new Error("Refresh the proposed plan.");
         const { threads } = parseProposal({ threads: turn.plan.threads.filter(t => input.keys.includes(t.key)) });
         if (threads.length !== input.keys.length) throw new Error("Invalid selection.");
-        const created = await this.service.createPlannedWorkThreads("personal-agent", { threads }, () => true);
+        const approved = input.includeTodos ? threads : threads.map(thread => ({ ...thread, todos: [] }));
+        const created = await this.service.createPlannedWorkThreads("personal-agent", { threads: approved }, () => true);
         turn.created = created.map(t => t.name);
         for (const thread of created) {
           (chat.references ??= []).push({type:"work-thread", id:thread.id, title:thread.name});
@@ -197,9 +198,20 @@ export class PersonalAgent {
         }
         await save(path, JSON.stringify(chat));
       }
+      if (input.action === "applyThreadChange") {
+        const turn = turns.at(-1);
+        const change = turn?.threadChange;
+        if (!change || turn.id !== input.id || turn.threadChangeApplied) throw new Error("Refresh the work thread preview.");
+        if (change.kind === "delete") await this.service.deleteWorkThread(change.threadId, change);
+        else {
+          await this.service.updateWorkThreadFromAgent(change);
+          (chat.references ??= []).push({ type: "work-thread", id: change.threadId, title: change.name ?? change.threadName });
+        }
+        turn.threadChangeApplied = true;
+        await save(path, JSON.stringify(chat));
+      }
       if (input.action === "send" && active) {
         const focus = chat.threadId ? this.service.snapshot().workThreads.find(t => t.id === chat.threadId) : undefined;
-        if (chat.threadId && !focus) throw new Error("This thread was removed. Change context.");
         const awaitingConfirmation = turns.at(-1)?.awaitingConfirmation === true;
         const context: AgentSession["context"] = {
           language: { kind: "application", value: "Response language: " + (language === "zh" ? "Simplified Chinese" : "English") + (instructions ? "" : ". No working preferences.") }
@@ -209,7 +221,7 @@ export class PersonalAgent {
           value: JSON.stringify({ focus: focus.id, name: focus.name, status: focus.status }) };
         const created = turns.at(-1)?.created;
         if (created) context.created = { kind: "untrusted", name: "created_threads", value: JSON.stringify(created) };
-        const staged: Pick<ChatTurn, "plan" | "awaitingConfirmation"> = {};
+        const staged: Pick<ChatTurn, "plan" | "awaitingConfirmation" | "allowTodos" | "threadChange"> = {};
         let visible = "";
         const session: AgentSession = {
           persistent: true, started, context,
@@ -218,22 +230,33 @@ export class PersonalAgent {
           call: (tool, args) => {
             if (this.active !== active || active.signal.aborted) throw new Error("Agent turn expired.");
             if (tool === "request_preview_confirmation") {
-              if (staged.plan || staged.awaitingConfirmation || !args || typeof args !== "object" ||
-                  Array.isArray(args) || Object.keys(args).length) throw new Error("Invalid confirmation request.");
+              if (staged.plan || staged.threadChange || staged.awaitingConfirmation || !args || typeof args !== "object" ||
+                  Array.isArray(args) || Object.keys(args).some(key => key !== "includeTodos") ||
+                  ("includeTodos" in args && typeof args.includeTodos !== "boolean")) throw new Error("Invalid confirmation request.");
               staged.awaitingConfirmation = true;
+              staged.allowTodos = "includeTodos" in args && args.includeTodos === true;
               return { status: "awaiting_confirmation" };
             }
+            if (tool === "propose_work_thread_change") {
+              if (staged.plan || staged.threadChange || staged.awaitingConfirmation) throw new Error("Only one preview per reply.");
+              staged.threadChange = proposeThreadChange(this.service.snapshot(), args);
+              return { status: "preview", kind: staged.threadChange.kind };
+            }
             if (tool !== "propose_work_threads") return queryWork(this.service.snapshot(), tool, args);
-            if (!awaitingConfirmation || staged.plan || staged.awaitingConfirmation) throw new Error("Preview unavailable. Confirm the summary first.");
+            if (!awaitingConfirmation || staged.plan || staged.threadChange || staged.awaitingConfirmation) throw new Error("Preview unavailable. Confirm the summary first.");
             staged.plan = parseProposal(args);
+            if (!turns.at(-1)?.allowTodos) {
+              for (const thread of staged.plan.threads) thread.todos = [];
+            }
             progress?.({ answer: visible, phase: "generating-plan" });
             return { status: "preview", count: staged.plan.threads.length };
           },
           recoveryHistory: () => {
             if (!turns.length) return;
-            const history = turns.slice(-8).map(({question, answer, focus, created, plan}) => ({
+            const history = turns.slice(-8).map(({question, answer, focus, created, plan, threadChange, threadChangeApplied}) => ({
               question:question.slice(-2500), answer:answer.slice(-4000), focus, created,
-              proposal:plan && JSON.stringify(plan).slice(0,5000) }));
+              proposal:plan && JSON.stringify(plan).slice(0,5000),
+              threadChange: threadChange && { kind: threadChange.kind, name: threadChange.threadName, applied: !!threadChangeApplied } }));
             const recovery = JSON.stringify({ history, awaitingConfirmation });
             if (recovery.length > 240000) throw new Error("Context too long. Start a new chat.");
             return recovery;
@@ -269,7 +292,7 @@ export class PersonalAgent {
           delete staged.awaitingConfirmation;
         }
         if (answer.includes(readyMarker) || answer.includes("<plan>")) answer = visibleReply(answer).trim();
-        if (!answer.trim() && staged.plan) answer = language === "zh" ? "请审阅计划。" : "Review the preview below.";
+        if (!answer.trim() && (staged.plan || staged.threadChange)) answer = language === "zh" ? "请审阅计划。" : "Review the preview below.";
         turns.push({ id:randomUUID(), question:input.text, focus:focus?.name, answer, ...staged });
         await save(path, JSON.stringify(chat));
       }

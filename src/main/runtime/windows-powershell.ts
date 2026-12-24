@@ -3,8 +3,18 @@ import { win32 } from "node:path";
 export const windowsPowerShell = win32.join(process.env.SystemRoot || "C:\\Windows",
   "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 
+function quotePowerShellArgument(value: string): string {
+  return `'${value.replace(/['\u2018-\u201b]/g, quote => quote + quote)}'`;
+}
+
 export function powerShellCommand(program: string, ...args: string[]): string {
-  return "& " + [program, ...args].map(value => `'${value.replace(/['\u2018-\u201b]/g, quote => quote + quote)}'`).join(" ");
+  return "& " + [program, ...args].map(quotePowerShellArgument).join(" ");
+}
+
+export function powerShellTerminalArgs(cwd: string, command?: string): string[] {
+  // Windows PowerShell can start in its installation directory despite ConPTY's cwd.
+  const location = `Set-Location -LiteralPath ${quotePowerShellArgument(cwd)} -ErrorAction Stop`;
+  return powerShellArgs(command ? `${location}\n${command}` : location, true);
 }
 
 export function powerShellArgs(command?: string, interactive = false, profile = true): string[] {
