@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>SuperThread — A macOS workbench for parallel development</title>
-  <meta name="description" content="Keep terminals, browser tabs, Codex sessions, notes, and todos together across local and SSH workspaces on your Mac.">
+  <title>SuperThread — A macOS and Windows workbench for parallel development</title>
+  <meta name="description" content="Keep terminals, browser tabs, Codex sessions, notes, and todos together across local and SSH workspaces on macOS and Windows.">
   <meta name="theme-color" content="#101112">
   <link rel="canonical" href="https://intentworks.github.io/super-thread/">
   <link rel="alternate" hreflang="en" href="https://intentworks.github.io/super-thread/">
@@ -12,16 +12,16 @@
   <link rel="alternate" hreflang="x-default" href="https://intentworks.github.io/super-thread/">
   <meta property="og:type" content="website">
   <meta property="og:locale" content="en_US">
-  <meta property="og:title" content="SuperThread — A macOS workbench for parallel development">
-  <meta property="og:description" content="Keep terminals, browser tabs, Codex sessions, notes, and todos together across local and SSH workspaces on your Mac.">
+  <meta property="og:title" content="SuperThread — A macOS and Windows workbench for parallel development">
+  <meta property="og:description" content="Keep terminals, browser tabs, Codex sessions, notes, and todos together across local and SSH workspaces on macOS and Windows.">
   <meta property="og:url" content="https://intentworks.github.io/super-thread/">
   <meta property="og:image" content="https://intentworks.github.io/super-thread/assets/social.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="SuperThread on macOS — SSH benchmark and the question saved beside it">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="SuperThread — A macOS workbench for parallel development">
-  <meta name="twitter:description" content="Keep terminals, browser tabs, Codex sessions, notes, and todos together across local and SSH workspaces on your Mac.">
+  <meta name="twitter:title" content="SuperThread — A macOS and Windows workbench for parallel development">
+  <meta name="twitter:description" content="Keep terminals, browser tabs, Codex sessions, notes, and todos together across local and SSH workspaces on macOS and Windows.">
   <meta name="twitter:image" content="https://intentworks.github.io/super-thread/assets/social.png">
   <meta name="twitter:image:alt" content="SuperThread on macOS — SSH benchmark and the question saved beside it">
   <!-- umami -->
@@ -42,43 +42,79 @@
   <main>
     <section class="hero wrap" aria-labelledby="headline">
       <h1 id="headline">Switch projects.<br><span>Keep your train of thought.</span></h1>
-      <p>SuperThread is a macOS workbench that keeps your terminals, browser tabs, Codex sessions, notes, and todos together across your Mac and remote machines.</p>
+      <p>SuperThread is a development workbench for macOS and Windows that keeps your terminals, browser tabs, Codex sessions, notes, and todos together across local and remote machines.</p>
       <div class="actions">
-        <a class="action primary" href="https://github.com/intentworks/super-thread/releases"><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#download"/></svg>Download for macOS</a>
+        <a class="action primary" href="https://github.com/intentworks/super-thread/releases"><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#download"/></svg>Download SuperThread</a>
         <a class="action" data-star href="https://github.com/intentworks/super-thread"><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#github"/></svg>Star on GitHub</a>
       </div>
-      <small>Apple Silicon · Intel</small>
+      <small>macOS · Apple Silicon / Intel · Windows x64</small>
     </section>
 
-    <figure class="wrap demo">
-      <div class="window">
-        <div class="sidebar">
-          <div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
-          <div class="threads">
-            <div class="kicker">Threads</div>
-            <button type="button" data-thread="ttft" aria-pressed="true" disabled><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#chevron"/></svg><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#thread"/></svg>Reduce TTFT</button>
-            <div class="workspaces" id="ttft">
-              <button type="button" data-workspace="analysis" aria-pressed="false" disabled>
-                <svg aria-hidden="true" class="icon"><use href="assets/icons.svg#mac"/></svg><span>analysis<small>MacBook · Local</small></span>
-              </button>
-              <button type="button" data-workspace="inference" aria-pressed="true" disabled>
-                <svg aria-hidden="true" class="icon"><use href="assets/icons.svg#server"/></svg><span>inference<small>gpu-01 · SSH</small></span>
-              </button>
-              <button type="button" data-workspace="load-test" aria-pressed="false" disabled>
-                <svg aria-hidden="true" class="icon"><use href="assets/icons.svg#server"/></svg><span>load-test<small>gpu-01 · SSH</small></span>
-              </button>
+    <figure class="wrap demo" aria-label="Interactive product demo">
+      <div class="window" data-layout="workspace">
+        <aside class="sidebar" aria-label="Workspace navigation">
+          <div class="sidebar-top">
+            <div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
+            <button class="demo-icon" type="button" id="activity-toggle" aria-label="Activity" title="Activity" aria-pressed="false" aria-controls="demo-activity" disabled><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#activity"/></svg></button>
+          </div>
+          <div class="sidebar-list" id="demo-threads">
+            <div class="sidebar-heading"><strong>Threads</strong><button type="button" data-action="all-threads" disabled>All threads<svg aria-hidden="true" class="icon"><use href="assets/icons.svg#arrow"/></svg></button></div>
+            <div data-sidebar-thread="ttft">
+              <div class="thread-row">
+                <button type="button" class="demo-icon disclosure" aria-label="Toggle workspaces for Reduce time to first token" aria-expanded="true" aria-controls="ttft-workspaces" disabled><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#chevron"/></svg></button>
+                <button type="button" data-thread="ttft" disabled><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#thread"/></svg><span>Reduce time to first token</span></button>
+              </div>
+              <div class="workspaces" id="ttft-workspaces">
+                <button type="button" data-workspace="analysis" disabled><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#mac"/></svg><span>analysis<small title="MacBook (Local) · analysis">MacBook (Local) · analysis</small></span></button>
+                <button type="button" data-workspace="inference" aria-current="page" disabled><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#server"/></svg><span>inference<small title="gpu-01 (SSH) · inference">gpu-01 (SSH) · inference</small></span></button>
+                <button type="button" data-workspace="load-test" disabled><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#server"/></svg><span>load-test<small title="gpu-01 (SSH) · load-test">gpu-01 (SSH) · load-test</small></span></button></div>
             </div>
-            <button type="button" data-thread="auth" aria-pressed="false" disabled><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#chevron"/></svg><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#thread"/></svg>Fix auth timeout</button>
-            <div class="workspaces" id="auth" hidden>
-              <button type="button" data-workspace="auth-api" aria-pressed="false" disabled>
-                <svg aria-hidden="true" class="icon"><use href="assets/icons.svg#mac"/></svg><span>auth-api<small>MacBook · Local</small></span>
-              </button>
+            <div data-sidebar-thread="auth">
+              <div class="thread-row">
+                <button type="button" class="demo-icon disclosure" aria-label="Toggle workspaces for Fix login timeout" aria-expanded="false" aria-controls="auth-workspaces" disabled><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#chevron"/></svg></button>
+                <button type="button" data-thread="auth" disabled><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#thread"/></svg><span>Fix login timeout</span></button>
+              </div>
+              <div class="workspaces" id="auth-workspaces" hidden>
+                <button type="button" data-workspace="auth-api" disabled><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#mac"/></svg><span>auth-api<small title="MacBook (Local) · auth-api">MacBook (Local) · auth-api</small></span></button></div>
+            </div>
+            <div class="thread-row planned-row">
+              <button type="button" data-thread="batching" disabled><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#calendar"/></svg><span>Cap batching delay<small>Planned</small></span></button>
             </div>
           </div>
-        </div>
-        <section class="terminal" aria-label="Sample terminal" aria-live="polite" aria-atomic="true">
-          <div class="bar"><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#terminal"/></svg>Terminal<span class="branch"><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#branch"/></svg><span id="branch">feat/batching</span></span></div>
-          <div class="screen" id="inference" data-branch="feat/batching">
+          <div class="sidebar-list" id="demo-activity" hidden>
+            <div class="sidebar-heading"><strong>Activity</strong><span>2</span></div>
+            <button class="activity-row" type="button" data-open-codex disabled><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#agent"/></svg><span>Investigate queue time<small>Codex · inference · gpu-01</small></span></button>
+            <button class="activity-row" type="button" data-workspace="load-test" data-view="workspace-terminal-tab" disabled><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#terminal"/></svg><span>Replay sparse traffic<small>load-test · gpu-01</small></span></button>
+          </div>
+        </aside>
+        <div class="demo-main">
+          <div class="demo-titlebar" id="workspace-titlebar">
+            <strong id="workspace-name">inference</strong>
+            <span id="workspace-device">gpu-01 (SSH)</span>
+            <span class="branch"><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#branch"/></svg><span id="branch">feat/batching</span></span>
+            <details class="demo-menu" id="workspace-menu" hidden>
+              <summary class="demo-icon" aria-label="Workspace actions" title="Workspace actions"><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#more"/></svg></summary>
+              <div><button type="button" data-action="files" disabled><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#doc"/></svg>Files…</button></div>
+            </details>
+          </div>
+          <div class="demo-panes">
+            <section class="terminal" aria-label="Example workspace">
+              <div class="demo-toolbar">
+                <div class="demo-tabs" role="tablist" aria-label="Workspace tabs">
+                  <button type="button" role="tab" id="workspace-terminal-tab" aria-controls="workspace-terminal" aria-selected="true" tabindex="0" disabled><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#terminal"/></svg>Terminal</button>
+                  <button type="button" role="tab" id="workspace-browser-tab" aria-controls="workspace-browser" aria-selected="false" tabindex="-1" disabled>Browser</button>
+                  <button type="button" role="tab" id="workspace-codex-tab" aria-controls="workspace-codex" aria-selected="false" tabindex="-1" hidden disabled>Codex</button>
+                  <button type="button" role="tab" id="workspace-new-codex-tab" aria-controls="workspace-new-codex" aria-selected="false" tabindex="-1" hidden disabled>Codex +</button>
+                  <button type="button" role="tab" id="workspace-preview-tab" aria-controls="workspace-preview" aria-selected="false" tabindex="-1" hidden disabled>Preview</button>
+                </div>
+                <details class="demo-menu" id="agent-menu" hidden>
+                  <summary class="demo-icon" aria-label="New tab" title="New tab"><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#plus"/></svg></summary>
+                  <div><button type="button" data-open-codex="new" disabled><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#agent"/></svg>Codex</button></div>
+                </details>
+                <button class="demo-icon doc-toggle" type="button" id="doc-toggle" aria-label="Toggle thread document" title="Document" aria-expanded="true" aria-controls="demo-doc" disabled><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#panel"/></svg></button>
+              </div>
+              <section id="workspace-terminal" role="tabpanel" aria-labelledby="workspace-terminal-tab" tabindex="0">
+          <div class="screen" id="inference" data-device="gpu-01 (SSH)" data-branch="feat/batching">
             <p><b>gpu-01</b> <em>~/inference</em></p>
             <p><b>❯</b> python benchmark.py --batch 8</p>
             <p class="muted">Replaying 1,000 requests… <b>done</b></p>
@@ -87,9 +123,8 @@
               <div>TTFT p95 <em>186 ms</em> <strong>↑ 38 ms</strong></div>
             </div>
             <p><span class="spark" aria-hidden="true">▁▂▃▃▅▄▃▂▃▅▆▅▄▆▇█▆▄▃▃▅▆▇▅▄▃▂</span></p>
-            <p class="reply"><em>✦ Codex</em> Check queue time when traffic is light.</p>
           </div>
-          <div class="screen" id="analysis" data-branch="main" hidden>
+          <div class="screen" id="analysis" data-device="MacBook (Local)" data-branch="main" hidden>
             <p><b>macbook</b> <em>~/analysis</em></p>
             <p><b>❯</b> python compare.py --metric ttft</p>
             <p class="muted">First token latency · p95</p>
@@ -100,7 +135,7 @@
             </div>
             <p class="reply"><b>❯</b> <span class="caret"></span></p>
           </div>
-          <div class="screen" id="load-test" data-branch="bench/replay" hidden>
+          <div class="screen" id="load-test" data-device="gpu-01 (SSH)" data-branch="bench/replay" hidden>
             <p><b>gpu-01</b> <em>~/load-test</em></p>
             <p><b>❯</b> ./replay --traffic sparse</p>
             <p class="muted">Replaying trace · batch size 8</p>
@@ -111,7 +146,7 @@
             </div>
             <p><em>█████████████░░░░░</em> 72%</p>
           </div>
-          <div class="screen" id="auth-api" data-branch="fix/auth-timeout" hidden>
+          <div class="screen" id="auth-api" data-device="MacBook (Local)" data-branch="fix/auth-timeout" hidden>
             <p><b>macbook</b> <em>~/auth-api</em></p>
             <p><b>❯</b> npm test -- auth</p>
             <p class="muted">Running auth.test.ts</p>
@@ -120,30 +155,152 @@
             <p class="reply"><b>2 passed</b> in 0.42s</p>
             <p><b>❯</b> <span class="caret"></span></p>
           </div>
-        </section>
-        <section class="doc" aria-label="Shared thread document">
-          <div class="bar"><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#doc"/></svg>Doc</div>
-          <div id="ttft-doc">
-            <h2>Reduce time to first token</h2>
-            <p>Throughput is up. The last chart left out queue time. Check that before drawing conclusions.</p>
-            <h3>Todos</h3>
-            <ul>
-              <li class="done">Replay the same requests</li>
-              <li>Test with low traffic</li>
-            </ul>
+              </section>
+              <section id="workspace-browser" role="tabpanel" aria-labelledby="workspace-browser-tab" tabindex="0" hidden>
+                <div class="demo-address">http://localhost:8080/metrics</div>
+                <div class="demo-report">
+                  <h3>Inference dashboard</h3>
+                  <p>Runs on gpu-01. Opened locally through SSH port forwarding.</p>
+                  <dl><div><dt>Throughput</dt><dd>124 req/s</dd></div><div><dt>p95 first token</dt><dd>186 ms</dd></div></dl>
+                </div>
+              </section>
+              <section id="workspace-codex" role="tabpanel" aria-labelledby="workspace-codex-tab" tabindex="0" hidden>
+                <div class="screen agent-screen">
+                  <p><b>Codex</b> <em>gpu-01 · ~/inference</em></p>
+                  <p class="reply"><b>❯</b> Why did first-token latency go up when throughput improved?</p>
+                  <p class="reply">On sparse traffic, queue time rose from 14 to 56 ms. Compute time fell by 4 ms. Measure queue time separately and try a cap on batching delay.</p>
+                  <p class="reply"><b>❯</b> <span class="caret"></span></p>
+                </div>
+              </section>
+              <section id="workspace-new-codex" role="tabpanel" aria-labelledby="workspace-new-codex-tab" tabindex="0" hidden>
+                <div class="screen agent-screen">
+                  <p><b>Codex</b> <em>gpu-01 · ~/inference</em></p>
+                  <p class="reply muted">Launched from the workspace’s + menu. The session starts in ~/inference on gpu-01.</p>
+                  <p class="reply"><b>❯</b> <span class="caret"></span></p>
+                </div>
+              </section>
+              <section id="workspace-preview" role="tabpanel" aria-labelledby="workspace-preview-tab" tabindex="0" hidden>
+                <div class="demo-address">~/inference/queue-report.html</div>
+                <div class="demo-report">
+                  <h3>Queue-time report</h3>
+                  <p>p95 queue time on the same traffic trace</p>
+                  <dl><div><dt>Baseline</dt><dd>14 ms</dd></div><div><dt>Batch size 8</dt><dd>56 ms</dd></div></dl>
+                </div>
+              </section>
+            </section>
+            <section class="doc" id="demo-doc" aria-labelledby="doc-title">
+              <div class="demo-titlebar">
+                <svg aria-hidden="true" class="icon"><use href="assets/icons.svg#doc"/></svg><h2 id="doc-title" tabindex="-1">Reduce time to first token</h2>
+                <button class="demo-icon" type="button" data-action="finish" title="Finish work thread" aria-label="Finish work thread" hidden disabled><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#check"/></svg></button>
+              </div>
+              <div class="demo-banner" id="plan-status" hidden><strong>Planned · Waiting</strong><p>Ready to start manually after the first-token benchmark is completed.</p></div>
+              <details class="demo-banner" id="finish-record" hidden><summary>Finished: Completed</summary><p id="finish-note-result">The login request retries once after the refresh times out. Both regression tests passed.</p></details>
+              <div class="demo-toolbar">
+                <div class="demo-tabs" role="tablist" aria-label="Work thread views"><button type="button" role="tab" id="doc-document-tab" aria-controls="doc-document" aria-selected="true" tabindex="0" disabled>Document</button><button type="button" role="tab" id="doc-agent-tab" aria-controls="doc-agent" aria-selected="false" tabindex="-1" disabled>Agent</button><button type="button" role="tab" id="doc-todos-tab" aria-controls="doc-todos" aria-selected="false" tabindex="-1" disabled>Todos</button></div>
+                <details class="demo-menu" id="doc-menu">
+                  <summary class="demo-icon" aria-label="More thread views" title="More thread views"><span id="doc-extra-label" hidden></span><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#more"/></svg></summary>
+                  <div><button type="button" data-doc-view="changes" aria-pressed="false" disabled>Changes</button><button type="button" data-doc-view="codex" aria-pressed="false" disabled>Codex</button></div>
+                </details>
+              </div>
+            <section class="doc-panel" id="doc-document" role="tabpanel" aria-labelledby="doc-document-tab" tabindex="0">
+              <div data-for-thread="ttft">
+                <h3>Measure the wait before the first token</h3>
+                <p>Throughput rose 24%, but p95 first-token latency went up 38 ms. The last chart left out queue time.</p>
+                <p>Replay the same requests with sparse traffic and measure the wait before compute starts.</p>
+                <button type="button" class="demo-link" data-thread="batching" disabled>Next work thread · Cap batching delay <svg aria-hidden="true" class="icon"><use href="assets/icons.svg#arrow"/></svg></button>
+              </div>
+              <div data-for-thread="auth" hidden>
+                <h3>Fix login timeout</h3>
+                <p>Retry once if the login request times out while refreshing a token. Keep the benchmark running on gpu-01 while the fix is tested locally.</p>
+              </div>
+              <div data-for-thread="batching" hidden>
+                <h3>Cap batching delay</h3>
+                <p>Once the first-token benchmark is complete, test a 20 ms batching cap. Compare first-token latency and throughput using the same traffic trace.</p>
+              </div>
+            </section>
+            <section class="doc-panel" id="doc-agent" role="tabpanel" aria-labelledby="doc-agent-tab" tabindex="0" hidden>
+              <div data-for-thread="ttft">
+                <div class="agent-question">Why did first-token latency go up when throughput improved?</div>
+                <p class="agent-name"><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#agent"/></svg> Agent</p>
+                <p>On sparse traffic, queue time rose from 14 to 56 ms. Compute time fell by 4 ms. Measure queue time separately and try a cap on batching delay.</p>
+                <button type="button" class="demo-link" data-thread="batching" disabled>Open planned work thread <svg aria-hidden="true" class="icon"><use href="assets/icons.svg#arrow"/></svg></button>
+              </div>
+              <p data-for-thread="auth" hidden>No Agent conversation for this thread yet.</p>
+              <p data-for-thread="batching" hidden>No Agent conversation for this thread yet.</p>
+            </section>
+            <section class="doc-panel" id="doc-todos" role="tabpanel" aria-labelledby="doc-todos-tab" tabindex="0" hidden>
+              <ul class="demo-todos" data-for-thread="ttft">
+                <li><label><input type="checkbox" disabled> <span>Measure queue time separately</span></label></li>
+                <li><label><input type="checkbox" disabled> <span>Verify the effect on sparse traffic</span></label></li>
+              </ul>
+              <ul class="demo-todos" data-for-thread="auth" hidden>
+                <li><label><input type="checkbox" disabled> <span>Verify on a slow connection</span></label></li>
+              </ul>
+              <ul class="demo-todos" data-for-thread="batching" hidden>
+                <li><label><input type="checkbox" disabled> <span>Compare against the previous benchmark</span></label></li>
+              </ul>
+            </section>
+            <section class="doc-panel" id="doc-changes" role="region" aria-label="Changes" tabindex="0" hidden>
+              <div data-for-thread="auth" hidden>
+                <div class="demo-card">
+                  <h3>auth-api <small>MacBook · fix/auth-timeout</small></h3>
+                  <p data-before-finish>Compared with main</p>
+                  <p data-after-finish hidden>Saved during Finish</p>
+                  <details><summary>1 commit</summary><p><code>1a7e9f3</code> Retry login after a refresh timeout</p></details>
+                </div>
+              </div>
+              <p data-for-thread="ttft">The benchmark uses the project directories. The login fix shows a worktree commit summary here.</p>
+              <p data-for-thread="batching" hidden>No workspaces yet.</p>
+            </section>
+            <section class="doc-panel" id="doc-codex" role="region" aria-label="Codex" tabindex="0" hidden>
+              <div data-for-thread="ttft">
+                <h3>Today</h3>
+                <div class="demo-card">
+                  <details><summary>Investigate queue time</summary><p>~/inference</p></details>
+                  <p>inference · gpu-01 (SSH)</p>
+                  <button type="button" class="demo-button" data-open-codex disabled><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#terminal"/></svg>Resume</button>
+                </div>
+              </div>
+              <p data-for-thread="auth" hidden>No recorded Codex sessions.</p>
+              <p data-for-thread="batching" hidden>No recorded Codex sessions.</p>
+            </section>
+            </section>
+            <section class="demo-index" id="demo-index" aria-labelledby="index-title" hidden>
+              <div class="demo-titlebar"><h2 id="index-title" tabindex="-1">All threads</h2></div>
+              <ul>
+                <li><button type="button" data-thread="ttft" disabled>Reduce time to first token<small>Active</small></button></li>
+                <li><button type="button" data-thread="auth" disabled>Fix login timeout<small id="auth-status" data-finished="Finished">Active</small></button></li>
+                <li><button type="button" data-thread="batching" disabled>Cap batching delay<small>Planned</small></button></li>
+              </ul>
+            </section>
           </div>
-          <div id="auth-doc" hidden>
-            <h2>Fix auth timeout</h2>
-            <p>The login request can time out while the token is being refreshed. Retry once.</p>
-            <h3>Todos</h3>
-            <ul>
-              <li class="done">Add a regression test</li>
-              <li>Verify on a slow connection</li>
-            </ul>
-          </div>
-        </section>
+        </div>
+        <dialog class="demo-dialog" id="files-dialog" aria-labelledby="files-title">
+          <form method="dialog">
+            <h2 id="files-title">Files…</h2>
+            <p>gpu-01 (SSH) · ~/inference</p>
+            <div class="demo-card"><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#doc"/></svg> queue-report.html</div>
+            <div class="demo-dialog-actions">
+              <button class="demo-button" value="cancel" autofocus disabled>Cancel</button>
+              <button class="demo-button confirm" value="preview" disabled>Preview</button>
+            </div>
+          </form>
+        </dialog>
+        <dialog class="demo-dialog" id="finish-dialog" aria-labelledby="finish-title">
+          <form method="dialog">
+            <h2 id="finish-title">Finish work thread</h2>
+            <p>Fix login timeout · Completed</p>
+            <label for="finish-note">Note (optional)</label>
+            <textarea id="finish-note" data-empty="No note provided." rows="3" maxlength="240" disabled>The login request retries once after the refresh times out. Both regression tests passed.</textarea>
+            <div class="demo-card"><h3>auth-api <small>MacBook · fix/auth-timeout</small></h3><p class="check"><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#check"/></svg>Workspace checks passed</p><p>Remove the isolated worktree and save its commit summary in Changes.</p></div>
+            <div class="demo-dialog-actions">
+              <button class="demo-button" value="cancel" autofocus disabled>Go back</button>
+              <button class="demo-button confirm" value="finish" disabled>Finish</button>
+            </div>
+          </form>
+        </dialog>
       </div>
-      <figcaption><span>Demo · Sample data</span><span id="hint" hidden><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#cursor"/></svg>Try switching workspaces. Notice what stays.</span></figcaption>
+      <figcaption><span>Interactive demo · Sample data</span><span id="hint" hidden><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#cursor"/></svg>Switch workspaces, explore Agent, or finish the login fix and review its changes.</span></figcaption>
     </figure>
 
     <section id="why" class="wrap">
@@ -162,7 +319,7 @@
       <article>
         <div>
           <h2>One goal. Multiple workspaces.</h2>
-          <p>Can we get the first token to users faster? Start a Work Thread for that question. Run the inference server and load tests over SSH. Analyze the results on your Mac. Each workspace has its own terminals and browser tabs.</p>
+          <p>Can we get the first token to users faster? Start a Work Thread for that question. Run the inference server and load tests over SSH. Analyze the results locally. Each workspace has its own terminals and browser tabs. Open the metrics dashboard through SSH port forwarding, or preview the HTML report in the workspace.</p>
         </div>
         <div class="snippet tree">
           <b><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#thread"/></svg>Reduce time to first token</b>
@@ -176,7 +333,7 @@
       <article>
         <div>
           <h2>Leave yourself a note.</h2>
-          <p>Write Markdown and todos beside the terminal. They follow you across the thread. Activity takes you back to running programs. With Codex session recording on, you can resume a linked conversation in its original workspace when the thread is active and the workspace is ready.</p>
+          <p>Write Markdown and todos beside the terminal. They follow you across the thread. Activity takes you back to running programs. Use the thread’s Agent to review the results and plan the next step. Launch a configured terminal agent from the workspace’s + menu. With Codex recording on, resume a linked conversation in its original workspace when the thread is active and the workspace is ready.</p>
         </div>
         <div class="snippet">
           <b># Reduce time to first token</b>
@@ -188,7 +345,7 @@
       <article>
         <div>
           <h2>Keep what you learned.</h2>
-          <p>An urgent fix? Open a separate Git worktree and leave the experiment running. When you finish the thread, SuperThread checks the workspaces before cleanup. You can still search your notes and look back at todos and commit summaries.</p>
+          <p>An urgent fix? Open a separate Git worktree and leave the experiment running. Finish checks your workspaces before cleanup. All threads keeps the document, todos, and commit summaries available afterward. If the next experiment depends on these results, plan a follow-up that waits for the first thread to complete.</p>
         </div>
         <div class="snippet">
           <b><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#branch"/></svg>fix/auth-timeout</b>
@@ -206,10 +363,10 @@
         <div>
           <h2>Pick up where you left off.</h2>
           <div class="actions">
-            <a class="action primary" href="https://github.com/intentworks/super-thread/releases"><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#download"/></svg>Download for macOS</a>
+            <a class="action primary" href="https://github.com/intentworks/super-thread/releases"><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#download"/></svg>Download SuperThread</a>
             <a href="https://github.com/intentworks/super-thread#quick-start">Quick start ↗</a>
           </div>
-          <small><a href="https://github.com/intentworks/super-thread#quick-start">Installation notes for ad-hoc signed builds</a></small>
+          <small><a href="https://github.com/intentworks/super-thread#quick-start">Installation notes for macOS and Windows</a></small>
         </div>
         <div class="source">
           <div class="bar"><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#terminal"/></svg>Run from source
@@ -225,6 +382,7 @@ npm run dev</code></pre>
   </main>
   <footer class="wrap">
     <a class="brand" href="#top"><img src="assets/icon.png" width="36" height="36" alt="">SuperThread</a>
+    <a href="https://github.com/intentworks">IntentWorks</a>
     <a href="https://github.com/intentworks/super-thread">GitHub</a>
     <a href="https://github.com/intentworks/super-thread/releases">Releases</a>
     <a href="https://github.com/intentworks/super-thread/blob/main/docs/product.md">Product guide</a>

@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>SuperThread — 让你在多个项目间切换的 macOS 开发工作台</title>
-  <meta name="description" content="在 Mac 上用一条工作线程，把本地和 SSH 工作区里的终端、浏览器、Codex 会话、笔记和待办放在一起。">
+  <title>SuperThread — 面向 macOS 和 Windows 的开发工作台</title>
+  <meta name="description" content="在 macOS 和 Windows 上用一条工作线程，把本地和 SSH 工作区里的终端、浏览器、Codex 会话、笔记和待办放在一起。">
   <meta name="theme-color" content="#101112">
   <link rel="canonical" href="https://intentworks.github.io/super-thread/zh-CN/">
   <link rel="alternate" hreflang="en" href="https://intentworks.github.io/super-thread/">
@@ -12,18 +12,18 @@
   <link rel="alternate" hreflang="x-default" href="https://intentworks.github.io/super-thread/">
   <meta property="og:type" content="website">
   <meta property="og:locale" content="zh_CN">
-  <meta property="og:title" content="SuperThread — 让你在多个项目间切换的 macOS 开发工作台">
-  <meta property="og:description" content="在 Mac 上用一条工作线程，把本地和 SSH 工作区里的终端、浏览器、Codex 会话、笔记和待办放在一起。">
+  <meta property="og:title" content="SuperThread — 面向 macOS 和 Windows 的开发工作台">
+  <meta property="og:description" content="在 macOS 和 Windows 上用一条工作线程，把本地和 SSH 工作区里的终端、浏览器、Codex 会话、笔记和待办放在一起。">
   <meta property="og:url" content="https://intentworks.github.io/super-thread/zh-CN/">
   <meta property="og:image" content="https://intentworks.github.io/super-thread/assets/social.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="SuperThread on macOS — SSH benchmark and the question saved beside it">
+  <meta property="og:image:alt" content="SuperThread 的 macOS 界面，左侧是 SSH 压测终端，旁边是线程笔记">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="SuperThread — 让你在多个项目间切换的 macOS 开发工作台">
-  <meta name="twitter:description" content="在 Mac 上用一条工作线程，把本地和 SSH 工作区里的终端、浏览器、Codex 会话、笔记和待办放在一起。">
+  <meta name="twitter:title" content="SuperThread — 面向 macOS 和 Windows 的开发工作台">
+  <meta name="twitter:description" content="在 macOS 和 Windows 上用一条工作线程，把本地和 SSH 工作区里的终端、浏览器、Codex 会话、笔记和待办放在一起。">
   <meta name="twitter:image" content="https://intentworks.github.io/super-thread/assets/social.png">
-  <meta name="twitter:image:alt" content="SuperThread on macOS — SSH benchmark and the question saved beside it">
+  <meta name="twitter:image:alt" content="SuperThread 的 macOS 界面，左侧是 SSH 压测终端，旁边是线程笔记">
   <!-- umami -->
   <link rel="icon" href="../assets/icon.png">
   <link rel="stylesheet" href="../assets/styles.css">
@@ -42,108 +42,265 @@
   <main>
     <section class="hero wrap" aria-labelledby="headline">
       <h1 id="headline">切回来，<span>接着想。</span></h1>
-      <p>SuperThread 是一个 macOS 开发工作台。围绕你正在做的一件事，把分散在本地和远程机器上的终端、浏览器、Codex 会话、笔记和待办放在一起。</p>
+      <p>SuperThread 是面向 macOS 和 Windows 的开发工作台。围绕你正在做的一件事，把分散在本地和远程机器上的终端、浏览器、Codex 会话、笔记和待办放在一起。</p>
       <div class="actions">
-        <a class="action primary" href="https://github.com/intentworks/super-thread/releases"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#download"/></svg>下载 macOS 版</a>
+        <a class="action primary" href="https://github.com/intentworks/super-thread/releases"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#download"/></svg>下载 SuperThread</a>
         <a class="action" data-star href="https://github.com/intentworks/super-thread"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#github"/></svg>在 GitHub 加星</a>
       </div>
-      <small>Apple Silicon · Intel</small>
+      <small>macOS · Apple Silicon / Intel · Windows x64</small>
     </section>
 
-    <figure class="wrap demo">
-      <div class="window">
-        <div class="sidebar">
-          <div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
-          <div class="threads">
-            <div class="kicker">工作线程</div>
-            <button type="button" data-thread="ttft" aria-pressed="true" disabled><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#chevron"/></svg><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#thread"/></svg>缩短首字等待时间</button>
-            <div class="workspaces" id="ttft">
-              <button type="button" data-workspace="analysis" aria-pressed="false" disabled>
-                <svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#mac"/></svg><span>analysis<small>MacBook · 本地</small></span>
-              </button>
-              <button type="button" data-workspace="inference" aria-pressed="true" disabled>
-                <svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#server"/></svg><span>inference<small>gpu-01 · SSH</small></span>
-              </button>
-              <button type="button" data-workspace="load-test" aria-pressed="false" disabled>
-                <svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#server"/></svg><span>load-test<small>gpu-01 · SSH</small></span>
-              </button>
+    <figure class="wrap demo" aria-label="交互式产品演示">
+      <div class="window" data-layout="workspace">
+        <aside class="sidebar" aria-label="工作区导航">
+          <div class="sidebar-top">
+            <div class="lights" aria-hidden="true"><i></i><i></i><i></i></div>
+            <button class="demo-icon" type="button" id="activity-toggle" aria-label="运行动态" title="运行动态" aria-pressed="false" aria-controls="demo-activity" disabled><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#activity"/></svg></button>
+          </div>
+          <div class="sidebar-list" id="demo-threads">
+            <div class="sidebar-heading"><strong>工作线程</strong><button type="button" data-action="all-threads" disabled>全部线程<svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#arrow"/></svg></button></div>
+            <div data-sidebar-thread="ttft">
+              <div class="thread-row">
+                <button type="button" class="demo-icon disclosure" aria-label="展开或折叠工作区： 缩短首字等待时间" aria-expanded="true" aria-controls="ttft-workspaces" disabled><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#chevron"/></svg></button>
+                <button type="button" data-thread="ttft" disabled><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#thread"/></svg><span>缩短首字等待时间</span></button>
+              </div>
+              <div class="workspaces" id="ttft-workspaces">
+                <button type="button" data-workspace="analysis" disabled><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#mac"/></svg><span>analysis<small title="MacBook (本地) · analysis">MacBook (本地) · analysis</small></span></button>
+                <button type="button" data-workspace="inference" aria-current="page" disabled><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#server"/></svg><span>inference<small title="gpu-01 (SSH) · inference">gpu-01 (SSH) · inference</small></span></button>
+                <button type="button" data-workspace="load-test" disabled><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#server"/></svg><span>load-test<small title="gpu-01 (SSH) · load-test">gpu-01 (SSH) · load-test</small></span></button></div>
             </div>
-            <button type="button" data-thread="auth" aria-pressed="false" disabled><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#chevron"/></svg><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#thread"/></svg>修复登录超时</button>
-            <div class="workspaces" id="auth" hidden>
-              <button type="button" data-workspace="auth-api" aria-pressed="false" disabled>
-                <svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#mac"/></svg><span>auth-api<small>MacBook · 本地</small></span>
-              </button>
+            <div data-sidebar-thread="auth">
+              <div class="thread-row">
+                <button type="button" class="demo-icon disclosure" aria-label="展开或折叠工作区： 修复登录超时" aria-expanded="false" aria-controls="auth-workspaces" disabled><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#chevron"/></svg></button>
+                <button type="button" data-thread="auth" disabled><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#thread"/></svg><span>修复登录超时</span></button>
+              </div>
+              <div class="workspaces" id="auth-workspaces" hidden>
+                <button type="button" data-workspace="auth-api" disabled><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#mac"/></svg><span>auth-api<small title="MacBook (本地) · auth-api">MacBook (本地) · auth-api</small></span></button></div>
+            </div>
+            <div class="thread-row planned-row">
+              <button type="button" data-thread="batching" disabled><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#calendar"/></svg><span>限制凑批等待时间<small>已计划</small></span></button>
             </div>
           </div>
-        </div>
-        <section class="terminal" aria-label="终端示例" aria-live="polite" aria-atomic="true">
-          <div class="bar"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#terminal"/></svg>终端<span class="branch"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#branch"/></svg><span id="branch">feat/batching</span></span></div>
-          <div class="screen" id="inference" data-branch="feat/batching">
+          <div class="sidebar-list" id="demo-activity" hidden>
+            <div class="sidebar-heading"><strong>运行动态</strong><span>2</span></div>
+            <button class="activity-row" type="button" data-open-codex disabled><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#agent"/></svg><span>排查排队时间<small>Codex · inference · gpu-01</small></span></button>
+            <button class="activity-row" type="button" data-workspace="load-test" data-view="workspace-terminal-tab" disabled><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#terminal"/></svg><span>回放低流量请求<small>load-test · gpu-01</small></span></button>
+          </div>
+        </aside>
+        <div class="demo-main">
+          <div class="demo-titlebar" id="workspace-titlebar">
+            <strong id="workspace-name">inference</strong>
+            <span id="workspace-device">gpu-01 (SSH)</span>
+            <span class="branch"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#branch"/></svg><span id="branch">feat/batching</span></span>
+            <details class="demo-menu" id="workspace-menu" hidden>
+              <summary class="demo-icon" aria-label="工作区操作" title="工作区操作"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#more"/></svg></summary>
+              <div><button type="button" data-action="files" disabled><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#doc"/></svg>文件…</button></div>
+            </details>
+          </div>
+          <div class="demo-panes">
+            <section class="terminal" aria-label="示例工作区">
+              <div class="demo-toolbar">
+                <div class="demo-tabs" role="tablist" aria-label="工作区标签页">
+                  <button type="button" role="tab" id="workspace-terminal-tab" aria-controls="workspace-terminal" aria-selected="true" tabindex="0" disabled><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#terminal"/></svg>终端</button>
+                  <button type="button" role="tab" id="workspace-browser-tab" aria-controls="workspace-browser" aria-selected="false" tabindex="-1" disabled>浏览器</button>
+                  <button type="button" role="tab" id="workspace-codex-tab" aria-controls="workspace-codex" aria-selected="false" tabindex="-1" hidden disabled>Codex</button>
+                  <button type="button" role="tab" id="workspace-new-codex-tab" aria-controls="workspace-new-codex" aria-selected="false" tabindex="-1" hidden disabled>Codex +</button>
+                  <button type="button" role="tab" id="workspace-preview-tab" aria-controls="workspace-preview" aria-selected="false" tabindex="-1" hidden disabled>预览</button>
+                </div>
+                <details class="demo-menu" id="agent-menu" hidden>
+                  <summary class="demo-icon" aria-label="新建标签页" title="新建标签页"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#plus"/></svg></summary>
+                  <div><button type="button" data-open-codex="new" disabled><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#agent"/></svg>Codex</button></div>
+                </details>
+                <button class="demo-icon doc-toggle" type="button" id="doc-toggle" aria-label="显示或隐藏线程文档" title="文档" aria-expanded="true" aria-controls="demo-doc" disabled><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#panel"/></svg></button>
+              </div>
+              <section id="workspace-terminal" role="tabpanel" aria-labelledby="workspace-terminal-tab" tabindex="0">
+          <div class="screen" id="inference" data-device="gpu-01 (SSH)" data-branch="feat/batching">
             <p><b>gpu-01</b> <em>~/inference</em></p>
             <p><b>❯</b> python benchmark.py --batch 8</p>
-            <p class="muted">Replaying 1,000 requests… <b>done</b></p>
+            <p class="muted">正在回放 1,000 条请求… <b>完成</b></p>
             <div class="results">
-              <div>Throughput <em>124 req/s</em> <b>↑ 24%</b></div>
+              <div>吞吐量 <em>124 req/s</em> <b>↑ 24%</b></div>
               <div>TTFT p95 <em>186 ms</em> <strong>↑ 38 ms</strong></div>
             </div>
             <p><span class="spark" aria-hidden="true">▁▂▃▃▅▄▃▂▃▅▆▅▄▆▇█▆▄▃▃▅▆▇▅▄▃▂</span></p>
-            <p class="reply"><em>✦ Codex</em> 吞吐量提高了。再看看低流量下的排队时间。</p>
           </div>
-          <div class="screen" id="analysis" data-branch="main" hidden>
+          <div class="screen" id="analysis" data-device="MacBook (本地)" data-branch="main" hidden>
             <p><b>macbook</b> <em>~/analysis</em></p>
             <p><b>❯</b> python compare.py --metric ttft</p>
-            <p class="muted">First token latency · p95</p>
+            <p class="muted">p95 首字延迟</p>
             <div class="results">
-              <div>Queue <em>14 → 56 ms</em> <strong>+42 ms</strong></div>
-              <div>Compute <em>134 → 130 ms</em> <b>−4 ms</b></div>
-              <div>Total <em>148 → 186 ms</em> <strong>+38 ms</strong></div>
+              <div>排队 <em>14 → 56 ms</em> <strong>+42 ms</strong></div>
+              <div>计算 <em>134 → 130 ms</em> <b>−4 ms</b></div>
+              <div>总计 <em>148 → 186 ms</em> <strong>+38 ms</strong></div>
             </div>
             <p class="reply"><b>❯</b> <span class="caret"></span></p>
           </div>
-          <div class="screen" id="load-test" data-branch="bench/replay" hidden>
+          <div class="screen" id="load-test" data-device="gpu-01 (SSH)" data-branch="bench/replay" hidden>
             <p><b>gpu-01</b> <em>~/load-test</em></p>
             <p><b>❯</b> ./replay --traffic sparse</p>
-            <p class="muted">Replaying trace · batch size 8</p>
+            <p class="muted">正在回放 · 批大小 8</p>
             <div class="results">
-              <div>Requests <em>720 / 1,000</em></div>
+              <div>请求数 <em>720 / 1,000</em></div>
               <div>TTFT p95 <em>213 ms</em></div>
-              <div>Errors <b>0</b></div>
+              <div>错误 <b>0</b></div>
             </div>
             <p><em>█████████████░░░░░</em> 72%</p>
           </div>
-          <div class="screen" id="auth-api" data-branch="fix/auth-timeout" hidden>
+          <div class="screen" id="auth-api" data-device="MacBook (本地)" data-branch="fix/auth-timeout" hidden>
             <p><b>macbook</b> <em>~/auth-api</em></p>
             <p><b>❯</b> npm test -- auth</p>
-            <p class="muted">Running auth.test.ts</p>
-            <p class="reply"><b>✓</b> refresh token</p>
-            <p><b>✓</b> retry after timeout</p>
-            <p class="reply"><b>2 passed</b> in 0.42s</p>
+            <p class="muted">正在运行 auth.test.ts</p>
+            <p class="reply"><b>✓</b> 刷新令牌</p>
+            <p><b>✓</b> 超时后重试</p>
+            <p class="reply"><b>通过 2 项</b> · 0.42 秒</p>
             <p><b>❯</b> <span class="caret"></span></p>
           </div>
-        </section>
-        <section class="doc" aria-label="线程共享文档">
-          <div class="bar"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#doc"/></svg>文档</div>
-          <div id="ttft-doc">
-            <h2>缩短首字等待时间</h2>
-            <p>吞吐上去了。上次那张图没算排队时间，先别拿它下结论。</p>
-            <h3>待办</h3>
-            <ul>
-              <li class="done">回放同一批请求</li>
-              <li>看看凌晨请求少的时候会不会等得更久</li>
-            </ul>
+              </section>
+              <section id="workspace-browser" role="tabpanel" aria-labelledby="workspace-browser-tab" tabindex="0" hidden>
+                <div class="demo-address">http://localhost:8080/metrics</div>
+                <div class="demo-report">
+                  <h3>推理服务面板</h3>
+                  <p>服务运行在 gpu-01，通过 SSH 端口转发在本地查看。</p>
+                  <dl><div><dt>吞吐量</dt><dd>124 req/s</dd></div><div><dt>p95 首字延迟</dt><dd>186 ms</dd></div></dl>
+                </div>
+              </section>
+              <section id="workspace-codex" role="tabpanel" aria-labelledby="workspace-codex-tab" tabindex="0" hidden>
+                <div class="screen agent-screen">
+                  <p><b>Codex</b> <em>gpu-01 · ~/inference</em></p>
+                  <p class="reply"><b>❯</b> 吞吐量提高了，为什么首字等待时间反而变长？</p>
+                  <p class="reply">低流量下，排队时间从 14 ms 升到 56 ms，计算用时缩短了 4 ms。单独测量排队时间，再试试给凑批设一个等待上限。</p>
+                  <p class="reply"><b>❯</b> <span class="caret"></span></p>
+                </div>
+              </section>
+              <section id="workspace-new-codex" role="tabpanel" aria-labelledby="workspace-new-codex-tab" tabindex="0" hidden>
+                <div class="screen agent-screen">
+                  <p><b>Codex</b> <em>gpu-01 · ~/inference</em></p>
+                  <p class="reply muted">通过工作区的「＋」启动。会话从 gpu-01 上的 ~/inference 开始。</p>
+                  <p class="reply"><b>❯</b> <span class="caret"></span></p>
+                </div>
+              </section>
+              <section id="workspace-preview" role="tabpanel" aria-labelledby="workspace-preview-tab" tabindex="0" hidden>
+                <div class="demo-address">~/inference/queue-report.html</div>
+                <div class="demo-report">
+                  <h3>排队时间报告</h3>
+                  <p>相同流量记录下的 p95 排队时间</p>
+                  <dl><div><dt>基线</dt><dd>14 ms</dd></div><div><dt>批大小 8</dt><dd>56 ms</dd></div></dl>
+                </div>
+              </section>
+            </section>
+            <section class="doc" id="demo-doc" aria-labelledby="doc-title">
+              <div class="demo-titlebar">
+                <svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#doc"/></svg><h2 id="doc-title" tabindex="-1">缩短首字等待时间</h2>
+                <button class="demo-icon" type="button" data-action="finish" title="结束工作线程" aria-label="结束工作线程" hidden disabled><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#check"/></svg></button>
+              </div>
+              <div class="demo-banner" id="plan-status" hidden><strong>已计划 · 等待中</strong><p>首字延迟实验完成后，可手动启动这条线程。</p></div>
+              <details class="demo-banner" id="finish-record" hidden><summary>已结束：已完成</summary><p id="finish-note-result">刷新令牌超时后，登录请求会重试一次。两项回归测试均已通过。</p></details>
+              <div class="demo-toolbar">
+                <div class="demo-tabs" role="tablist" aria-label="线程视图"><button type="button" role="tab" id="doc-document-tab" aria-controls="doc-document" aria-selected="true" tabindex="0" disabled>文档</button><button type="button" role="tab" id="doc-agent-tab" aria-controls="doc-agent" aria-selected="false" tabindex="-1" disabled>Agent</button><button type="button" role="tab" id="doc-todos-tab" aria-controls="doc-todos" aria-selected="false" tabindex="-1" disabled>待办</button></div>
+                <details class="demo-menu" id="doc-menu">
+                  <summary class="demo-icon" aria-label="更多线程视图" title="更多线程视图"><span id="doc-extra-label" hidden></span><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#more"/></svg></summary>
+                  <div><button type="button" data-doc-view="changes" aria-pressed="false" disabled>变更</button><button type="button" data-doc-view="codex" aria-pressed="false" disabled>Codex</button></div>
+                </details>
+              </div>
+            <section class="doc-panel" id="doc-document" role="tabpanel" aria-labelledby="doc-document-tab" tabindex="0">
+              <div data-for-thread="ttft">
+                <h3>测量首字输出前的等待时间</h3>
+                <p>吞吐量提高了 24%，但 p95 首字延迟增加了 38 ms。上次的图表漏掉了排队时间。</p>
+                <p>用低流量回放同一批请求，测量计算开始前的等待时间。</p>
+                <button type="button" class="demo-link" data-thread="batching" disabled>后续线程 · 限制凑批等待时间 <svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#arrow"/></svg></button>
+              </div>
+              <div data-for-thread="auth" hidden>
+                <h3>修复登录超时</h3>
+                <p>如果刷新令牌时登录请求超时，就重试一次。在本地验证修复时，让 gpu-01 上的压测继续跑。</p>
+              </div>
+              <div data-for-thread="batching" hidden>
+                <h3>限制凑批等待时间</h3>
+                <p>首字延迟实验完成后，试用 20 ms 的凑批等待上限，用同一份流量记录比较首字延迟和吞吐量。</p>
+              </div>
+            </section>
+            <section class="doc-panel" id="doc-agent" role="tabpanel" aria-labelledby="doc-agent-tab" tabindex="0" hidden>
+              <div data-for-thread="ttft">
+                <div class="agent-question">吞吐量提高了，为什么首字等待时间反而变长？</div>
+                <p class="agent-name"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#agent"/></svg> Agent</p>
+                <p>低流量下，排队时间从 14 ms 升到 56 ms，计算用时缩短了 4 ms。单独测量排队时间，再试试给凑批设一个等待上限。</p>
+                <button type="button" class="demo-link" data-thread="batching" disabled>查看已计划的线程 <svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#arrow"/></svg></button>
+              </div>
+              <p data-for-thread="auth" hidden>这条线程还没有 Agent 对话。</p>
+              <p data-for-thread="batching" hidden>这条线程还没有 Agent 对话。</p>
+            </section>
+            <section class="doc-panel" id="doc-todos" role="tabpanel" aria-labelledby="doc-todos-tab" tabindex="0" hidden>
+              <ul class="demo-todos" data-for-thread="ttft">
+                <li><label><input type="checkbox" disabled> <span>单独测量排队时间</span></label></li>
+                <li><label><input type="checkbox" disabled> <span>验证低流量时的影响</span></label></li>
+              </ul>
+              <ul class="demo-todos" data-for-thread="auth" hidden>
+                <li><label><input type="checkbox" disabled> <span>验证慢速网络</span></label></li>
+              </ul>
+              <ul class="demo-todos" data-for-thread="batching" hidden>
+                <li><label><input type="checkbox" disabled> <span>与上一轮压测对比</span></label></li>
+              </ul>
+            </section>
+            <section class="doc-panel" id="doc-changes" role="region" aria-label="变更" tabindex="0" hidden>
+              <div data-for-thread="auth" hidden>
+                <div class="demo-card">
+                  <h3>auth-api <small>MacBook · fix/auth-timeout</small></h3>
+                  <p data-before-finish>与 main 对比</p>
+                  <p data-after-finish hidden>结束时已保存</p>
+                  <details><summary>1 条提交</summary><p><code>1a7e9f3</code> 刷新超时后重试登录</p></details>
+                </div>
+              </div>
+              <p data-for-thread="ttft">压测使用项目目录。登录修复线程会在此显示工作树的提交摘要。</p>
+              <p data-for-thread="batching" hidden>尚未创建工作区。</p>
+            </section>
+            <section class="doc-panel" id="doc-codex" role="region" aria-label="Codex" tabindex="0" hidden>
+              <div data-for-thread="ttft">
+                <h3>今天</h3>
+                <div class="demo-card">
+                  <details><summary>排查排队时间</summary><p>~/inference</p></details>
+                  <p>inference · gpu-01 (SSH)</p>
+                  <button type="button" class="demo-button" data-open-codex disabled><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#terminal"/></svg>继续会话</button>
+                </div>
+              </div>
+              <p data-for-thread="auth" hidden>没有已记录的 Codex 会话。</p>
+              <p data-for-thread="batching" hidden>没有已记录的 Codex 会话。</p>
+            </section>
+            </section>
+            <section class="demo-index" id="demo-index" aria-labelledby="index-title" hidden>
+              <div class="demo-titlebar"><h2 id="index-title" tabindex="-1">全部线程</h2></div>
+              <ul>
+                <li><button type="button" data-thread="ttft" disabled>缩短首字等待时间<small>进行中</small></button></li>
+                <li><button type="button" data-thread="auth" disabled>修复登录超时<small id="auth-status" data-finished="已结束">进行中</small></button></li>
+                <li><button type="button" data-thread="batching" disabled>限制凑批等待时间<small>已计划</small></button></li>
+              </ul>
+            </section>
           </div>
-          <div id="auth-doc" hidden>
-            <h2>修复登录超时</h2>
-            <p>刷新令牌时登录请求可能超时。先试一次重试。</p>
-            <h3>待办</h3>
-            <ul>
-              <li class="done">补一条回归测试</li>
-              <li>模拟慢速网络验证</li>
-            </ul>
-          </div>
-        </section>
+        </div>
+        <dialog class="demo-dialog" id="files-dialog" aria-labelledby="files-title">
+          <form method="dialog">
+            <h2 id="files-title">文件…</h2>
+            <p>gpu-01 (SSH) · ~/inference</p>
+            <div class="demo-card"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#doc"/></svg> queue-report.html</div>
+            <div class="demo-dialog-actions">
+              <button class="demo-button" value="cancel" autofocus disabled>取消</button>
+              <button class="demo-button confirm" value="preview" disabled>预览</button>
+            </div>
+          </form>
+        </dialog>
+        <dialog class="demo-dialog" id="finish-dialog" aria-labelledby="finish-title">
+          <form method="dialog">
+            <h2 id="finish-title">结束工作线程</h2>
+            <p>修复登录超时 · 已完成</p>
+            <label for="finish-note">备注（可选）</label>
+            <textarea id="finish-note" data-empty="未填写备注。" rows="3" maxlength="240" disabled>刷新令牌超时后，登录请求会重试一次。两项回归测试均已通过。</textarea>
+            <div class="demo-card"><h3>auth-api <small>MacBook · fix/auth-timeout</small></h3><p class="check"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#check"/></svg>工作区检查通过</p><p>删除隔离工作树，将提交摘要保存在「变更」中。</p></div>
+            <div class="demo-dialog-actions">
+              <button class="demo-button" value="cancel" autofocus disabled>返回</button>
+              <button class="demo-button confirm" value="finish" disabled>结束线程</button>
+            </div>
+          </form>
+        </dialog>
       </div>
-      <figcaption><span>演示 · 示例数据</span><span id="hint" hidden><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#cursor"/></svg>试着切换工作区，看看什么留了下来。</span></figcaption>
+      <figcaption><span>交互演示 · 示例数据</span><span id="hint" hidden><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#cursor"/></svg>试试切换工作区、打开 Agent，或结束登录修复后查看提交记录。</span></figcaption>
     </figure>
 
     <section id="why" class="wrap">
@@ -162,7 +319,7 @@
       <article>
         <div>
           <h2>一个目标，多个工作区。</h2>
-          <p>怎么让用户更快看到第一个字？围绕这个问题建一条工作线程。通过 SSH 在 GPU 机器上运行推理服务和压测工具，在 Mac 上分析结果。每个工作区都有自己的终端和浏览器标签页。</p>
+          <p>怎么让用户更快看到第一个字？围绕这个问题建一条工作线程。通过 SSH 在 GPU 机器上运行推理服务和压测工具，在本机分析结果。每个工作区都有自己的终端和浏览器标签页，可以通过 SSH 转发打开远程指标面板，也能直接预览压测生成的 HTML 报告。</p>
         </div>
         <div class="snippet tree">
           <b><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#thread"/></svg>缩短首字等待时间</b>
@@ -176,7 +333,7 @@
       <article>
         <div>
           <h2>给下次切回来的自己，留一句话。</h2>
-          <p>在终端旁边写 Markdown 和待办，切到同一线程的另一个工作区也能看见。点开 Activity，回到正在运行的程序。开启 Codex 会话记录后，在线程活跃、原工作区就绪时，就能回到当时的机器和目录，接着聊。</p>
+          <p>在终端旁边写 Markdown 和待办，切到同一线程的另一个工作区也能看见。点开 Activity，回到正在运行的程序。用线程的 Agent 梳理数据、计划下一步。在工作区的「＋」菜单里启动已配置的终端 Agent。开启 Codex 会话记录后，在线程活跃、原工作区就绪时，也能回到当时的机器和目录继续会话。</p>
         </div>
         <div class="snippet">
           <b># 缩短首字等待时间</b>
@@ -188,7 +345,7 @@
       <article>
         <div>
           <h2>留下你弄明白的事。</h2>
-          <p>临时要修一个 bug？用 Git worktree 另开一个目录，实验可以接着跑。结束线程时，SuperThread 会先检查再清理工作区。以后还能搜索笔记，翻看待办和提交摘要。</p>
+          <p>临时要修一个 bug？用 Git worktree 另开一个目录，实验可以接着跑。结束线程前先检查工作区，清理后仍可在「全部线程」查到文档、待办和提交摘要。要等实验结果再调整凑批策略？把后续线程设为等待前置线程完成。</p>
         </div>
         <div class="snippet">
           <b><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#branch"/></svg>fix/auth-timeout</b>
@@ -206,7 +363,7 @@
         <div>
           <h2>从上次停下的地方，接着往下走。</h2>
           <div class="actions">
-            <a class="action primary" href="https://github.com/intentworks/super-thread/releases"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#download"/></svg>下载 macOS 版</a>
+            <a class="action primary" href="https://github.com/intentworks/super-thread/releases"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#download"/></svg>下载 SuperThread</a>
             <a href="https://github.com/intentworks/super-thread#quick-start">快速开始 ↗</a>
           </div>
           <small><a href="https://github.com/intentworks/super-thread#quick-start">安装说明与 macOS 签名提示</a></small>
@@ -225,6 +382,7 @@ npm run dev</code></pre>
   </main>
   <footer class="wrap">
     <a class="brand" href="#top"><img src="../assets/icon.png" width="36" height="36" alt="">SuperThread</a>
+    <a href="https://github.com/intentworks">IntentWorks</a>
     <a href="https://github.com/intentworks/super-thread">GitHub</a>
     <a href="https://github.com/intentworks/super-thread/releases">版本发布</a>
     <a href="https://github.com/intentworks/super-thread/blob/main/docs/product.md">产品指南</a>
