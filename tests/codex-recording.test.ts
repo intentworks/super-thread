@@ -1,3 +1,4 @@
+import { ContextTransfer } from "../src/main/application/context-transfer";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { execFile } from "node:child_process";
@@ -389,16 +390,19 @@ test("live Codex attachments follow the current invocation and terminal, indepen
 });
 
 test("native titles rename and clear independently of prompt summaries and survive reload", async () => {
-  const { service, store, live, path } = await setup();
+  const { service, store, live, path, terminals } = await setup();
   await service.setDeviceCodexRecording({ deviceId: "local", enabled: true });
   await store.update((draft) => { draft.sessions[0]!.status = "running"; });
   live.add("terminal-a");
   const start: CodexRecordingEvent = { ...event, terminalId: "terminal-a", runId: "ab".repeat(16) };
   await service.recordCodexSession(start);
   await service.recordCodexSession({ ...start, event: "UserPromptSubmit", title: "Original prompt summary" });
+  Object.assign(terminals, { inspectPrograms: async () => [{ sessionId: "terminal-a", programs: ["node", "codex"] }] });
+  const close = async () => (await service.inspectTerminalPrograms(["terminal-a"])).running;
+  assert.deepEqual(await close(), ["Codex · Original prompt summary"]);
   const title = "完整会话标题🚀".repeat(100);
   await service.recordCodexSession({ ...start, event: "SessionTitle", title });
-  assert.equal(service.snapshot().runningCodexSessions?.[0]?.sessionTitle, title);
+  assert.deepEqual(await close(), [`Codex · ${title}`]);
   assert.equal(service.snapshot().runningCodexSessions?.[0]?.title, "Original prompt summary");
   assert.equal((await new JsonStore(path).load()).workThreads[0]?.codexSessions?.[0]?.sessionTitle, title);
   await service.recordCodexSession({ ...start, event: "SessionTitle", title: "Renamed" });
@@ -419,4 +423,52 @@ test("legacy metadata and exited shells never invent a running Codex session", a
   await service.recordCodexSession({ ...event, terminalId: "terminal-a", runId: "ab".repeat(16) });
   assert.deepEqual(service.snapshot().runningCodexSessions, []);
   assert.equal(service.snapshot().workThreads[0]?.codexSessions?.length, 1);
+});
+
+test("a preview authorizes one bracketed paste only to the same idle Codex invocation", async () => {
+  const { service, store, live } = await setup();
+  await service.setDeviceCodexRecording({ deviceId: "local", enabled: true });
+  await store.update(d => { d.sessions[0]!.status = "running"; });
+  live.add("terminal-a");
+  const base = { ...event, terminalId:"terminal-a", runId:"ab".repeat(16) };
+  await service.recordCodexSession(base);
+  const send = (state: NonNullable<CodexRecordingEvent["activity"]>["state"], turnId?: string) =>
+    service.recordCodexSession({ ...base, event:"Activity", activity:{state,turnId} });
+  const current = () => service.snapshot().runningCodexSessions?.[0];
+  const writes: string[] = [];
+  const transfer = new ContextTransfer(() => service.snapshot(), { preparePaste: () => text => writes.push(text) });
+  const prepare = () => {
+    const {terminalId,runId,codexSessionId,idleVersion} = current()!;
+    return transfer.request({action:"prepare",target:{terminalId,runId,codexSessionId,version:idleVersion}});
+  };
+  const paste = (token: unknown, text = "Notes\n中文", bracketedPaste = true) =>
+    transfer.request({action:"paste",token,text,bracketedPaste});
+  await send("working","1");
+  assert.throws(prepare);
+  await send("approval","1");
+  assert.throws(prepare);
+  await send("completed","1");
+  assert.throws(prepare, "A completed turn alone does not authorize paste");
+  await send("idle");
+  const token = prepare();
+  const idleVersion = current()!.idleVersion;
+  await send("completed","1");
+  assert.equal(current()!.idleVersion, idleVersion, "A delayed outcome leaves confirmed idle intact");
+  await send("idle");
+  assert.equal(current()!.idleVersion, idleVersion, "Duplicate idle events preserve the preview");
+  for (const invalid of [" ", "a\rb", "\x1b[201~", "x".repeat(16385)]) assert.throws(() => paste(token, invalid));
+  assert.throws(() => paste(token,"test",false));
+  await send("working","2"); await send("idle");
+  assert.throws(() => paste(token));
+  const cancelled = prepare();
+  transfer.request({action:"cancel",token:cancelled});
+  assert.throws(() => paste(cancelled));
+  const valid = prepare();
+  paste(valid);
+  assert.throws(() => paste(valid));
+  const stale = prepare();
+  await service.recordCodexSession({...base,event:"SessionStart",id:"fork"});
+  await send("idle");
+  assert.throws(() => paste(stale));
+  assert.deepEqual(writes,["\x1b[200~Notes\r中文\x1b[201~"]);
 });

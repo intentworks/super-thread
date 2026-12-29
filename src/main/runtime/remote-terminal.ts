@@ -1,3 +1,4 @@
+import type { GitTrackingEnvironment } from "./git-commit-tracking";
 import { quoteShellArgument } from "./login-shell";
 import type { SuperThreadMcpTerminal } from "./superthread-mcp";
 
@@ -17,6 +18,7 @@ interface RemoteTerminalStart {
   document?: SuperThreadMcpTerminal;
   resumeId?: string;
   command?: string;
+  gitEnvironment?: GitTrackingEnvironment;
 }
 
 export function remoteTerminalStart(nonce: string, config: RemoteTerminalStart): string {

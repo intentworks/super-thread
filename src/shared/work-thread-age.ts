@@ -1,7 +1,7 @@
 import type { AppSettings, WorkThread } from "./domain";
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
-type TimedThread = Pick<WorkThread, "createdAt" | "status" | "elapsedMs" | "activeSince" | "timingUnknown">;
+type TimedThread = Pick<WorkThread, "createdAt" | "status" | "elapsedMs" | "activeSince" | "timingUnknown" | "ongoing">;
 
 /** Natural time spent Active, independent of process activity and renderer lifetime. */
 export function workThreadElapsedMs(thread: TimedThread, now: number): number | null {
@@ -34,7 +34,7 @@ export function workThreadAge(thread: TimedThread, settings: AppSettings, now: n
   if (thread.status !== "active" || elapsed === null) return null;
   return {
     days: Math.floor(elapsed / DAY_MS),
-    level: elapsed >= settings.workThreadStrongReminderDays * DAY_MS ? "strong"
+    level: thread.ongoing ? "normal" : elapsed >= settings.workThreadStrongReminderDays * DAY_MS ? "strong"
       : elapsed >= settings.workThreadReminderDays * DAY_MS ? "reminder" : "normal"
   };
 }

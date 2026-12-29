@@ -43,6 +43,8 @@ export class DocumentAutosave {
       : { content: version.content, status: "saved" };
   }
 
+  get revision(): number { return this.committed.revision; }
+
   getSnapshot = (): DocumentState => this.state;
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -203,4 +205,11 @@ export function useDocumentAutosaveLifecycle(threads?: readonly WorkThread[]): v
       flush();
     };
   }, []);
+}
+
+export async function flushDocuments() {
+  const open = [...documents.values()];
+  await Promise.all(open.map(document => document.flush()));
+  if (open.some(document => document.getSnapshot().status !== "saved"))
+    throw Error("Resolve document conflicts or retry failed saves before switching.");
 }

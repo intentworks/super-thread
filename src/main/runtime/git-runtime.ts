@@ -1,3 +1,4 @@
+import type { WeeklyCommit, WeeklyCommitHistory } from "../../shared/weekly-review";
 import os from "node:os";
 import { lstat, realpath } from "node:fs/promises";
 import { basename, join, posix } from "node:path";
@@ -9,6 +10,19 @@ import { DirectoryRuntime } from "./directory-runtime";
 import { SubmoduleChanges } from "./submodule-changes";
 import { comparisonKey, type RepositoryCommits, type SubmoduleChange, type WorkspaceChangeInspection, type WorkspaceDeletionRecovery, type WorkspaceGitBaseline } from "../../shared/workspace-changes";
 import { normalizeWindowsPath } from "./windows-paths";
+
+const commitLogOptions = ["--no-color", "--no-decorate", "--no-show-signature", "--no-notes", "--encoding=UTF-8", "--format=%H%x00%s%x00%cI", "-z"];
+
+function parseCommitLog(stdout: string): WeeklyCommit[] {
+  const fields = stdout.split("\0");
+  if (fields.at(-1) === "") fields.pop();
+  if (fields.length % 3) throw new Error("Incomplete commit history output");
+  const commits: WeeklyCommit[] = [];
+  for (let i = 0; i < fields.length; i += 3) {
+    commits.push({ hash: fields[i]!, subject: fields[i + 1]!, committedAt: fields[i + 2]! });
+  }
+  return commits;
+}
 
 interface RefreshedBase { commit: string; ref?: string; warning?: string; }
 
@@ -288,15 +302,40 @@ ln -s "$source_path" "$target_path"
     return previous === comparisonKey(repository) ? null : repository;
   }
 
+  async weeklyCommits(workspacePath: string, start: number, end: number, baseBranch?: string, baseline?: WorkspaceGitBaseline): Promise<WeeklyCommitHistory> {
+    const [branchName, head] = await Promise.all([
+      this.git(workspacePath, ["branch", "--show-current"], 15_000),
+      this.workspaceHead(workspacePath)
+    ]);
+    const branch = branchName || "Detached HEAD";
+    if (!head) return { branch, commits: [], truncated: false };
+    let range = head;
+    const authorFilter: string[] = [];
+    if (baseBranch !== undefined) {
+      if (!baseline?.unborn) {
+        const base = baseline?.commit || await this.git(workspacePath, ["merge-base", "--", baseBranch, head], 15_000);
+        range = `${base}..${head}`;
+      }
+    } else {
+      const email = await this.git(workspacePath, ["config", "--get", "user.email"], 15_000).catch((error: unknown) => {
+        if (error instanceof Error && error.message === "git exited with 1") return "";
+        throw error;
+      });
+      if (!email) throw new Error("Set Git user.email in this repository to see your authored commits.");
+      authorFilter.push("--fixed-strings", `--author=<${email}>`);
+    }
+    const limit = 250;
+    const { stdout } = await this.runner.run("git", ["-C", workspacePath, "log",
+      ...commitLogOptions, `--max-count=${limit + 1}`, `--since-as-filter=@${Math.ceil(start / 1000)}`,
+      `--until=@${Math.ceil(end / 1000) - 1}`, ...authorFilter, range, "--"], { preserveOutput: true, timeoutMs: 15_000 });
+    const commits = parseCommitLog(stdout);
+    return { branch, commits: commits.slice(0, limit), truncated: commits.length > limit };
+  }
+
   private async readCommitRange(workspacePath: string, range: string): Promise<RepositoryCommits["commits"]> {
     try {
-      const { stdout } = await this.runner.run("git", ["-C", workspacePath, "log", "--no-color", "--no-decorate", "--no-show-signature", "--no-notes", "--encoding=UTF-8", "--format=%H%x00%s", "-z", range, "--"], { preserveOutput: true });
-      const fields = stdout.split("\0");
-      if (fields.at(-1) === "") fields.pop();
-      if (fields.length % 2) throw new Error("Incomplete commit history output");
-      const commits: RepositoryCommits["commits"] = [];
-      for (let i = 0; i < fields.length; i += 2) commits.push({ hash: fields[i]!, subject: fields[i + 1]! });
-      return commits;
+      const { stdout } = await this.runner.run("git", ["-C", workspacePath, "log", ...commitLogOptions, range, "--"], { preserveOutput: true });
+      return parseCommitLog(stdout);
     } catch (error) {
       throw new Error(`Could not collect repository commits: ${error instanceof Error ? error.message : String(error)}`);
     }

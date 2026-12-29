@@ -19,7 +19,7 @@ export function useWorkThreadCreationLifecycle(): void {
       store.setWorkThreadCreation(creation);
       if (!creation) return;
       if (creation.status === "paused" && (store.workThreadCreation?.operationId !== creation.operationId || store.workThreadCreation.status !== "paused")) toast.error(`${creation.name}: ${creation.error ?? "Workspace creation paused"}`);
-      if (!store.workThreadDraft) store.setWorkThreadDraft({ operationId: creation.operationId, name: creation.name, content: creation.content, workspaces: creation.workspaces, step: 2 });
+      if (!store.workThreadDraft) store.setWorkThreadDraft({ operationId: creation.operationId, name: creation.name, content: creation.content, ongoing: creation.ongoing, workspaces: creation.workspaces, step: 2 });
       if (creation.status !== "completed" || notified.has(creation.operationId)) return;
       notified.add(creation.operationId);
       void client.invalidateQueries({ queryKey: ["snapshot"] });

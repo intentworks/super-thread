@@ -1,290 +1,600 @@
-import { createPortal } from "react-dom";
-import { AgentRelations } from "./AgentRelations";
-import { AgentPreferences } from "./AgentPreferences";
-import { ChatList } from "./AgentChatList";
-import { createContext, lazy, Suspense, useEffect, useRef, useState } from "react";
-import { Info, Link2, MessageCircle, Plus, SlidersHorizontal, Sparkles } from "lucide-react";
-import type { AgentProgress, AgentState } from "@/shared/contract";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Sparkles, X } from "lucide-react";
+import type { AssistantInput, AssistantView, GenerationDetails, Memory } from "@/shared/assistant";
 import type { AppSnapshot, WorkThread } from "@/shared/domain";
 import { useWorkbenchStore } from "../../../state/workbench-store";
-import { SidebarReopenButton } from "../../../workbench/WorkbenchFrame";
+import { chatDateLabel } from "../agent-chat-dates";
+import { Modal } from "./Modal";
+import { TipPanel, notifyFeedback } from "./TipFeedback";
 import "./personal-agent.css";
-
-const AgentMessages = lazy(() => import("./AgentMessages").then(m => ({default:m.AgentMessages})));
-const PlanMarkdown = lazy(() => import("./AgentMessages").then(m => ({default:m.PlanMarkdown})));
-
-type Request = Parameters<typeof window.desktop.personalAgent>[0];
-
-export function AgentButton() {
-  const show = useWorkbenchStore(state => state.showPersonalAgent);
-  const selected = useWorkbenchStore(state => state.scope.type === "personal-agent");
-  return <div className="sidebar-agent no-drag">
-    <button type="button" className={selected ? "scope-row selected" : "scope-row"}
-      aria-label="Personal Agent" title="Personal Agent" aria-current={selected ? "page" : undefined} onClick={() => show()}>
-      <span><Sparkles size={15}/><em>Personal Agent</em></span>
-    </button>
-    <button type="button" className="icon-button" title="New chat" aria-label="New Personal Agent chat"
-      onClick={() => show(true)}><Plus size={15}/></button>
-  </div>;
+const request = (input: AssistantInput) => window.desktop.assistant(input);
+type Props = { thread: WorkThread; snapshot: AppSnapshot };
+export function useReminder(id: string) {
+  const [data, set] = useState<AssistantView>();
+  useEffect(() => {
+    let active = true;
+    request({ action: "thread", id, operation: "inspect" })
+      .then((v) => {
+        if (active) set(v);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [id]);
+  return { data, set, id };
 }
-
-export interface AgentTarget { node: HTMLElement; actions: HTMLElement; threadId: string }
-export const AgentSlot = createContext<(target?: AgentTarget) => void>(() => {});
-const disclosure = "Codex saves this conversation and receives your preferences and current thread context. It can request work summaries, todos and saved document excerpts across projects.";
-
-export function PersonalAgentPage({ snapshot, global, target }: {
-  snapshot: AppSnapshot; global: boolean; target?: AgentTarget;
+type Notice = ReturnType<typeof useReminder>;
+export function Reminder({
+  reminder: r,
+  open,
+}: {
+  reminder: Notice;
+  open: () => void;
 }) {
-  const focus = global ? undefined : target?.threadId;
-  const active = global || !!target;
-  const newChat = useWorkbenchStore(s => s.newAgentChatRequested);
-  const collapsed = useWorkbenchStore(s => s.chatListCollapsed);
-  const toggle = useWorkbenchStore(s => s.toggleChatList);
-  const [state,setState] = useState<AgentState>();
-  const [loaded,setLoaded] = useState<string>();
-  const scope = focus ?? "";
-  const drafts = useRef(new Map<string, string>());
-  const composer = useRef<HTMLTextAreaElement>(null);
-  const [info,setInfo] = useState(false);
-  const [draft,setDraft] = useState("");
-  const [relations,setRelations] = useState(false);
-  const relationsButton = useRef<HTMLButtonElement>(null);
-  const [preferences,setPreferences] = useState(false);
-  const preferencesButton = useRef<HTMLButtonElement>(null);
-  const [error,setError] = useState("");
-  const [pending,setPending] = useState<Request["action"]>();
-  const [includeTodos, setIncludeTodos] = useState(false);
-  const [keys,setKeys] = useState<string[]>([]);
-  const [partial, setPartial] = useState<AgentProgress>({answer:"", phase:"preparing"});
-  const latest = state?.turns.at(-1);
-
-  async function run(request: Request) {
-    setError("");
-    setPending(request.action);
-    if (request.action === "send") setPartial({answer:"", phase:"preparing"});
-    try {
-      const scoped = request.action === "open" || request.action === "apply" || request.action === "applyThreadChange" || request.action === "send";
-      const result = await window.desktop.personalAgent(scoped ? {...request, threadId:focus} : request,
-        request.action === "send" ? setPartial : undefined);
-      if (result.chatId !== state?.chatId) {
-        const oldKey = state?.chatId;
-        if (oldKey) drafts.current.set(oldKey, draft);
-        setDraft(result.chatId ? drafts.current.get(result.chatId) ?? "" : "");
-        setInfo(false);
-        setRelations(false);
-      }
-      if (request.action === "delete") drafts.current.delete(request.id);
-      setLoaded(scope);
-      setState(result);
-      if (request.action === "send") setDraft("");
-      if (request.action === "send" || result.chatId !== state?.chatId) {
-        setIncludeTodos(false);
-        setKeys(result.turns.at(-1)?.plan?.threads.map(t => t.key) ?? []);
-      }
-      return true;
-    } catch (e) {
-      const message = String(e).split("Error: ").pop()!;
-      setError(message);
-      if (request.action === "open" || loaded !== scope || /CLI not found|Unrecognized Codex/.test(message)) {
-        setLoaded(scope);
-        setState(undefined);
-      }
-      return false;
-    } finally { setPending(undefined); }
-  }
+  const { id, data } = r;
   useEffect(() => {
-    if (!active || pending) return;
-    if (global && newChat) {
-      useWorkbenchStore.setState({newAgentChatRequested: false});
-      void run({action:"reset"});
-    } else if (loaded !== scope) void run({action:"open"});
-  }, [active, global, newChat, pending, loaded, scope]);
-  useEffect(() => {
-    if (!active || !state || loaded !== scope) return;
-    if (!pending && !preferences && !relations) composer.current?.focus({preventScroll:true});
-  }, [active, state, pending, loaded, scope]);
-
-  if (!active) return null;
-  const draftTitle = (text?: string) => text?.trim() ? "Draft · " + text.trim().slice(0,60) : "Untitled";
-  const names = new Map(snapshot.workThreads.map(thread => [thread.id, thread.name]));
-  const chats = (state?.chats ?? []).map(({ id, title, threadId, updated }) => ({
-    threadName: threadId ? names.get(threadId) ?? "Deleted thread" : undefined,
-    id, updated, title: title || draftTitle(id === state?.chatId ? draft : drafts.current.get(id))
-  }));
-  const currentThread = chats.find(chat => chat.id === state?.chatId)?.threadName;
-  const relatedButton = <button ref={relationsButton} type="button" className="icon-button no-drag"
-    aria-label="Related items" title="Related items" aria-haspopup="dialog"
-    disabled={!state || loaded !== scope || !!pending} onClick={() => setRelations(true)}>
-    <Link2 size={16} aria-hidden="true"/>
-  </button>;
-  const conversation = loaded !== scope ? <div className="creation-note" role="status">
-    {pending === "send" ? <>Waiting for the current reply… <button type="button" className="button"
-      onClick={() => void window.desktop.personalAgent({action:"cancel"})}>Stop</button></> : "Opening conversation…"}
-  </div> : (
-      <div className="agent-conversation">
-        {relations && state && <AgentRelations key={state.chatId} references={state.references ?? []} snapshot={snapshot}
-          onClose={() => setRelations(false)} onCloseAutoFocus={event => {
-            event.preventDefault();
-            relationsButton.current?.focus();
-          }}/>}
-        {!state && <div className="agent-scroll"><div className="agent-chat">
-          {pending ? <p role="status">Checking Codex…</p> : <>
-            <p role="alert">{error}</p>
-            <div className="agent-actions">
-              <button type="button" className="button" onClick={() => void window.desktop.personalAgent({action:"installHelp"})}>Installation guide</button>
-              <button type="button" className="button primary" onClick={() => void run({action:"open"})}>Check again</button>
-            </div>
-          </>}
-        </div></div>}
-        {state && <Suspense fallback={<small role="status">Loading conversation…</small>}><AgentMessages key={state.chatId} turns={state.turns}
-          streaming={pending === "send" ? {question:draft.trim(), ...partial} : undefined}
-          onSend={async text => { if (!pending && text.trim()) await run({action:"send",text}); }}
-          before={<>
-            {!latest && !pending && focus && <p className="creation-note">Discuss this thread’s goal, progress or next steps.</p>}
-            {!latest && !pending && !focus && <div className="agent-welcome">
-              <Sparkles size={24} aria-hidden="true"/><h2>What would you like to work through?</h2>
-              {["Help me choose my next step", "Find blockers and open questions", "Break down a goal into threads"].map(label =>
-                <button className="button" key={label} type="button" disabled={!!pending} onClick={() => { setDraft(label); composer.current?.focus(); }}>{label}</button>)}
-            </div>}
-          </>}
-          plan={turn => <>
-              {turn.threadChange && <section className="agent-plan no-drag" aria-label="Work thread change">
-                <h3>{turn.threadChange.kind === "delete" ? "Delete" : "Update"} {turn.threadChange.threadName}</h3>
-                {turn.threadChange.kind === "delete" ? <>
-                  <p>Deletes this thread, its document, and its todos permanently.</p>
-                  {turn.threadChange.successors.length > 0 && <p>Can start independently after deletion: {turn.threadChange.successors.map(next => next.name).join(", ")}.</p>}
-                </> : <>
-                  {turn.threadChange.name && <p>New name: {turn.threadChange.name}</p>}
-                  {turn.threadChange.edit && <article>
-                    {turn.threadChange.edit.kind === "replace" && <>
-                      <h4>Replace</h4><PlanMarkdown text={turn.threadChange.edit.original} />
-                    </>}
-                    <h4>{turn.threadChange.edit.kind === "replace" ? "With" : "Append to Doc"}</h4>
-                    <PlanMarkdown text={turn.threadChange.edit.markdown} />
-                  </article>}
-                </>}
-                {turn.threadChangeApplied ? <small>{turn.threadChange.kind === "delete" ? "Deleted" : "Updated"}</small>
-                  : turn.id === latest?.id && <footer className="agent-plan-actions">
-                    <button type="button" className={turn.threadChange.kind === "delete" ? "button danger-button" : "button primary"}
-                      disabled={!!pending} onClick={() => void run({ action: "applyThreadChange", id: turn.id })}>
-                      {turn.threadChange.kind === "delete" ? "Delete work thread" : "Apply update"}
-                    </button>
-                  </footer>}
-              </section>}
-              {turn.created ? <small>Created · {turn.created.join(", ")}</small> : turn.plan && <section className="agent-plan no-drag" aria-label="Planned Work Threads">
-                <h3>Planned Work Threads</h3>
-                {turn.plan.threads.map(t =>
-                <article key={t.key}>
-                  <label>{turn.id === latest?.id && <input type="checkbox" checked={keys.includes(t.key)} disabled={!!pending}
-                    onChange={e => setKeys(e.target.checked ? [...keys,t.key] : keys.filter(k => k !== t.key))}/>} <strong>{t.name}</strong></label>
-                  {t.predecessor && <small>After {turn.plan?.threads.find(p => p.key === t.predecessor)?.name} · Manual start</small>}
-                  <PlanMarkdown text={t.content}/>
-                  {t.todos.map((todo,i) => <div key={i}>□ {todo.title} {todo.date}</div>)}
-                </article>)}
-                {turn.id === latest?.id && <footer className="agent-plan-actions">
-                  {turn.plan.threads.some(thread => keys.includes(thread.key) && thread.todos.length > 0) &&
-                    <label><input type="checkbox" checked={includeTodos} onChange={event => setIncludeTodos(event.target.checked)} disabled={!!pending} /> Include the proposed todos</label>}
-                  {turn.plan.threads.some(t => keys.includes(t.key) && t.predecessor && !keys.includes(t.predecessor)) &&
-                    <small role="status">Select the preceding threads as well.</small>}
-                  <button type="button" className="button primary"
-                    disabled={!keys.length || !!pending || turn.plan.threads.some(t => keys.includes(t.key) && t.predecessor && !keys.includes(t.predecessor))}
-                    onClick={() => void run({action:"apply", id:turn.id, keys, includeTodos})}>
-                    {pending === "apply" ? "Creating planned threads…" : `Create ${keys.length} planned ${keys.length === 1 ? "thread" : "threads"}`}
-                  </button>
-                </footer>}
-              </section>}
-          </>}
-          after={<>
-            {latest && focus && !pending && <Capture key={latest.id + focus} answer={latest.answer}
-              target={snapshot.workThreads.find(t => t.id === focus)}
-              onTodo={async title => { if (!await run({action:"captureTodo", chatId:state.chatId!, threadId:focus, title})) throw new Error("Could not save Todo. Try again."); }}/>}
-          </>}
-        /></Suspense>}
-        {state && <form className="agent-compose no-drag"
-        onSubmit={e => {
-          e.preventDefault();
-          if (state && !pending && draft.trim()) void run({action:"send", text:draft});
-        }}
-        >
-          {error && <div role="alert">{error}</div>}
-          <textarea ref={composer} aria-label="Message" placeholder="What are you thinking about?" rows={2} maxLength={16000}
-            value={pending === "send" ? "" : draft} disabled={!!pending} onChange={e => setDraft(e.target.value)}
-            onKeyDown={e => { if (e.metaKey && e.key === "Enter" && !e.nativeEvent.isComposing) e.currentTarget.form?.requestSubmit(); }}/>
-          <div className="agent-actions">
-            <button type="button" className="agent-info" aria-expanded={info} title={disclosure}
-              onClick={() => setInfo(value => !value)}><Info size={13}/>Context</button>
-            {pending === "send" ? <button type="button" className="button" onClick={() => void window.desktop.personalAgent({action:"cancel"})}>Stop</button>
-              : <button className="button primary" disabled={!!pending || !draft.trim()}>Send ⌘↵</button>}
-          </div>
-          {info && <small>{disclosure}</small>}
-        </form>}
-      </div>
+    if (data?.show)
+      void request({ action: "thread", id, operation: "shown" }).catch(
+        () => {},
+      );
+  }, [id, data?.show]);
+  if (!data?.show) return null;
+  return (
+    <div className="brief-notice no-drag">
+      <Sparkles size={14} />
+      <button type="button" onClick={open}>
+        Review {data.day} &amp; see next steps →
+      </button>
+      <button
+        type="button"
+        aria-label="Dismiss"
+        onClick={() =>
+          void request({ action: "thread", id, operation: "dismiss" }).then(
+            () => r.set({ ...data, unread: false, show: false }),
+          )
+        }
+      >
+        <X size={14} />
+      </button>
+    </div>
   );
-  if (!global && target) return <>{createPortal(relatedButton, target.actions)}{createPortal(conversation, target.node)}</>;
-  const label = collapsed ? "Show chats" : "Hide chats";
-  return <main className="work-thread-page agent-page">
-    <header className="work-thread-page-header agent-header drag">
-      <SidebarReopenButton />
-      <h1>Personal Agent</h1>
-      {currentThread && loaded === scope && <span className="agent-binding" title={currentThread}>Work Thread · {currentThread}</span>}
-      <div className="agent-header-actions no-drag">
-        {relatedButton}
-        <button ref={preferencesButton} type="button" className="icon-button agent-preferences-button no-drag"
-          aria-label="Working preferences" title="Working preferences" aria-haspopup="dialog"
-          disabled={!state || loaded !== scope || !!pending} onClick={() => setPreferences(true)}>
-          <SlidersHorizontal size={16} aria-hidden="true"/>
-        </button>
-        <button type="button" className="icon-button no-drag" aria-expanded={!collapsed} aria-label={label} title={label} onClick={toggle}>
-          <MessageCircle size={16} aria-hidden="true"/>
-        </button>
-      </div>
-    </header>
-    {preferences && state && <AgentPreferences instructions={state.instructions} language={state.language} version={state.version}
-      onClose={() => setPreferences(false)} onCloseAutoFocus={event => {
-        event.preventDefault();
-        preferencesButton.current?.focus();
-      }} onSave={async (text, language) => {
-        setPending("preferences");
-        try {
-          const result = await window.desktop.personalAgent({action:"preferences", text, language});
-          setState(current => current && {...current, instructions:result.instructions, language:result.language});
-        } finally { setPending(undefined); }
-      }}/>}
-    <div className="agent-layout">
-      {conversation}
-      {state && loaded === scope && <ChatList collapsed={collapsed} chats={chats} current={state.chatId} busy={!!pending} run={run}/>}
-    </div>
-  </main>;
 }
-
-function Capture({answer, target, onTodo}: {answer:string; target?:WorkThread; onTodo(title:string):Promise<void>}) {
-  const [original] = useState(target);
-  const [text,setText] = useState(answer);
-  const [saving,setSaving] = useState(false);
-  const [message,setMessage] = useState("");
-  if (!target || !original || target.status === "finished") return null;
-  const thread = original;
-  async function save(todo:boolean) {
-    setSaving(true);
-    try {
-      if (todo) await onTodo(text.trim());
-      else {
-        const result = await window.desktop.saveWorkThreadDocument({id:thread.id, baseRevision:thread.documentRevision ?? 0,
-          content:[thread.document, text.trim()].filter(Boolean).join("\n\n")});
-        if (result.status === "conflict") throw new Error("Document changed. Reopen Personal Agent to review the latest version.");
-      }
-      setMessage(todo ? "Todo added" : "Document updated");
-      setText("");
-    } catch (error) { setMessage(String(error)); }
-    finally { setSaving(false); }
+export function WorkspaceReminder(props: Props) {
+  const settingsOpen = useWorkbenchStore((s) => s.settingsOpen);
+  const r = useReminder(props.thread.id),
+    [open, set] = useState(false);
+  return (
+    <>
+      {!open && <Reminder reminder={r} open={() => set(true)} />}
+      {open && !settingsOpen && (
+        <Modal
+          open
+          title="Personal Agent"
+          description={props.thread.name}
+          onClose={() => set(false)}
+          footer={false}
+        >
+          <Briefing key={props.thread.id} {...props} reminder={r} />
+        </Modal>
+      )}
+    </>
+  );
+}
+function Source({
+  m,
+  snapshot,
+  open,
+}: {
+  m: Memory;
+  snapshot: AppSnapshot;
+  open?: () => void;
+}) {
+  const thread = snapshot.workThreads.find((t) => t.id === m.source);
+  return (
+    <small>
+      {m.scope === "project"
+        ? (snapshot.projects.find((p) => p.id === m.project)?.name ?? "Project")
+        : m.scope === "thread"
+          ? "Thread"
+          : "Personal"}{" "}
+      {m.goal &&
+        (m.goal.kind === "question" ? "· Open question " : "· Intention ")}
+      {!m.manual && m.evidence?.length
+        ? "· " + [...new Set(m.evidence.map((e) => e.kind))].join(", ") + " "
+        : ""}
+      · {new Date(m.updated).toLocaleDateString()} ·{" "}
+      <button
+        type="button"
+        disabled={!thread}
+        onClick={
+          open ??
+          (() => useWorkbenchStore.getState().setWorkThreadFilter(m.source))
+        }
+      >
+        {thread?.name ?? "Unavailable"}
+      </button>
+    </small>
+  );
+}
+function GenerationDialog({ details, threadName }: { details?: GenerationDetails; threadName: string }) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  return (
+    <>
+      <button ref={trigger} type="button" className="button" onClick={() => setOpen(true)}>Generation details</button>
+      {open && (
+        <Modal open stacked title="Generation details" description={threadName} onClose={() => setOpen(false)}
+          onCloseAutoFocus={(event) => { event.preventDefault(); trigger.current?.focus(); }} footer={false}>
+          {details ? (
+            <div className="generation-details selectable">
+              <p>{new Date(details.startedAt).toLocaleString()}</p>
+              <h3>Developer instructions</h3><pre>{details.instructions}</pre>
+              <h3>Prompt</h3><pre>{details.prompt}</pre>
+              <h3>Input records</h3><pre>{JSON.stringify(JSON.parse(details.records), null, 2)}</pre>
+              <h3>Working preferences</h3><pre>{JSON.stringify(JSON.parse(details.preferences), null, 2)}</pre>
+              {details.reply !== undefined && <><h3>Model response</h3><pre>{details.reply}</pre></>}
+              <h3>Outcome</h3>
+              {details.error ? <pre>{details.error}</pre> : <p>Suggestions published: {details.published}</p>}
+            </div>
+          ) : <p>This review was saved before generation details were recorded.</p>}
+        </Modal>
+      )}
+    </>
+  );
+}
+export function Briefing({
+  thread,
+  snapshot,
+  reminder: r,
+  onSource,
+}: Props & { reminder: Notice; onSource?: (kind?: string) => void }) {
+  const [view, set] = useState<AssistantView>(),
+    [error, fail] = useState(""),
+    [load, reload] = useState<"open" | "generate">("open"),
+    [retry, again] = useState(0);
+  function refresh(mode: typeof load) {
+    reload(mode);
+    again((n) => n + 1);
   }
-  return <details>
-    <summary>Save to {target.name}…</summary>
-    <textarea rows={4} aria-label="Text to save" value={text} onChange={e=>setText(e.target.value)} disabled={saving}/>
-    <div className="agent-actions">
-      <button className="button" disabled={saving || !text.trim()} type="button" onClick={()=>void save(false)}>Append to Doc</button>
-      <button className="button" disabled={saving || !text.trim() || text.trim().length>500} type="button" onClick={()=>void save(true)}>Add Todo · 500 max</button>
-    </div>
-    <small role="status">{message}</small>
-  </details>;
+  useEffect(() => {
+    let active = true;
+    fail("");
+    set(undefined);
+    request(load === "generate"
+      ? { action: "thread", id: thread.id, operation: "view" }
+      : { action: "thread", id: thread.id, operation: "sync", opening: true })
+      .then((v) => {
+        if (active) {
+          set(v);
+          r.set({ ...v, show: false, unread: false });
+        }
+      })
+      .catch((e) => {
+        if (!active) return;
+        fail(String(e));
+        // Feedback remains available even when the provider is offline.
+        void request({ action: "thread", id: thread.id, operation: "sync" })
+          .then((v) => {
+            if (active) set(v);
+          })
+          .catch(() => {});
+      });
+    return () => {
+      active = false;
+    };
+  }, [thread.id, retry, load]);
+  // While disabled there is no TipPanel listening for preference changes.
+  useEffect(() => {
+    if (view?.enabled !== false) return;
+    return useWorkbenchStore.subscribe((current, previous) => {
+      if (previous.settingsOpen && !current.settingsOpen) refresh("open");
+    });
+  }, [view?.enabled]);
+  const update = useCallback(
+    (next: AssistantView) =>
+      set((previous) => ({
+        ...next,
+        day: previous?.day,
+        followUp:
+          previous?.followUp &&
+          next.feedback?.some(
+            (f) => f.tipId === previous.followUp && f.response === "accepted",
+          )
+            ? previous.followUp
+            : undefined,
+      })),
+    [],
+  );
+  const b = view?.brief;
+  return (
+    <section className="memory-scroll selectable no-drag">
+      <div className="memory-body">
+        {view?.enabled === false ? (
+          <button
+            type="button"
+            className="button"
+            onClick={() => useWorkbenchStore.getState().showPersonalAgent()}
+          >
+            Set up Personal Agent
+          </button>
+        ) : (
+          <>
+            <h2>Last progress{view?.day ? " · " + view.day : ""}</h2>
+            {b ? (
+              <p>{b.progress}</p>
+            ) : (
+              (r.data?.summary ?? []).map((s, i) => <p key={i}>{s}</p>)
+            )}
+            {error ? (
+              <>
+                <p role="alert">{error}</p>
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => refresh(load)}
+                >
+                  Retry
+                </button>
+              </>
+            ) : null}
+            {!view ? (
+              !error && <p role="status">{load === "generate" ? "Generating suggestions…" : "Loading review…"}</p>
+            ) : (
+              <>
+                {!b && !error && (
+                  <>
+                    <p>No saved review for the current context.</p>
+                    <button type="button" className="button" onClick={() => refresh("generate")}>
+                      Generate suggestions
+                    </button>
+                  </>
+                )}
+                {b && <p className="muted">Saved review · reused until the context changes</p>}
+                {(b || view.generation) && <GenerationDialog details={view.generation} threadName={thread.name} />}
+                <TipPanel
+                  key={thread.id}
+                  view={view}
+                  update={update}
+                  thread={thread}
+                  onSource={onSource}
+                  refresh={() => refresh("open")}
+                />
+                {!!b?.related.length && <h2>Related memories</h2>}
+                {b?.related.map((m) => (
+                  <article key={m.id}>
+                    <p>{m.text}</p>
+                    <Source
+                      m={m}
+                      snapshot={snapshot}
+                      open={
+                        onSource && m.source === thread.id
+                          ? () =>
+                              onSource(
+                                m.manual ? undefined : m.evidence?.[0]?.kind,
+                              )
+                          : undefined
+                      }
+                    />
+                  </article>
+                ))}
+              </>
+            )}
+          </>
+        )}
+      </div>
+    </section>
+  );
+}
+export function PersonalAgentSettings({ snapshot, selectedMemory }: { snapshot: AppSnapshot; selectedMemory?: string }) {
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [clearing, confirmClear] = useState(false);
+  const [v, set] = useState<AssistantView>(),
+    [error, fail] = useState(""),
+    [query, search] = useState(""),
+    [scope, filter] = useState("all"),
+    [edit, select] = useState<Memory>(),
+    [text, type] = useState("");
+  const run = async (input: AssistantInput) => {
+    try {
+      fail("");
+      set(await request(input));
+      if (input.action === "change") select(undefined);
+      if (input.action === "clearFeedback") confirmClear(false);
+      if (["change", "settings", "clearFeedback"].includes(input.action))
+        notifyFeedback();
+    } catch (e) {
+      fail(String(e));
+    }
+  };
+  useEffect(() => {
+    void run({ action: "status" });
+  }, []);
+  useEffect(() => {
+    if (v?.busy && !v.history) {
+      const timer = setTimeout(() => void run({ action: "status" }), 2000);
+      return () => clearTimeout(timer);
+    }
+    return undefined;
+  }, [v]);
+  const [opened, markOpened] = useState<string>();
+  useEffect(() => {
+    if (!selectedMemory || opened === selectedMemory || !v?.items) return;
+    const entry = v.items.find((m) => m.id === selectedMemory);
+    markOpened(selectedMemory);
+    if (entry) {
+      setLibraryOpen(true);
+      filter(entry.inactive ? "inactive" : "all");
+      search(entry.text);
+      select(entry);
+      type(entry.text);
+    } else fail("This memory is no longer available.");
+  }, [selectedMemory, opened, v?.items]);
+  const items = (v?.items ?? [])
+    .filter(
+      (m) =>
+        (scope === "inactive"
+          ? m.inactive
+          : !m.inactive && (scope === "all" || scope === m.scope)) &&
+        m.text.toLowerCase().includes(query.toLowerCase()),
+    )
+    .sort((a, b) => b.updated.localeCompare(a.updated));
+  return (
+    <section className="agent-settings selectable">
+      <header>
+        <h3>{v?.history ? "Chat history · Read only" : "Memory"}</h3>
+        <button className="button" onClick={() => void run({ action: v?.history ? "status" : "history" })}>
+          {v?.history ? "Memory" : "Chat history"}
+        </button>
+      </header>
+      <div className="memory-body">
+        {!v && !error ? <p role="status">Loading…</p> : <>
+          {error && <p role="alert">{error}</p>}
+          {v?.history ? (
+            <>
+              {!v.history.length && <p>No saved chats.</p>}
+              {v.history.map((c, i) => (
+                <details key={i}>
+                  <summary>
+                    {c.title} ·{" "}
+                    {v.language === "zh"
+                      ? chatDateLabel(c.updated, new Date())
+                      : new Date(c.updated).toLocaleDateString()}
+                  </summary>
+                  {c.turns.map((t, j) => (
+                    <article key={j}>
+                      <strong>{t.question}</strong>
+                      <p>{t.answer}</p>
+                      {t.plan?.threads.map((p) => (
+                        <p key={p.key}>
+                          {p.name}
+                          {"\n"}
+                          {p.content}
+                        </p>
+                      ))}
+                      {t.threadChange && (
+                        <p>{JSON.stringify(t.threadChange, null, 2)}</p>
+                      )}
+                    </article>
+                  ))}
+                </details>
+              ))}
+            </>
+          ) : (
+            v && (
+              <>
+                <small>
+                  {v.busy
+                    ? "Updating memory…"
+                    : v.enabled
+                      ? "Last update · " + (v.last ?? "Pending")
+                      : "Background analysis is off"}
+                </small>
+                {v.error && <p role="alert">{v.error}</p>}
+                <details key={String(v.enabled)} open={!v.enabled}>
+                  <summary>Working preferences</summary>
+                  <p>
+                    At midnight in the configured time zone or on restart, Codex processes changes to
+                    saved thread documents, todos, commit summaries, archives,
+                    outcomes and session metadata. Initial setup includes past
+                    threads. This uses your Codex allowance. Linked local and
+                    SSH Codex sessions can retrieve relevant memories.
+                  </p>
+                  <form
+                    className="memory-body"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const f = new FormData(e.currentTarget);
+                      void run({
+                        action: "settings",
+                        enabled: f.has("enabled"),
+                        text: String(f.get("text")),
+                        language: f.get("language") === "zh" ? "zh" : "en",
+                      });
+                    }}
+                  >
+                    <label>
+                      <input
+                        name="enabled"
+                        type="checkbox"
+                        defaultChecked={v.enabled}
+                      />{" "}
+                      Enable Personal Agent
+                    </label>
+                    <label>
+                      Response language{" "}
+                      <select name="language" defaultValue={v.language}>
+                        <option value="en">English</option>
+                        <option value="zh">中文</option>
+                      </select>
+                    </label>
+                    <textarea
+                      name="text"
+                      aria-label="Working preferences"
+                      defaultValue={v.text}
+                      maxLength={8000}
+                      placeholder="Working preferences"
+                    />
+                    <div>
+                      <button className="button primary">
+                        Save preferences
+                      </button>
+                    </div>
+                  </form>
+                  {clearing ? (
+                    <div>
+                      <p>
+                        Clear all suggestion feedback, including hidden targets
+                        and reminders? Your Todos and memories will stay
+                        unchanged.
+                      </p>
+                      <div className="tip-actions">
+                        <button
+                          type="button"
+                          onClick={() => confirmClear(false)}
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void run({ action: "clearFeedback" })}
+                        >
+                          Clear feedback
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      className="button"
+                      type="button"
+                      onClick={() => confirmClear(true)}
+                    >
+                      Clear suggestion feedback…
+                    </button>
+                  )}
+                </details>
+                {v.enabled && (
+                  <div>
+                    <button
+                      className="button"
+                      disabled={v.busy}
+                      onClick={() => void run({ action: "retry" })}
+                    >
+                      Update memory
+                    </button>
+                  </div>
+                )}
+                <section className="memory-library">
+                  <button
+                    type="button"
+                    className="memory-library-toggle"
+                    aria-expanded={libraryOpen}
+                    aria-controls="saved-memory-list"
+                    onClick={() => setLibraryOpen(!libraryOpen)}
+                  >
+                    <span aria-hidden="true">{libraryOpen ? "▾" : "▸"}</span>
+                    Saved memories
+                    <small>{(v.items ?? []).filter((m) => !m.inactive).length} active</small>
+                  </button>
+                  <div id="saved-memory-list" hidden={!libraryOpen}>
+                    <div className="memory-search">
+                      <input
+                        type="search"
+                        placeholder="Search memories"
+                        aria-label="Search memories"
+                        value={query}
+                        onChange={(e) => search(e.target.value)}
+                      />
+                      <select
+                        aria-label="Scope"
+                        value={scope}
+                        onChange={(e) => filter(e.target.value)}
+                      >
+                        {["all", "personal", "project", "thread", "inactive"].map(
+                          (s) => (
+                            <option key={s}>{s}</option>
+                          ),
+                        )}
+                      </select>
+                    </div>
+                    {!items.length && <p>{query || scope !== "all" ? "No memories match these filters." : "No active memories yet."}</p>}
+                    {items.map((m) => (
+                      <article key={m.id}>
+                        <Source m={m} snapshot={snapshot} open={() => {
+                          const store = useWorkbenchStore.getState();
+                          store.setWorkThreadFilter(m.source);
+                          store.closeSettings();
+                        }} />
+                        {edit?.id === m.id ? (
+                          <>
+                            <textarea
+                              autoFocus
+                              aria-label="Memory"
+                              maxLength={1500}
+                              value={text}
+                              onChange={(e) => type(e.target.value)}
+                            />
+                            <button
+                              className="button"
+                              disabled={!text.trim()}
+                              onClick={() =>
+                                void run({
+                                  action: "change",
+                                  operation: "edit",
+                                  id: m.id,
+                                  text,
+                                })
+                              }
+                            >
+                              Save
+                            </button>{" "}
+                            <button
+                              className="button"
+                              onClick={() => select(undefined)}
+                            >
+                              Cancel
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <p>{m.text}</p>
+                            <button
+                              className="button"
+                              onClick={() =>
+                                m.inactive
+                                  ? void run({
+                                      action: "change",
+                                      operation: "restore",
+                                      id: m.id,
+                                    })
+                                  : (select(m), type(m.text))
+                              }
+                            >
+                              {m.inactive ? "Restore" : "Edit"}
+                            </button>{" "}
+                            <button
+                              className="button"
+                              onClick={() =>
+                                void run({
+                                  action: "change",
+                                  operation: "forget",
+                                  id: m.id,
+                                })
+                              }
+                            >
+                              Forget
+                            </button>
+                          </>
+                        )}
+                      </article>
+                    ))}
+                  </div>
+                </section>
+              </>
+            )
+          )}
+        </>}
+      </div>
+    </section>
+  );
 }

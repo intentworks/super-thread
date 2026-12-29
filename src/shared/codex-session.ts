@@ -42,3 +42,23 @@ export function codexResumeUnavailable(snapshot: AppSnapshot, workThreadId: stri
   if (!record.cwd || /[\u0000\r\n]/.test(record.cwd)) return "The recorded working directory is unavailable.";
   return undefined;
 }
+
+// Derive the directory from this desktop's workspace, never from the Server or IPC.
+export function taskSessionRecord(snapshot: AppSnapshot, run: import("./server-mode").AutonomousRun,
+  workspaceId?: string | null): CodexSessionRecord | undefined {
+  if (!run.codexSessionId || !run.deviceId || !run.workspaceId || !run.projectId) return;
+  const current = snapshot.workspaces.find(w => w.id === workspaceId && w.workThreadId === run.workThreadId &&
+    w.deviceId === run.deviceId && w.status === "ready");
+  const workspace = current ?? snapshot.workspaces.find(w => w.id === run.workspaceId &&
+    w.workThreadId === run.workThreadId && w.deviceId === run.deviceId && w.projectId === run.projectId);
+  const projectId = workspace?.projectId ?? run.projectId;
+  const project = snapshot.projects.find(p => p.id === projectId);
+  return {
+    codexSessionId: run.codexSessionId, deviceId: run.deviceId, projectId,
+    workspaceId: workspace?.id ?? run.workspaceId, workspaceName: workspace?.name ?? "Unavailable workspace",
+    deviceName: snapshot.devices.find(d => d.id === run.deviceId)?.name ?? run.deviceId,
+    projectName: project?.name ?? projectId, projectCode: project?.code ?? "",
+    cwd: workspace?.path ?? "", terminalId: "", firstSeenAt: run.startedAt, lastSeenAt: run.finishedAt ?? run.startedAt,
+    sessionTitle: run.task?.title ?? "Autonomous task",
+  };
+}

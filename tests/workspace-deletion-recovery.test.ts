@@ -108,7 +108,7 @@ for (const remote of [false, true]) {
     await f.finish();
     const saved = await new JsonStore(f.statePath).load();
     assert.equal(saved.workThreads[0]!.status, "finished");
-    assert.equal(saved.workThreads[0]!.document, "Keep my document");
+    assert.match(saved.workThreads[0]!.document!, /^Keep my document\n\n## Work Summary/);
     assert.equal(saved.workspaces.length + saved.browserTabs.length, 0);
     assert.equal(saved.workThreads[0]!.workspaceChanges!.length, 1);
     assert.equal(saved.workThreads[0]!.workspaceChanges![0]!.outcome, "deleted");

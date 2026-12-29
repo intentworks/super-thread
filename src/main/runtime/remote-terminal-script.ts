@@ -74,6 +74,24 @@ if child == 0:
         raise ValueError("Invalid terminal startup command")
     if command is None and resume:
         command = "codex resume " + shlex.quote(resume)
+    git_environment = config.get("gitEnvironment")
+    if git_environment:
+        try:
+            count = int(os.environ.get("GIT_CONFIG_COUNT", "0") or "0")
+            if not 0 <= count <= 4096:
+                raise ValueError("Invalid GIT_CONFIG_COUNT")
+            os.environ.update(git_environment["variables"])
+            for key, value in git_environment["config"]:
+                os.environ["GIT_CONFIG_KEY_" + str(count)] = key
+                os.environ["GIT_CONFIG_VALUE_" + str(count)] = value
+                count += 1
+            os.environ["GIT_CONFIG_COUNT"] = str(count)
+        except (ValueError, KeyError) as error:
+            message = "Git commit tracking could not extend GIT_CONFIG_COUNT."
+            tracking_token = git_environment.get("variables", {}).get("SUPERTHREAD_GIT_TOKEN", "")
+            details = base64.b64encode(json.dumps({"token": tracking_token, "error": message}).encode())
+            os.write(1, b"\x1b]777;superthread-git;" + details + b"\x07")
+            print("[SuperThread] " + message + " " + str(error), file=sys.stderr)
     token = config.get("token")
     if token:
         bootstrap = runpy.run_path(str(Path(__file__).with_name("collector.py")))["bootstrap"]

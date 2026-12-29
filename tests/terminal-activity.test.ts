@@ -68,7 +68,7 @@ test("Activity only includes foreground occupancy while quit still checks backgr
   await f.service.inspectTerminalActivity({ scope: "remote" });
   const entries = activityEntries(f.service.snapshot());
   assert.deepEqual(entries.map((item) => item.terminal.id).sort(), ["foreground", "remote-job"]);
-  assert.ok(entries.find((item) => item.terminal.id === "foreground")?.context.includes("node"));
+  assert.ok(entries.find((item) => item.terminal.id === "foreground")?.title.includes("node"));
   assert.equal(f.store.snapshot().terminalPrograms, undefined);
   assert.equal((await new JsonStore(f.path).load()).terminalPrograms, undefined);
 });
@@ -144,6 +144,14 @@ test("Activity prefers native conversation names with scoped history and prompt 
   record.deviceId = "dev_local";
   snapshot.workspaces[0]!.workThreadId = "another-thread";
   assert.equal(activityEntries(snapshot)[0]?.title, "Prompt summary", "A same-ID record in another thread is unrelated");
+});
+
+test("ordinary Activity rows use the full launch command as their title", async () => {
+  const snapshot = (await fixture()).service.snapshot();
+  snapshot.terminalPrograms = [{ sessionId: "foreground", programs: ["node server.js --port 3000"] }];
+  const entry = activityEntries(snapshot).find((item) => item.terminal.id === "foreground");
+  assert.equal(entry?.title, "node server.js --port 3000");
+  assert.match(entry?.context ?? "", /foreground/);
 });
 
 test("a remote terminal added during a pending check is inspected afterwards without parallel SSH checks", async () => {

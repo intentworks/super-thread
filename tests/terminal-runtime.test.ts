@@ -139,9 +139,20 @@ test("enabled SSH terminals capture only their own metadata on the existing PTY 
   terminal.output(frame.slice(18) + "after");
   assert.deepEqual(runtime.attach(session.id), { data: "beforeafter", sequence: 2 });
   assert.deepEqual(events, [{ terminalId: session.id, id: metadata.id, cwd: metadata.cwd, event: metadata.event, title: metadata.title }]);
+  const activity = { id: metadata.id, event:"Activity", runId:"ab".repeat(16), cwd: metadata.cwd, activity:{state:"idle"} };
+  const status = CODEX_FRAME_PREFIX + Buffer.from(JSON.stringify({token, ...activity})).toString("base64") + "\x07";
+  terminal.output(status.slice(0, 28));
+  terminal.output(status.slice(28));
+  assert.deepEqual(events.at(-1), { ...activity, terminalId:session.id });
+  assert.equal(runtime.attach(session.id).data, "beforeafter");
+  const deliver = runtime.preparePaste(session.id)!;
+  const text = "\x1b[200~line 1\rline 2\x1b[201~";
+  deliver(text);
+  assert.equal(terminal.input.at(-1), remoteTerminalInput(text));
   t.mock.timers.tick(60_000);
   assert.equal(probes, 0);
   runtime.kill(session.id);
+  assert.throws(() => deliver(text), /changed/);
 });
 
 test("remote heartbeat waits for readiness, frames input/resize, survives detach and stops on close", async (t) => {
@@ -255,6 +266,8 @@ test("remote terminals retain SSH connection timeout and keepalives", () => {
 test("process inspection excludes an idle login shell, includes foreground/background/stopped jobs and ignores zombies", () => {
   const root = "123 1 Ss /bin/zsh\n";
   assert.deepEqual(terminalPrograms(root, 123), []);
+  assert.deepEqual(terminalPrograms("123 1 Ss -zsh -l\n124 123 S python3 /tmp/test.py --name foo", 123), ["python3 /tmp/test.py --name foo"]);
+  assert.deepEqual(terminalPrograms("123 1 S powershell.exe\tPowerShell -NoExit\n124 123 R node.exe\tnode app.js", 123), ["node app.js"]);
   assert.deepEqual(terminalPrograms(root + "124 123 S node\n125 124 S node\n126 123 T vim\n127 123 Z sleep\n128 999 S other\n", 123), ["node", "vim"]);
   assert.deepEqual(terminalPrograms("123 1 S /usr/bin/python3\n", 123), ["python3"]);
   assert.deepEqual(terminalPrograms("123 1 S -bash\n", 123), []);
@@ -267,6 +280,7 @@ test("foreground occupancy excludes background and stopped jobs after the shell 
   assert.deepEqual(terminalForegroundPrograms("123 1 123 124 Ss /bin/zsh\n" + jobs, 123), ["node"]);
   assert.deepEqual(terminalForegroundPrograms("123 1 123 123 Ss /bin/zsh\n" + jobs, 123), []);
   assert.deepEqual(terminalForegroundPrograms("123 1 123 127 Ss /bin/zsh\n" + jobs, 123), []);
+  assert.deepEqual(terminalForegroundPrograms("123 1 123 124 Ss /bin/zsh\n124 123 124 124 S node server.js --port 3000\n", 123), ["node server.js --port 3000"]);
   assert.throws(() => terminalForegroundPrograms("123 1 123 -1 Ss /bin/zsh\n", 123), /unavailable/);
   assert.throws(() => terminalForegroundPrograms("unsupported output", 123), /not found/);
 });
@@ -278,16 +292,34 @@ test("local Activity reads foreground groups, while quit retains its complete pr
   const runtime = testRuntime(async (_program, args) => {
     if (args[0] !== "-A") return "123 123";
     if (args === terminalForegroundProcessArgs) {
-      return `123 1 123 ${occupied ? 124 : 123} Ss /bin/zsh\n124 123 124 124 S node\n125 123 125 123 T vim\n`;
+      return `123 1 123 ${occupied ? 124 : 123} Ss /bin/zsh\n124 123 124 124 S node server.js --port 3000\n125 123 125 123 T vim\n`;
     }
     assert.deepEqual(args, terminalProcessArgs);
     return "123 1 Ss /bin/zsh\n124 123 S node\n125 123 T vim\n";
   }, () => terminal.instance);
   await runtime.create(session, workspace, { ...device, type: "local" }, { ...connection, transport: "local" });
-  assert.deepEqual((await runtime.inspectForegroundPrograms())[0]?.programs, ["node"]);
+  assert.ok(terminalForegroundProcessArgs.includes("-ww"));
+  assert.ok(terminalForegroundProcessArgs.includes("args="));
+  assert.deepEqual((await runtime.inspectForegroundPrograms())[0]?.programs, ["node server.js --port 3000"]);
   occupied = false;
   assert.deepEqual((await runtime.inspectForegroundPrograms())[0]?.programs, []);
   assert.deepEqual((await runtime.inspectPrograms())[0]?.programs, ["node", "vim"]);
+  runtime.kill(session.id);
+});
+
+test("Windows Activity distinguishes server commands and falls back to the executable when unavailable", async () => {
+  const terminal = fakePty();
+  let script = "";
+  const runtime = new TerminalRuntime(async (_program, args) => {
+    script = Buffer.from(args.at(-1)!, "base64").toString("utf16le");
+    return "123 1 R powershell.exe\tPowerShell -NoExit\n124 123 R node.exe\tnode server.js --port 3000\n" +
+      "125 123 R node.exe\tnode server.js --port 3001\n126 123 R helper.exe\t\n127 1 R unrelated.exe\tother";
+  }, () => terminal.instance, undefined, undefined, undefined, () => true);
+  await runtime.create(session, workspace, { ...device, type: "local" }, { ...connection, transport: "local" });
+  const [inspection] = await runtime.inspectForegroundPrograms();
+  assert.match(script, /\$_\.CommandLine/);
+  assert.deepEqual(inspection?.programs,
+    ["node server.js --port 3000", "node server.js --port 3001", "helper.exe"]);
   runtime.kill(session.id);
 });
 

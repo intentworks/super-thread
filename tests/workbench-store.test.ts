@@ -285,39 +285,30 @@ test("planning drafts are isolated by source thread and direction", async () => 
   }
 });
 
-test("Personal Agent remembers its own chat list width and visibility", () => {
-  const { partialize, merge } = useWorkbenchStore.persist.getOptions();
-  const initial = useWorkbenchStore.getInitialState();
-  const store = useWorkbenchStore.getState();
-  const before = store.sidebarWidth;
-  assert.equal(merge!({}, initial).chatListWidth, null);
-  store.setChatListWidth(100);
-  assert.equal(useWorkbenchStore.getState().chatListWidth, 184);
-  store.setChatListWidth(700);
-  assert.equal(useWorkbenchStore.getState().chatListWidth, 340);
-  store.setChatListWidth(264);
-  store.toggleChatList();
-  const restored = merge!(partialize!(useWorkbenchStore.getState()), initial);
-  assert.equal(restored.chatListWidth, 264);
-  assert.equal(restored.chatListCollapsed, true);
-  assert.equal(restored.sidebarWidth, before);
-  store.toggleChatList();
-  store.setChatListWidth(null);
+test("Legacy Personal Agent navigation restores the task board and drops obsolete chat layout", () => {
+  const { merge } = useWorkbenchStore.persist.getOptions();
+  const restored = merge!({ chatListCollapsed: false, chatListWidth: 300, scope: { type: "personal-agent" } }, useWorkbenchStore.getInitialState());
+  assert.equal("chatListWidth" in restored, false);
+  assert.equal("chatListCollapsed" in restored, false);
+  assert.deepEqual(restored.scope, { type: "agent-tasks" });
 });
 
-test("chat list starts collapsed on launch while retaining its independent width", () => {
-  const initial = useWorkbenchStore.getInitialState();
-  const { merge, partialize } = useWorkbenchStore.persist.getOptions();
-  assert.equal(initial.chatListCollapsed, true);
-  assert.equal(merge!({ chatListCollapsed: false }, initial).chatListCollapsed, true);
-  useWorkbenchStore.setState({ chatListCollapsed: true });
-  useWorkbenchStore.getState().toggleChatList();
-  assert.equal(useWorkbenchStore.getState().chatListCollapsed, false);
-  useWorkbenchStore.getState().setChatListWidth(280);
-  const saved = partialize!(useWorkbenchStore.getState());
-  const restored = merge!(saved, initial);
-  assert.equal(restored.chatListCollapsed, true);
-  assert.equal(restored.chatListWidth, 280);
-  useWorkbenchStore.getState().toggleChatList();
-  useWorkbenchStore.getState().setChatListWidth(null);
+test("Personal Agent memory links open temporary Settings without losing the current page", () => {
+  const store = useWorkbenchStore.getState();
+  store.openWorkspace({ id: "workspace", workThreadId: "thread" });
+  store.showPersonalAgent("memory-1");
+  const current = useWorkbenchStore.getState();
+  assert.equal(current.settingsOpen, true);
+  assert.deepEqual(current.personalAgentSettings, { memoryId: "memory-1" });
+  assert.equal(current.activeWorkspaceId, "workspace");
+  const saved = useWorkbenchStore.persist.getOptions().partialize!(current);
+  assert.equal(Object.hasOwn(saved as object, "personalAgentSettings"), false);
+  store.closeSettings();
+  assert.equal(useWorkbenchStore.getState().personalAgentSettings, undefined);
+  store.showAgentTasks();
+  store.showSettings();
+  store.closeSettings();
+  assert.deepEqual(useWorkbenchStore.getState().scope, { type: "agent-tasks" });
+  assert.equal(useWorkbenchStore.getState().activeWorkspaceId, null);
+  store.showAllWorkspaces();
 });

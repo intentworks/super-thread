@@ -41,7 +41,7 @@ export interface WorkspaceChangeInspection {
     startingPoint?: WorkspaceGitBaseline;
     branch?: string;
     currentCommit?: string;
-    commits: Array<{ hash: string; subject: string }>;
+    commits: Array<{ hash: string; subject: string; committedAt?: string }>;
     warning?: string;
   };
   submodules: SubmoduleChange[];
@@ -56,6 +56,7 @@ export function comparisonKey(repository: RepositoryCommits): string {
 export type WorkspaceDeletionRecovery = "directory" | "missing" | "missing-with-changed-registration";
 
 export interface WorkspaceChangeRecord {
+  projectId?: string;
   workspaceId: string;
   name: string;
   projectName: string;

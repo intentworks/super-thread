@@ -31,6 +31,8 @@ import {
   pendingWorkThreadSchema,
   setWorkThreadPlanSchema,
   workThreadCreationSchema,
+  weeklyCommitsSchema,
+  rotateWeeklyDocumentSchema, readWeeklyArchiveSchema,
   renameWorkThreadSchema,
   createWorkspaceSchema,
   workspaceLinkInputSchema,
@@ -40,9 +42,11 @@ import {
   createWorkspaceMergeRequestSchema,
   saveGitHostingConnectionSchema, bindGitHostingConnectionSchema,
   setWorkThreadPinnedSchema,
+  setWorkThreadColorSchema,
+  setWorkThreadAutonomySchema,
   setWorkspacePinnedSchema,
   reorderWorkThreadsSchema,
-  saveWorkThreadDocumentSchema,
+  rememberSelection, saveWorkThreadDocumentSchema,
   setupProjectSchema,
   updateProjectSchema,
   updateRemoteDeviceSchema
@@ -316,10 +320,22 @@ export function registerIpcHandlers(service: WorkspaceService, finishDocumentClo
   handle(channels.createWorkThread, (_event, input) => service.createWorkThread(createWorkThreadSchema.parse(input)));
   handle(channels.saveSettings, (_event, input) => service.saveSettings(appSettingsSchema.parse(input)));
   handle(channels.renameWorkThread, (_event, input) => service.renameWorkThread(renameWorkThreadSchema.parse(input)));
+  handle(channels.rememberSelection, (_event, input) => service.rememberSelection(rememberSelection.parse(input)));
   handle(channels.saveWorkThreadDocument, (_event, input) => service.saveWorkThreadDocument(saveWorkThreadDocumentSchema.parse(input)));
   handle(channels.reorderWorkThreads, (_event, input) => service.reorderWorkThreads(reorderWorkThreadsSchema.parse(input)));
   handle(channels.setWorkspacePinned, (_event, input) => service.setWorkspacePinned(setWorkspacePinnedSchema.parse(input)));
+  handle(channels.setWorkThreadColor, (_event, input) => service.setWorkThreadColor(setWorkThreadColorSchema.parse(input)));
+  handle(channels.setWorkThreadAutonomy, (_event, input) => service.setWorkThreadAutonomy(setWorkThreadAutonomySchema.parse(input)));
   handle(channels.setWorkThreadPinned, (_event, input) => service.setWorkThreadPinned(setWorkThreadPinnedSchema.parse(input)));
+  handle(channels.rotateWeeklyDocument, (_event, raw) => {
+    const { id, revision } = rotateWeeklyDocumentSchema.parse(raw);
+    return service.rotateWeeklyDocument(id, revision);
+  });
+  handle(channels.readWeeklyArchive, (_event, raw) => {
+    const { id, week } = readWeeklyArchiveSchema.parse(raw);
+    return service.readWeeklyArchive(id, week);
+  });
+  handle(channels.weeklyCommits, (_event, input) => service.weeklyCommits(weeklyCommitsSchema.parse(input)));
   handle(channels.inspectBranchCommits, (_event, id, refresh, previous) =>
     service.inspectBranchCommits(sessionIdSchema.parse(id), z.boolean().parse(refresh), z.string().max(4096).optional().parse(previous)));
   handle(channels.inspectWorkThreadFinish, (event, id, request) => service.inspectWorkThreadFinish(sessionIdSchema.parse(id), finishReporter(event, request)));
@@ -333,7 +349,9 @@ export function registerIpcHandlers(service: WorkspaceService, finishDocumentClo
   handle(channels.reopenWorkThread, (_event, id) => service.reopenWorkThread(sessionIdSchema.parse(id)));
   handle(channels.deleteWorkThread, (_event, id) => service.deleteWorkThread(sessionIdSchema.parse(id)));
   handle(channels.createWorkspace, (_event, input) => service.createWorkspace(createWorkspaceSchema.parse(input)));
-  handle(channels.initializeWorkspaceDevice, (_event, id) => service.initializeWorkspaceDevice(sessionIdSchema.parse(id)));
+  const gitTrackingAction = z.enum(["check", "retry", "skip"]).optional();
+  handle(channels.initializeWorkspaceDevice, (_event, id, action) => service.initializeWorkspaceDevice(sessionIdSchema.parse(id), gitTrackingAction.parse(action)));
+  handle(channels.initializeDevice, (_event, id, action) => service.initializeDevice(sessionIdSchema.parse(id), gitTrackingAction.parse(action)));
   handle(channels.listWorkspaceLinkCandidates, (_event, input) => service.listWorkspaceLinkCandidates(workspaceLinkInputSchema.parse(input)));
   handle(channels.renameWorkspace, (_event, input) => service.renameWorkspace(renameWorkspaceSchema.parse(input)));
   handle(channels.deleteWorkspace, (_event, workspaceId, force) => service.deleteWorkspace(sessionIdSchema.parse(workspaceId), Boolean(force)));

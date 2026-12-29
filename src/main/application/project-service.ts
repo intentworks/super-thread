@@ -56,6 +56,10 @@ export class ProjectService {
     await this.store.update((draft) => {
       const item = requireProject(draft, input.id);
       this.assertProjectCodeAvailable(draft, code, item.id);
+      if (input.baseBranch !== undefined) {
+        if (input.baseBranch) item.baseBranch = input.baseBranch;
+        else delete item.baseBranch;
+      }
       Object.assign(item, { name, code, updatedAt: now() });
     });
     this.changed();

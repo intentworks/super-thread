@@ -4,6 +4,7 @@ import { FolderGit2, GitBranch, HardDrive, Pencil, Plus, Trash2 } from "lucide-r
 import { useEffect, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import type { AppSnapshot, Project } from "@/shared/domain";
+import { projectBaseBranchSchema } from "@/shared/contract";
 import { projectCodeError } from "@/shared/project-code";
 import { useWorkbenchStore } from "../../../state/workbench-store";
 import { Field, Modal } from "./Modal";
@@ -56,7 +57,7 @@ export function ProjectList({ snapshot }: { snapshot: AppSnapshot }): React.Reac
               <article className="project-card" key={project.id}>
                 <div className="project-card-icon"><FolderGit2 size={19} /></div>
                 <div className="project-card-content">
-                  <div className="project-card-title"><strong>{project.name}</strong><span title={`Project code: ${project.code}`}>{project.code}</span>{project.defaultBranch && <span>{project.defaultBranch}</span>}</div>
+                  <div className="project-card-title"><strong>{project.name}</strong><span title={`Project code: ${project.code}`}>{project.code}</span>{project.baseBranch ? <span title={project.baseBranch}>Changes · {project.baseBranch}</span> : project.defaultBranch && <span>{project.defaultBranch}</span>}</div>
                   {planned.map(t => <button key={t.id} className="button" disabled={!!t.provisioning && !t.provisioning.error} onClick={() => openConfiguration(t.id)}>Planned · {t.name}</button>)}
                   <code title={locations || project.repositoryUrl}>{locations || project.repositoryUrl}</code>
                   <div className="project-usage"><span><HardDrive size={12} /> {checkouts.length} {checkouts.length === 1 ? "checkout" : "checkouts"}{checkoutDevices.length > 0 ? ` · ${checkoutDevices.join(", ")}` : ""}</span><span><GitBranch size={12} /> {workspaces.length} {workspaces.length === 1 ? "workspace" : "workspaces"}</span></div>
@@ -80,18 +81,24 @@ export function ProjectList({ snapshot }: { snapshot: AppSnapshot }): React.Reac
 function EditProjectDialog({ project, projects, onClose }: { project?: Project; projects: Project[]; onClose(): void }): React.ReactNode {
   const client = useQueryClient();
   const [name, setName] = useState("");
+  const [baseBranch, setBaseBranch] = useState("");
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => { setName(project?.name ?? ""); setCode(project?.code ?? ""); }, [project?.id, project?.name, project?.code]);
+  useEffect(() => {
+    setName(project?.name ?? "");
+    setCode(project?.code ?? "");
+    setBaseBranch(project?.baseBranch ?? "");
+  }, [project?.id, project?.name, project?.code, project?.baseBranch]);
+  const branch = projectBaseBranchSchema.safeParse(baseBranch);
   const codeError = projectCodeError(code, projects, project?.id);
 
   const submit = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
-    if (!project) return;
+    if (!project || !branch.success) return;
     setBusy(true);
     try {
-      await window.desktop.updateProject({ id: project.id, name, code });
+      await window.desktop.updateProject({ id: project.id, name, code, baseBranch: branch.data });
       await client.invalidateQueries({ queryKey: ["snapshot"] });
       toast.success(`${name.trim()} updated`);
       onClose();
@@ -100,9 +107,13 @@ function EditProjectDialog({ project, projects, onClose }: { project?: Project; 
   };
 
   return (
-    <Modal open={Boolean(project)} title="Edit project" description="Project names can be reused. Code changes apply to new worktrees; existing workspace paths stay the same." busy={busy} submitDisabled={!name.trim() || Boolean(codeError)} submitLabel="Save Changes" onClose={onClose} onSubmit={submit}>
+    <Modal open={Boolean(project)} title="Edit project" description="Project names can be reused. Code changes apply to new worktrees; existing workspace paths stay the same." busy={busy} submitDisabled={!name.trim() || Boolean(codeError) || !branch.success} submitLabel="Save Changes" onClose={onClose} onSubmit={submit}>
       <Field label="Project name"><input value={name} onChange={(event) => setName(event.target.value)} required maxLength={80} autoFocus /></Field>
       <Field label="Project code" hint="Required and unique across projects. Used as the folder name for new worktrees." error={codeError}><input value={code} disabled={busy} onChange={(event) => setCode(event.target.value)} required maxLength={80} /></Field>
+      <Field label="Base branch" hint="Changes compares worktrees against this branch. Leave blank to use each worktree’s original base."
+        error={branch.error?.issues[0]?.message}>
+        <input value={baseBranch} disabled={busy} onChange={event => setBaseBranch(event.target.value)} maxLength={255} placeholder="e.g. main or origin/main" />
+      </Field>
       {project?.repositoryUrl && <Field label="Git remote"><input value={project.repositoryUrl} readOnly /></Field>}
     </Modal>
   );

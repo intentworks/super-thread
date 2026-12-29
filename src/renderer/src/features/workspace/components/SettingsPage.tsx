@@ -1,11 +1,14 @@
+import { PersonalAgentSettings } from "./PersonalAgent";
+import { ExtractionHistory } from "./ExtractionHistory";
+import { ServerSettings } from "./ServerSettings";
 import { PluginSettings } from "../../plugins/PluginSettings";
 import { AgentSettings } from "../../plugins/AgentSettings";
 import { useOnboardingStore } from "../../../state/onboarding-store";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowLeft, Bot, Bell, Check, CircleHelp, GitFork, Puzzle, SlidersHorizontal } from "lucide-react";
+import { ArrowLeft, Sparkles, History, Server, Bot, Bell, Check, CircleHelp, GitFork, Puzzle, SlidersHorizontal } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import type { AppSettings } from "@/shared/domain";
+import type { AppSnapshot } from "@/shared/domain";
 import { defaultAppSettings, MAX_WORK_THREAD_DOCUMENT_LENGTH } from "@/shared/app-settings";
 import { appSettingsSchema } from "@/shared/contract";
 import { useWorkbenchStore } from "../../../state/workbench-store";
@@ -14,6 +17,9 @@ import { GitHostingSettings } from "./GitHostingConnections";
 
 const sections = [
   { id: "work-threads", title: "Work threads", description: "Define new work threads and choose when to revisit longer-running work.", icon: SlidersHorizontal },
+  { id: "server", title: "Data & Server", description: "Choose where to store work and run Personal Agent.", icon: Server },
+  { id: "personal-agent", title: "Personal Agent", description: "Manage working preferences, saved memories and chat history.", icon: Sparkles },
+  { id: "memory-history", title: "Memory extraction", description: "Inspect the latest 30 extraction runs, their model inputs and saved memories.", icon: History },
   { id: "code-hosting", title: "Code hosting", description: "Manage connections to GitHub and GitLab on this Mac.", icon: GitFork },
   { id: "plugins", title: "Plugins", description: "Add local tools to the Workspace actions menu on this Mac.", icon: Puzzle },
   { id: "agents", title: "Agents", description: "Install and configure Agent terminals for your Workspaces.", icon: Bot },
@@ -21,9 +27,11 @@ const sections = [
 ] as const;
 type SettingsSection = typeof sections[number]["id"];
 
-export function SettingsPage({ settings }: { settings: AppSettings }): React.ReactNode {
+export function SettingsPage({ snapshot }: { snapshot: AppSnapshot }): React.ReactNode {
+  const { settings, devices } = snapshot;
+  const agent = useWorkbenchStore((state) => state.personalAgentSettings);
   const closeSettings = useWorkbenchStore((state) => state.closeSettings);
-  const [section, setSection] = useState<SettingsSection>("work-threads");
+  const [section, setSection] = useState<SettingsSection>(agent ? "personal-agent" : "work-threads");
   const current = sections.find((item) => item.id === section)!;
   const heading = useRef<HTMLHeadingElement>(null);
   const scrollArea = useRef<HTMLDivElement>(null);
@@ -96,6 +104,9 @@ export function SettingsPage({ settings }: { settings: AppSettings }): React.Rea
             </section>
             {error && <p className="field-error selectable" role="alert">Could not save settings: {error}. Your changes are kept here; try saving again.</p>}
           </form>}
+          {section === "personal-agent" && <PersonalAgentSettings snapshot={snapshot} selectedMemory={agent?.memoryId} />}
+          {section === "memory-history" && <ExtractionHistory />}
+          {section === "server" && <ServerSettings devices={devices} />}
           {section === "code-hosting" && <GitHostingSettings />}
           {section === "plugins" && <PluginSettings />}
           {section === "agents" && <AgentSettings />}

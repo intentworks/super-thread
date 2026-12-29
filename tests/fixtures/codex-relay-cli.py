@@ -71,6 +71,15 @@ elif args == ["app-server", "proxy"]:
             sys.stdout.buffer.write(frame(json.dumps({"method": "thread/started", "params": {"thread": {"id": "foreign-thread", "cwd": "/same/shared/workspace"}}}).encode()))
         else:
             result = {"turn": {"id": "turn"}}
+        if method == "turn/start":
+            for event, payload in [
+                ("turn/started", {"turn": {"id": "turn"}}),
+                ("thread/status/changed", {"status": {"type": "active", "activeFlags": ["waitingOnUserInput"]}}),
+                ("turn/completed", {"turn": {"id": "turn", "status": "completed", "items": ["private transcript"]}}),
+                ("thread/status/changed", {"status": {"type": "idle"}})
+            ]:
+                payload["threadId"] = params["threadId"]
+                sys.stdout.buffer.write(frame(json.dumps({"method": event, "params": payload}).encode()))
         sys.stdout.buffer.write(frame(json.dumps({"id": request["id"], "result": result}).encode()))
         sys.stdout.buffer.flush()
 else:

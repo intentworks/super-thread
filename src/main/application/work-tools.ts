@@ -70,6 +70,33 @@ function documentPage(doc: WorkThreadDocumentVersion & { name: string }, args: z
   return { name, markdown, revision, nextOffset: end < content.length ? end : null };
 }
 
+export function readTaskContext(thread: WorkThread, name: string, raw: unknown) {
+  const { id: workThreadId, name: threadName, status } = thread;
+  const identity = { workThreadId, name: threadName };
+  if (name === "get_current_work_thread") {
+    z.object({}).strict().parse(raw);
+    return { ...identity, status };
+  }
+  if (name === "read_document") {
+    const page = documentPage({ name: threadName, content: thread.document ?? "", revision: thread.documentRevision ?? 0 },
+      readArgs.parse(raw), 12_000);
+    return { workThreadId, ...page };
+  }
+  if (name === "list_todos") {
+    const { state, offset, limit } = z.object({
+      state: z.enum(todoStates).default("all"),
+      offset: z.number().int().nonnegative().safe().default(0),
+      limit: z.number().int().min(1).max(50).default(20),
+    }).strict().parse(raw);
+    const items = (thread.todos ?? []).filter(t => state === "all" || !!t.completedAt === (state === "completed"));
+    const todos = items.slice(offset, offset + limit).map(({ id, title, date, completedAt }) =>
+      ({ id, title, date, done: !!completedAt, completedAt }));
+    const end = offset + todos.length;
+    return { ...identity, todos, total: items.length, nextOffset: end < items.length ? end : null };
+  }
+  throw Error("Unknown task tool.");
+}
+
 function threadSummary({ id, name, status, plan }: WorkThread) {
   return { id, name, status, predecessorId: plan?.predecessorId ?? null };
 }

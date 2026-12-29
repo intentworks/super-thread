@@ -8,6 +8,7 @@ import type { Device, DeviceConnection, Session, SessionActivityStatus, Terminal
 import { DeviceCommandRunner, ProcessCommandRunner } from "./command-runner";
 import { loginShellArgs, quoteShellArgument } from "./login-shell";
 import { randomBytes } from "node:crypto";
+import { appendTrackingGitConfig, GitTrackingDecoder, installGitTracking, trackingEnvironment, type GitTrackingEvent, type GitTrackingInstall } from "./git-commit-tracking";
 import { CodexRecordingDecoder } from "./codex-recording";
 import type { SuperThreadMcpTerminal } from "./superthread-mcp";
 import { TerminalPidDecoder, terminalProcessArgs, terminalPrograms, terminalForegroundProcessArgs, terminalForegroundPrograms } from "./terminal-processes";
@@ -66,6 +67,23 @@ const runRemoteProbe = async (connection: DeviceConnection, args = terminalProce
 export class TerminalRuntime extends EventEmitter {
   private readonly sessions = new Map<string, LiveSession>();
   private readonly scripts: TerminalScripts;
+  private readonly tracking = new Map<string, Promise<GitTrackingInstall>>();
+  private readonly trackingAvailable = new Map<string, GitTrackingInstall>();
+
+  prepareGitTracking(connection: DeviceConnection): Promise<GitTrackingInstall> {
+    const key = JSON.stringify(connection);
+    const current = this.tracking.get(key);
+    if (current) return current;
+    const install = installGitTracking(connection, this.usesPowerShell(connection)).then(result => {
+      this.trackingAvailable.set(key, result);
+      return result;
+    }).catch(error => {
+      this.tracking.delete(key);
+      throw error;
+    });
+    this.tracking.set(key, install);
+    return install;
+  }
 
   constructor(
     private readonly runProbe = runLocalProbe,
@@ -83,12 +101,24 @@ export class TerminalRuntime extends EventEmitter {
     if (!await this.scripts.ensure(connection)) throw new Error("Install Python 3 on this device to prepare its terminal environment.");
   }
 
-  async create(session: Session, workspace: Workspace, device: Device, connection: DeviceConnection, codexResumeId?: string, document?: SuperThreadMcpTerminal, launchCommand?: string): Promise<number> {
+  async create(session: Session, workspace: Workspace, device: Device, connection: DeviceConnection, codexResumeId?: string, document?: SuperThreadMcpTerminal, launchCommand?: string, trackGit = false): Promise<number> {
     if (session.kind && session.kind !== "shell") throw new Error("Only shell terminal sessions are supported");
     if (this.sessions.has(session.id)) throw new Error("Terminal session is already running");
     const nativePowerShell = this.usesPowerShell(connection);
     const remote = device.type === "remote";
     const supervised = remote;
+    let installation = trackGit ? this.trackingAvailable.get(JSON.stringify(connection)) : undefined;
+    if (trackGit && !remote && !installation) {
+      installation = await this.prepareGitTracking(connection).catch(() => undefined);
+    }
+    const trackingToken = installation && randomBytes(24).toString("hex");
+    let trackingError = "Git commit tracking is unavailable on this device.";
+    const gitEnvironment = installation && trackingToken ? await trackingEnvironment(
+      installation, trackingToken, workspace.path, new DeviceCommandRunner(connection)
+    ).catch((error: unknown) => {
+      trackingError = error instanceof Error ? error.message : trackingError;
+      return undefined;
+    }) : undefined;
     const cwd = session.cwd || workspace.path;
     const token = !nativePowerShell && (device.codexRecordingEnabled || document) ? randomBytes(24).toString("hex") : undefined;
     const scriptsAvailable = supervised
@@ -103,6 +133,8 @@ export class TerminalRuntime extends EventEmitter {
     let program = process.env.SHELL || "/bin/zsh";
     let args = shellArgs;
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("SUPERTHREAD_") && key !== "BASH_FUNC_codex%%")) as Record<string, string>;
+    const trackingConfigured = gitEnvironment && (remote || appendTrackingGitConfig(env, gitEnvironment));
+    if (gitEnvironment && !trackingConfigured) trackingError = "Git commit tracking could not extend GIT_CONFIG_COUNT.";
     if (nativePowerShell) {
       program = windowsPowerShell;
       args = powerShellTerminalArgs(cwd, launchCommand);
@@ -128,7 +160,13 @@ export class TerminalRuntime extends EventEmitter {
       deviceId: device.id, connection, supervised, nativePowerShell, shellPid: supervised ? undefined : instance.pid, cols: 100, rows: 30
     };
     this.sessions.set(session.id, live);
-    const decoder = token && record ? new CodexRecordingDecoder(token, (event) => this.emit("codex-recording", { ...event, terminalId: session.id })) : undefined;
+    const reportTracking = (event: Omit<GitTrackingEvent, "terminalId" | "workspaceId"> | GitTrackingEvent) =>
+      this.emit("git-tracking", { ...event, terminalId: session.id, workspaceId: workspace.id });
+    const commitDecoder = trackingToken && trackingConfigured ? new GitTrackingDecoder(trackingToken, reportTracking) : undefined;
+    if (trackGit && !trackingConfigured) reportTracking({ error: trackingError });
+    const decoder = token && record ? new CodexRecordingDecoder(token, (event) => {
+      if (!live.closing && this.sessions.get(session.id) === live) this.emit("codex-recording", { ...event, terminalId: session.id });
+    }) : undefined;
     const pidDecoder = nonce ? new TerminalPidDecoder(nonce, (pid) => {
       if (!live.remoteReady || live.shellPid || live.closing || this.sessions.get(session.id) !== live) return;
       live.shellPid = pid;
@@ -140,11 +178,12 @@ export class TerminalRuntime extends EventEmitter {
     }, () => {
       if (live.remoteReady || live.closing || this.sessions.get(session.id) !== live) return;
       live.remoteReady = true;
-      instance.write(remoteTerminalStart(nonce, { cols: live.cols, rows: live.rows, record, token, document, resumeId: codexResumeId, command: launchCommand }));
+      instance.write(remoteTerminalStart(nonce, { cols: live.cols, rows: live.rows, record, token, document, resumeId: codexResumeId, command: launchCommand, gitEnvironment }));
     }) : undefined;
     instance.onData((data) => {
       data = pidDecoder ? pidDecoder.feed(data) : data;
       data = decoder ? decoder.feed(data) : data;
+      data = commitDecoder ? commitDecoder.feed(data) : data;
       if (!data) return;
       live.buffer = (live.buffer + data).slice(-64_000);
       live.sequence += 1;
@@ -225,8 +264,12 @@ export class TerminalRuntime extends EventEmitter {
 
   has(id: string): boolean { return this.sessions.has(id); }
   preparePluginPaste(id: string): ((data: string) => void) | undefined {
+    return this.preparePaste(id);
+  }
+
+  preparePaste(id: string): ((data: string) => void) | undefined {
     const live = this.sessions.get(id);
-    if (!live || live.closing) return;
+    if (!live || live.closing || (live.supervised && !live.remoteReady)) return;
     return data => {
       if (this.sessions.get(id) !== live || live.closing) throw new Error("Terminal changed before pasting");
       this.write(id, data);

@@ -249,7 +249,10 @@ finally:
     assert.match(runId!, /^[a-f0-9]{32}$/);
     assert.ok(events.every((item) => item.runId === runId));
     assert.equal(events.at(-1)?.event, "LaunchEnd");
-    assert.deepEqual(events.filter((item) => item.event !== "LaunchEnd").map(({ runId: _, ...item }) => item), [
+    assert.deepEqual(events.filter(e => e.event === "Activity").map(e => e.activity), [
+      {state:"working", turnId:"turn"}, {state:"input", turnId:"turn"}, {state:"completed", turnId:"turn"}, {state:"idle"}
+    ]);
+    assert.deepEqual(events.filter((item) => item.event !== "LaunchEnd" && item.event !== "Activity").map(({ runId: _, ...item }) => item), [
       { id: `shared-${index}`, event: "SessionStart", cwd: expectedCwd },
       { id: `shared-${index}`, event: "UserPromptSubmit", cwd: expectedCwd, title: `Prompt ${index}` },
       { id: `shared-${index}`, event: "SessionStart", cwd: expectedCwd },
@@ -306,4 +309,30 @@ for outgoing in (True, False):
 print("FRAMING_OK")
 `, helper]);
   assert.match(stdout, /FRAMING_OK/);
+});
+
+test("activity observes only owned turns and excludes text, duplicates and stale completions", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "st-activity-"));
+  const helper = join(directory, "collector.py");
+  await writeFile(helper, codexRecordingScript);
+  await exec("python3", ["-c", `
+import json, runpy, sys
+records = []
+observer = runpy.run_path(sys.argv[1])["ConversationObserver"](lambda *args: records.append(args))
+observer.message({"id":1, "method":"thread/start", "params":{}}, True)
+observer.message({"id":1, "result":{"thread":{"id":"owned", "cwd":"/repo", "status":{"type":"idle"}}}}, False)
+def notify(method, thread="owned", **kwargs):
+    observer.message({"method":method, "params":{"threadId":thread, **kwargs}}, False)
+notify("turn/started", "foreign", turn={"id":"other"})
+notify("turn/started", turn={"id":"first", "items":["private"]})
+for flag in ["waitingOnApproval", "waitingOnApproval", "waitingOnUserInput"]:
+    notify("thread/status/changed", status={"type":"active","activeFlags":[flag]})
+notify("turn/started", turn={"id":"second"})
+notify("turn/completed", turn={"id":"first", "status":"completed"})
+for _ in range(2):
+    notify("turn/completed", turn={"id":"second","status":"failed","error":"private"})
+notify("turn/completed", turn={"id":"first","status":"completed"})
+assert [x[3]["state"] for x in records if x[1]=="Activity"] == ["idle","working","approval","input","working","failed"], records
+assert "private" not in str(records)
+`, helper]);
 });

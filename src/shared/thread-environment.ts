@@ -22,7 +22,7 @@ export interface InsertBefore {
 export interface ConfigureThread {
   id: string;
   environment?: ThreadEnvironment;
-  general?: { name: string; plan?: WorkThreadPlan | null };
+  general?: { name: string; ongoing?: boolean; plan?: WorkThreadPlan | null };
   action: "save" | "retry" | "discard";
 }
 

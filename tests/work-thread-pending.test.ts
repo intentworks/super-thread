@@ -1200,3 +1200,20 @@ test("Personal Agent drops implicit Todos from Work Thread proposals", async t =
   await agent.request({ action: "apply", id: preview.id, keys: ["read"], includeTodos: true });
   assert.deepEqual(service.snapshot().workThreads.find(thread => thread.name === "Read")?.todos, []);
 });
+
+test("remembering a selection appends once at the reviewed revision and keeps independent work", async t => {
+  const {service,store,path} = await fixture(t);
+  const note = {id:"thread",workspaceId:"workspace",baseRevision:0,kind:"Decision" as const,text:"Measure queue time"};
+  const [a,b] = await Promise.all([service.rememberSelection(note),service.rememberSelection(note)]);
+  assert.deepEqual([a.status,b.status], ["saved","conflict"]);
+  assert.match(a.content, /^Keep Doc\n\n### Decision\n\nMeasure queue time\n\n_From Workspace · /);
+  await service.createTodo({workThreadId:"thread",title:"Keep"});
+  await service.saveWorkThreadDocument({id:"thread",baseRevision:1,content:"New text"});
+  assert.equal((await service.rememberSelection({...note,baseRevision:1})).status,"conflict");
+  await service.rememberSelection({...note,baseRevision:2,kind:"Open question"});
+  const saved = (await new JsonStore(path).load()).workThreads[0]!;
+  assert.match(saved.document!,/^New text\n\n### Open question/);
+  assert.equal(saved.todos?.length,1);
+  await store.update(d => {delete d.workspaces[0]!.workThreadId;});
+  await assert.rejects(service.rememberSelection({...note,baseRevision:3}), /expired/);
+});

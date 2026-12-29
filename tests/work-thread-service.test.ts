@@ -28,6 +28,20 @@ test("creation persists the submitted document atomically and settings never rew
   assert.equal(store.snapshot().workThreads[0]!.document, content);
 });
 
+test("embedded Markdown images survive restart and a stale document save", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "superthread-image-"));
+  const path = join(directory, "state.json");
+  const service = new WorkspaceService(new JsonStore(path));
+  await service.initialize();
+  const id = await service.createWorkThread({ name: "Screenshots", content: "" });
+  const content = "![image](data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==)";
+  await service.saveWorkThreadDocument({ id, baseRevision: 0, content });
+  const stale = await service.saveWorkThreadDocument({ id, baseRevision: 0, content: "old" });
+  assert.equal(stale.status, "conflict");
+  assert.equal(stale.content, content);
+  assert.equal((await new JsonStore(path).load()).workThreads[0]?.document, content);
+});
+
 test("settings updates and document saves preserve both writes and survive reload", async () => {
   const directory = await mkdtemp(join(tmpdir(), "superthread-settings-"));
   const path = join(directory, "state.json");
@@ -981,7 +995,7 @@ test("sidebar reordering rejects missing, finished, and cross-pin targets withou
     await assert.rejects(service.reorderWorkThreads({ id: "a", targetId, placement: "before" }));
     assert.deepEqual(service.snapshot(), before);
   }
-  await assert.rejects(service.reorderWorkThreads({ id: "c", targetId: "a", placement: "before" }), /Only active/);
+  await assert.rejects(service.reorderWorkThreads({ id: "c", targetId: "a", placement: "before" }), /Only unfinished/);
   await service.reorderWorkThreads({ id: "a", targetId: "a", placement: "after" });
   assert.deepEqual(service.snapshot(), before);
 });
@@ -1078,4 +1092,78 @@ test("standalone workspace pins survive reload, unpin without runtime changes an
   await assert.rejects(() => service.setWorkspacePinned({ id: "standalone", pinned: "true" as unknown as boolean }));
   assert.deepEqual(service.snapshot(), unpinned);
   await rm(directory, { recursive: true, force: true });
+});
+
+test("ongoing mode persists through configuration without changing active time", async () => {
+  const { service, store } = await setup();
+  const id = await service.createWorkThread({ name: "Maintenance", ongoing: true });
+  const thread = service.snapshot().workThreads.find((item) => item.id === id)!;
+  assert.equal(thread.ongoing, true);
+  await service.configureThread({ id, action: "save", environment: { checkoutIds: [], workspaces: [] },
+    general: { name: thread.name, ongoing: false } });
+  const saved = store.snapshot().workThreads.find((item) => item.id === id)!;
+  assert.equal(saved.ongoing, false);
+  assert.equal(saved.activeSince, thread.activeSince);
+  assert.equal(saved.elapsedMs, thread.elapsedMs);
+});
+
+
+test("color tags group unfinished threads, validate moves, and survive restart", async () => {
+  const { service, store } = await setup();
+  await store.update((draft) => {
+    draft.workThreads = [
+      { id: "a", name: "A", status: "active", pinned: false, createdAt: "1", updatedAt: "1" },
+      { id: "b", name: "B", status: "active", pinned: false, createdAt: "2", updatedAt: "2" },
+      { id: "c", name: "C", status: "active", pinned: false, createdAt: "3", updatedAt: "3" }
+    ];
+  });
+  await Promise.all([
+    service.setWorkThreadColor({ id: "a", color: "blue" }),
+    service.setWorkThreadColor({ id: "b", color: "red" }),
+    service.setWorkThreadColor({ id: "c", color: "red" })
+  ]);
+  const order = () => sortedWorkThreads(service.snapshot().workThreads).map(thread => thread.id);
+  assert.deepEqual(order(), ["b", "c", "a"]);
+  await service.reorderWorkThreads({ id: "c", targetId: "b", placement: "before" });
+  assert.deepEqual(order(), ["c", "b", "a"]);
+  const before = service.snapshot();
+  await assert.rejects(service.reorderWorkThreads({ id: "a", targetId: "b", placement: "before" }), /same color/);
+  await assert.rejects(service.setWorkThreadColor({ id: "missing", color: "red" }));
+  await assert.rejects(service.setWorkThreadColor({ id: "a", color: "invalid" as "red" }));
+  assert.deepEqual(service.snapshot(), before);
+  await store.load();
+  assert.deepEqual(order(), ["c", "b", "a"]);
+  assert.equal(service.snapshot().workThreads.find(thread => thread.id === "a")?.color, "blue");
+  await service.setWorkThreadColor({ id: "c", color: null });
+  assert.deepEqual(order(), ["b", "a", "c"]);
+  await store.load();
+  assert.equal(service.snapshot().workThreads.find(thread => thread.id === "c")?.color, undefined);
+  // The queued move must recheck the color committed ahead of it.
+  const recolor = service.setWorkThreadColor({ id: "a", color: "purple" });
+  const move = service.reorderWorkThreads({ id: "a", targetId: "b", placement: "after" });
+  await recolor;
+  await assert.rejects(move, /same color/);
+  assert.equal(service.snapshot().workThreads.find(thread => thread.id === "a")?.color, "purple");
+});
+
+
+test("reordering rechecks status after a queued pause and rejects cross-status moves", async () => {
+  const { service, store } = await setup();
+  await store.update(draft => {
+    draft.workThreads = ["a", "b"].map(id => ({
+      id, name: id, status: "active", color: "red", pinned: false, createdAt: id, updatedAt: id
+    }));
+    draft.workThreads.push({ id: "p", name: "Plan", status: "planned", color: "red", pinned: false, createdAt: "p", updatedAt: "p" });
+  });
+  const before = service.snapshot();
+  await assert.rejects(service.reorderWorkThreads({ id: "p", targetId: "a", placement: "before" }), /same status/);
+  assert.deepEqual(service.snapshot(), before);
+  const pause = service.pendingWorkThread({ id: "a" });
+  const move = service.reorderWorkThreads({ id: "a", targetId: "b", placement: "before" });
+  await pause;
+  const paused = service.snapshot();
+  await assert.rejects(move, /same status/);
+  assert.deepEqual(service.snapshot(), paused);
+  await store.load();
+  assert.equal(service.snapshot().workThreads.find(thread => thread.id === "a")?.sidebarOrder, undefined);
 });

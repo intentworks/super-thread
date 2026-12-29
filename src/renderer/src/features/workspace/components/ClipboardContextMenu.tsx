@@ -1,4 +1,4 @@
-import { ClipboardPaste, Copy, Scissors } from "lucide-react";
+import { BookmarkPlus, Send, ClipboardPaste, Copy, Scissors } from "lucide-react";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
@@ -23,11 +23,13 @@ export function clipboardShortcuts(platform: string, context: "document" | "term
   return {};
 }
 
-export function ClipboardContextMenu({ position, canCopy, canCut, shortcuts, onCopy, onCut, onPaste, onClose }: {
+export function ClipboardContextMenu({ position, canCopy, canCut, shortcuts, onSendContext, onRemember, onCopy, onCut, onPaste, onClose }: {
   position: ClipboardMenuPosition;
   canCopy: boolean;
   canCut: boolean;
   shortcuts?: ClipboardShortcuts;
+  onRemember?(): void;
+  onSendContext?(): void;
   onCopy(): void;
   onCut(): void;
   onPaste(): void;
@@ -84,9 +86,12 @@ export function ClipboardContextMenu({ position, canCopy, canCut, shortcuts, onC
     opener.current?.focus();
   };
 
-  return createPortal(<div ref={menu} className="context-menu clipboard-context-menu no-drag" role="menu" aria-label="Clipboard actions" style={{ position: "fixed", left: position.x, top: position.y, right: "auto", zIndex: 95, width: 180 }} onKeyDown={moveFocus}>
+  return createPortal(<div ref={menu} className="context-menu clipboard-context-menu no-drag" role="menu" aria-label="Clipboard actions" style={{ position: "fixed", left: position.x, top: position.y, right: "auto", zIndex: 95, width: onSendContext ? 220 : 180 }} onKeyDown={moveFocus}>
     <button type="button" role="menuitem" disabled={!canCopy} onClick={action(onCopy)}><Copy size={14} /> Copy{shortcuts?.copy && <kbd aria-hidden="true">{shortcuts.copy}</kbd>}</button>
     <button type="button" role="menuitem" disabled={!canCut} onClick={action(onCut)}><Scissors size={14} /> Cut{shortcuts?.cut && <kbd aria-hidden="true">{shortcuts.cut}</kbd>}</button>
     <button type="button" role="menuitem" onClick={action(onPaste)}><ClipboardPaste size={14} /> Paste{shortcuts?.paste && <kbd aria-hidden="true">{shortcuts.paste}</kbd>}</button>
+    {onSendContext && <><div className="context-menu-separator" />
+      <button type="button" role="menuitem" onClick={action(onSendContext)}><Send size={14} /> Send context to…</button></>}
+    {onRemember && <button type="button" role="menuitem" onClick={action(onRemember)}><BookmarkPlus size={14} /> Remember this…</button>}
   </div>, document.body);
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { requestTerminalClose, terminalCloseOptions } from "../src/main/application/terminal-close-confirmation";
+import { requestTerminalClose, QuitDecision } from "../src/main/application/terminal-close-confirmation";
 
 test("tab close returns running programs and inspection failures for an app confirmation", async () => {
   for (const inspection of [
@@ -32,28 +32,15 @@ test("idle tab closes immediately and confirmed close skips another inspection",
   assert.deepEqual(killed, ["idle", "confirmed"]);
 });
 
-test("idle terminals close or quit without a confirmation", () => {
-  for (const action of ["quit", "close"] as const) {
-    assert.equal(terminalCloseOptions({ running: [], unchecked: [] }, action), undefined);
-  }
-});
-
-test("confirmation identifies every terminal and program without truncating the list", () => {
-  const running = Array.from({ length: 12 }, (_, i) => `workspace / Terminal ${i + 1} — node`);
-  const options = terminalCloseOptions({ running, unchecked: [] }, "quit")!;
-  assert.match(options.message!, /Programs are still running/);
-  for (const line of running) assert.ok(options.detail!.includes(line));
-  assert.deepEqual(options.buttons, ["Quit Super Thread", "Cancel"]);
-  assert.equal(options.defaultId, 1);
-  assert.equal(options.cancelId, 1);
-  assert.deepEqual(terminalCloseOptions({ running, unchecked: [] }, "close")!.buttons, ["Close Terminal", "Cancel"]);
-});
-
-test("an inconclusive check is separated from confirmed running programs", () => {
-  const unchecked = ["workspace / Terminal 1 — SSH unavailable"];
-  const options = terminalCloseOptions({ running: [], unchecked }, "quit")!;
-  assert.equal(options.message, "Terminal activity could not be checked");
-  assert.doesNotMatch(options.detail!, /Programs still running/);
-  const mixed = terminalCloseOptions({ running: ["workspace / Terminal 2 — vim"], unchecked }, "quit")!;
-  assert.match(mixed.detail!, /Programs still running:[\s\S]*Terminal 2[\s\S]*Could not check these terminals:[\s\S]*Terminal 1/);
+test("only the current window and request can confirm quit, including after cancellation", async () => {
+  const decision = new QuitDecision();
+  const first = decision.wait(1, "one");
+  decision.answer(2, "one", true);
+  decision.answer(1, "one", "true");
+  decision.answer(1, "one", false);
+  assert.equal(await first, false);
+  const second = decision.wait(1, "two");
+  decision.answer(1, "one", false);
+  decision.answer(1, "two", true);
+  assert.equal(await second, true);
 });

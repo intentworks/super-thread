@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Box } from "lucide-react";
 import type { ReactNode } from "react";
@@ -16,6 +17,8 @@ import { useOnboarding } from "./use-onboarding";
 import { useThreadProvisioning } from "./use-thread-provisioning";
 import { useWorkThreadCreationLifecycle } from "./use-work-thread-creation";
 import { useWorkspaceEvents } from "./use-workspace-events";
+import { Modal } from "./components/Modal";
+import { useWeeklyDocument } from "./use-weekly-document";
 import { useWorkspacePage } from "./use-workspace-page";
 
 export function WorkspaceApp(): ReactNode {
@@ -32,26 +35,49 @@ export function WorkspaceApp(): ReactNode {
 function LoadedWorkbench({ snapshot }: { snapshot: AppSnapshot }): ReactNode {
   const settingsOpen = useWorkbenchStore(state => state.settingsOpen);
   const page = useWorkspacePage(snapshot);
-  const workspace = !settingsOpen && page.type === "workspace" && page.workspace.status === "ready" && !page.workspace.deletion ? page.workspace : undefined;
-  const preparation = useWorkspaceDeviceInitialization(workspace?.id);
-  const state = snapshot.deviceInitializations?.find(initialization => initialization.deviceId === workspace?.deviceId);
-  const device = snapshot.devices.find(item => item.id === workspace?.deviceId);
-  useWorkspaceEvents(preparation.blocked);
+  const scope = useWorkbenchStore(state => state.scope);
+  const drawerThreadId = useWorkbenchStore(state => state.weeklyDrawerThreadId);
+  const threadId = page.type === "document" ? page.thread.id : page.type === "workspace"
+    ? page.workspace.workThreadId : page.type === "all-work-threads" ? drawerThreadId : undefined;
+  const thread = !settingsOpen ? snapshot.workThreads.find(item => item.id === threadId) : undefined;
+  const rollover = useWeeklyDocument(thread, page.type === "all-work-threads" ? drawerThreadId
+    : page.type === "workspace" && scope.type !== "work-thread" ? page.workspace.id : scope);
+  const workspace = !rollover.blocked && !settingsOpen && page.type === "workspace" && page.workspace.status === "ready" && !page.workspace.deletion ? page.workspace : undefined;
+  const deviceInitializationId = useWorkbenchStore(state => state.deviceInitializationId);
+  const preparation = useWorkspaceDeviceInitialization(deviceInitializationId ? undefined : workspace?.id, deviceInitializationId);
+  const deviceId = deviceInitializationId ?? workspace?.deviceId;
+  useEffect(() => {
+    if (deviceInitializationId && !preparation.blocked) useWorkbenchStore.setState({ deviceInitializationId: undefined });
+  }, [deviceInitializationId, preparation.blocked]);
+  const state = snapshot.deviceInitializations?.find(initialization => initialization.deviceId === deviceId);
+  const device = snapshot.devices.find(item => item.id === deviceId);
+  const blocked = rollover.blocked || preparation.blocked;
+  useWorkspaceEvents(blocked);
   return (
     <WorkThreadAgeProvider settings={snapshot.settings}>
       <WorkbenchFrame
-        blocked={preparation.blocked}
-        settings={settingsOpen ? <SettingsPage settings={snapshot.settings} /> : null}
+        blocked={blocked}
+        settings={settingsOpen ? <SettingsPage snapshot={snapshot} /> : null}
         sidebar={<Sidebar snapshot={snapshot} />}
-        dialogs={preparation.blocked ? null : <WorkspaceDialogs snapshot={snapshot} />}
+        dialogs={blocked ? null : <WorkspaceDialogs snapshot={snapshot} />}
       >
-        <WorkspaceContent page={page} snapshot={snapshot} visible={!settingsOpen} blocked={preparation.blocked} />
+        <WorkspaceContent page={page} snapshot={snapshot} visible={!settingsOpen} blocked={blocked} />
       </WorkbenchFrame>
-      {workspace && preparation.blocked && (preparation.error || state?.status !== "ready") &&
-        <DeviceInitializationDialog workspace={workspace.name} device={device?.name}
-          step={state && "step" in state ? state.step : undefined} error={preparation.error} retry={preparation.retry}
-          back={() => useWorkbenchStore.getState().showAllWorkspaces()} />}
-      <PluginPrompts blocked={preparation.blocked} />
+      {(workspace || deviceInitializationId) && preparation.blocked &&
+        <DeviceInitializationDialog workspace={workspace?.name ?? "Remote device"} device={device?.name}
+          step={state && "step" in state ? state.step : undefined} error={preparation.error} retry={preparation.retry} skip={preparation.skip}
+          back={() => deviceInitializationId ? useWorkbenchStore.setState({ deviceInitializationId: undefined }) : useWorkbenchStore.getState().showAllWorkspaces()} />}
+      {rollover.blocked && <Modal open busy={!rollover.error} title={rollover.error ? "Could not switch weekly document" : "Switching weekly document…"}
+        description={thread?.name} onClose={() => useWorkbenchStore.getState().showAllWorkspaces()} footer={rollover.error ? <>
+          <button type="button" className="button" onClick={() => useWorkbenchStore.getState().showAllWorkspaces()}>Back</button>
+          {rollover.conflict ? <>
+            <button type="button" className="button" onClick={rollover.conflict.useSaved}>Archive saved version</button>
+            <button type="button" className="button primary" onClick={rollover.conflict.keepDraft}>Save and archive my draft</button>
+          </> : <button type="button" className="button primary" onClick={rollover.retry}>Retry</button>}
+        </> : false}>
+        <p role={rollover.error ? "alert" : "status"}>{rollover.error ?? "Saving previous weeks and opening this week’s document."}</p>
+      </Modal>}
+      <PluginPrompts blocked={blocked} />
     </WorkThreadAgeProvider>
   );
 }

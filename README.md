@@ -2,7 +2,7 @@
 
 **Switch projects. Keep your train of thought.**
 
-SuperThread is a macOS and Windows development workbench. Create a **Work Thread** for a goal and keep its terminals, browser tabs, Codex sessions, notes, and todos together across local projects and remote machines over SSH.
+SuperThread is a macOS and Windows development workbench from [IntentWorks](https://github.com/intentworks). Create a **Work Thread** for a goal and keep its terminals, browser tabs, Codex sessions, notes, and todos together across local projects and remote machines over SSH.
 
 [Download for macOS and Windows](https://github.com/intentworks/super-thread/releases) · [Quick start](#quick-start) · [Interactive demo](https://intentworks.github.io/super-thread/) · [中文介绍](https://intentworks.github.io/super-thread/zh-CN/)
 
@@ -75,5 +75,9 @@ New features are easiest to maintain as plugins while the core application is ch
 To contribute a plugin, fork this repository and open a pull request against its default branch. Put the importable package in `plugins/community/<plugin-id>/` with its manifest, runtime files, and a README. Describe how to install and test it and why each requested permission is needed. Community plugins ship with the source for manual import in **Settings → Plugins → Import Plugin**.
 
 See the repository's [Agent Guide](AGENTS.md) for guidance when working with a coding agent.
+
+## License
+
+SuperThread's software and documentation are available under the [MIT License](LICENSE). Third-party components and separately licensed plugins retain their own licenses.
 
 [Product Guide](docs/product.md) · [Plugin Development](docs/plugin-development.md)

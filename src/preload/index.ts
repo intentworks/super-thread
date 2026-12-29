@@ -1,13 +1,12 @@
 import type { WorkspaceShortcut } from "../shared/workspace-shortcuts";
 import { contextBridge, ipcRenderer } from "electron";
-import { channels, type AgentProgress, type DesktopBridge, type MenuAction, type WorkspaceFileDownloadProgress } from "../shared/contract";
+import { channels, type DesktopBridge, type QuitPrompt, type MenuAction, type WorkspaceFileDownloadProgress } from "../shared/contract";
 import type { BrowserDownload, BrowserState, BrowserTab, TerminalOutput } from "../shared/domain";
 import { plugins } from "./plugins";
 
 import type { ReportFinishProgress, WorkThreadFinishProgress } from "../shared/work-thread-finish";
 
 let finishRequestId = 0;
-let agentRequestId = 0;
 
 async function withFinishProgress<T>(report: ReportFinishProgress | undefined, invoke: (id: number) => Promise<T>): Promise<T> {
   const id = ++finishRequestId;
@@ -22,18 +21,21 @@ async function withFinishProgress<T>(report: ReportFinishProgress | undefined, i
   }
 }
 
+// A quit from the Dock can create a window before React subscribes.
+let quitPrompt: QuitPrompt | undefined;
+let showQuit: ((prompt: QuitPrompt) => void) | undefined;
+ipcRenderer.on(channels.quitPrompt, (_event, prompt: QuitPrompt) => {
+  quitPrompt = prompt;
+  showQuit?.(prompt);
+});
+
 const bridge: DesktopBridge = {
   initializeWindowsTerminal: () => ipcRenderer.invoke(channels.initializeWindowsTerminal),
   plugins,
-  async personalAgent(request, onProgress) {
-    const id = ++agentRequestId;
-    const receive = (_event: Electron.IpcRendererEvent, token: number, progress: AgentProgress) => {
-      if (token === id) onProgress?.(progress);
-    };
-    if (onProgress) ipcRenderer.on(channels.agentProgress, receive);
-    try { return await ipcRenderer.invoke(channels.personalAgent, request, id); }
-    finally { ipcRenderer.removeListener(channels.agentProgress, receive); }
-  },
+  serverDeployment: input => ipcRenderer.invoke(channels.serverDeployment, input),
+  threadTasks: input => ipcRenderer.invoke(channels.threadTasks, input),
+  serverMode: input => ipcRenderer.invoke(channels.serverMode, input),
+  assistant: input => ipcRenderer.invoke(channels.personalAgent, input),
   inspectTerminalActivity: (input) => ipcRenderer.invoke(channels.inspectTerminalActivity, input),
   browserSnapshot: (id) => ipcRenderer.invoke(channels.browserSnapshot, id),
   browseWorkspaceFiles: (input) => ipcRenderer.invoke(channels.browseWorkspaceFiles, input),
@@ -114,7 +116,12 @@ const bridge: DesktopBridge = {
   saveWorkThreadDocument: (input) => ipcRenderer.invoke(channels.saveWorkThreadDocument, input),
   reorderWorkThreads: (input) => ipcRenderer.invoke(channels.reorderWorkThreads, input),
   setWorkspacePinned: (input) => ipcRenderer.invoke(channels.setWorkspacePinned, input),
+  setWorkThreadColor: (input) => ipcRenderer.invoke(channels.setWorkThreadColor, input),
+  setWorkThreadAutonomy: (input) => ipcRenderer.invoke(channels.setWorkThreadAutonomy, input),
   setWorkThreadPinned: (input) => ipcRenderer.invoke(channels.setWorkThreadPinned, input),
+  rotateWeeklyDocument: (input) => ipcRenderer.invoke(channels.rotateWeeklyDocument, input),
+  readWeeklyArchive: (input) => ipcRenderer.invoke(channels.readWeeklyArchive, input),
+  weeklyCommits: (input) => ipcRenderer.invoke(channels.weeklyCommits, input),
   inspectBranchCommits: (id, refresh, previous) => ipcRenderer.invoke(channels.inspectBranchCommits, id, refresh, previous),
   inspectWorkThreadFinish: (id, report) => withFinishProgress(report, request => ipcRenderer.invoke(channels.inspectWorkThreadFinish, id, request)),
   finishWorkThread: (input, report) => withFinishProgress(report, request => ipcRenderer.invoke(channels.finishWorkThread, input, request)),
@@ -127,7 +134,8 @@ const bridge: DesktopBridge = {
   reopenWorkThread: (id) => ipcRenderer.invoke(channels.reopenWorkThread, id),
   deleteWorkThread: (id) => ipcRenderer.invoke(channels.deleteWorkThread, id),
   createWorkspace: (input) => ipcRenderer.invoke(channels.createWorkspace, input),
-  initializeWorkspaceDevice: (workspaceId) => ipcRenderer.invoke(channels.initializeWorkspaceDevice, workspaceId),
+  initializeWorkspaceDevice: (workspaceId, action) => ipcRenderer.invoke(channels.initializeWorkspaceDevice, workspaceId, action),
+  initializeDevice: (deviceId, action) => ipcRenderer.invoke(channels.initializeDevice, deviceId, action),
   listWorkspaceLinkCandidates: (input) => ipcRenderer.invoke(channels.listWorkspaceLinkCandidates, input),
   renameWorkspace: (input) => ipcRenderer.invoke(channels.renameWorkspace, input),
   deleteWorkspace: (id, force) => ipcRenderer.invoke(channels.deleteWorkspace, id, force),
@@ -158,10 +166,22 @@ const bridge: DesktopBridge = {
   deleteTerminalPreset: (input) => ipcRenderer.invoke(channels.deleteTerminalPreset, input),
   resumeSession: (id) => ipcRenderer.invoke(channels.resumeSession, id),
   reorderSessions: (input) => ipcRenderer.invoke(channels.reorderSessions, input),
+  rememberSelection: input => ipcRenderer.invoke(channels.rememberSelection, input),
+  organizeSelection: input => ipcRenderer.invoke(channels.organizeSelection, input),
+  contextTransfer: input => ipcRenderer.invoke(channels.contextTransfer, input),
   markSessionViewed: (id) => ipcRenderer.invoke(channels.markSessionViewed, id),
   attachSession: (id) => ipcRenderer.invoke(channels.attachSession, id),
   writeSession: (id, data) => ipcRenderer.send(channels.writeSession, id, data),
   resizeSession: (id, cols, rows) => ipcRenderer.send(channels.resizeSession, id, cols, rows),
+  onQuitPrompt: listener => {
+    showQuit = listener;
+    if (quitPrompt) listener(quitPrompt);
+    return () => { showQuit = undefined; };
+  },
+  decideQuit: (id, confirmed) => {
+    if (quitPrompt?.id === id) quitPrompt = undefined;
+    return ipcRenderer.invoke(channels.quitDecision, id, confirmed);
+  },
   killSession: (id, force) => ipcRenderer.invoke(channels.killSession, id, force),
   renameSession: (input) => ipcRenderer.invoke(channels.renameSession, input),
   onTerminalOutput: (listener) => {

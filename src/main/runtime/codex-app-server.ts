@@ -11,6 +11,8 @@ function describe(value: unknown) {
 
 export interface AgentSession {
   persistent?: boolean;
+  selectionOnly?: boolean;
+  analysisOnly?: boolean;
   threadId?: string;
   effort: "low" | "medium";
   context: Record<string, { kind: "application" | "untrusted"; value: string; name?: string }>;
@@ -77,7 +79,7 @@ export class CodexTurn {
       cwd: this.home, sandbox: "read-only", approvalPolicy: "never",
       developerInstructions: this.role, config: { mcp_servers: servers, web_search: "disabled" },
       ...(this.resume ? {threadId:this.resume, excludeTurns:true} : {
-        ephemeral: this.session?.persistent !== true, dynamicTools: agentTools
+        ephemeral: this.session?.persistent !== true, dynamicTools: this.session?.selectionOnly ? [] : agentTools
       })
     } });
   }
@@ -118,7 +120,7 @@ export class CodexTurn {
     if (!line.startsWith("{")) return;
     const { id, method, params, result, error } = JSON.parse(line);
     if (id != null && method) {
-      if (method === "item/tool/call" && this.session && this.turn && !this.completed &&
+      if (method === "item/tool/call" && this.session && !this.session.selectionOnly && this.turn && !this.completed &&
           params?.turnId === this.turn && params.threadId === this.thread && !params.namespace &&
           agentTools.some(t => t.name === params.tool) && this.calls < 8) {
         this.calls++;

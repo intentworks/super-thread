@@ -88,6 +88,10 @@ test("planning is available in confirmed Terminals while document access stays s
   assert.equal((await call(bToken, "read_document")).data.markdown, "Beta");
   const tools = await (await rpc(aToken, "tools/list")).json();
   assert.deepEqual(tools.result.tools.map(({ name }: { name: string }) => name), ["read_document", "list_work_threads", "update_document", "create_work_threads"]);
+  server.memory = (thread,sessions,input) => ({thread,sessions,input});
+  assert.deepEqual((await call(aToken, "search_memories", {query:"test"})).data,
+    {thread:"A",sessions:["terminal-a"],input:{query:"test",limit:5}});
+  assert.equal((await call(aToken, "search_memories", {query:"test",project:"outside"})).error,true);
   const firstPage = (await call(aToken, "list_work_threads")).data;
   assert.equal(firstPage.currentWorkThreadId, "A");
   assert.equal(firstPage.threads.length, 25);

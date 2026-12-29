@@ -33,3 +33,9 @@ test("future timestamps clamp to zero and invalid timestamps do not show reminde
   assert.equal(workThreadAge({ ...thread, createdAt: "invalid" }, settings, created), null);
   assert.equal(workThreadAge(thread, settings, Number.NaN), null);
 });
+
+test("ongoing work keeps its elapsed time and suppresses duration warnings until turned off", () => {
+  const now = created + 74 * DAY_MS;
+  assert.deepEqual(workThreadAge({ ...thread, ongoing: true }, settings, now), { days: 74, level: "normal" });
+  assert.deepEqual(workThreadAge({ ...thread, ongoing: false }, settings, now), { days: 74, level: "strong" });
+});

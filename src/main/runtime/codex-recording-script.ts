@@ -193,7 +193,9 @@ def emit_metadata(token, tty, session_id, event, cwd, title):
     run_id = os.environ.get("SUPERTHREAD_RECORDING_RUN_ID", "")
     if re.fullmatch(r"[a-f0-9]{32}", run_id):
         payload["runId"] = run_id
-    if title is not None:
+    if event == "Activity":
+        payload["activity"] = title
+    elif title is not None:
         payload["title"] = title
     frame = PREFIX + base64.b64encode(json.dumps(payload, ensure_ascii=False).encode()).decode() + "\x07"
     descriptor = os.open(tty, os.O_WRONLY | os.O_NOCTTY | os.O_NONBLOCK)

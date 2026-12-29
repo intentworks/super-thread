@@ -4,7 +4,7 @@ import { hostname } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import type {
   AddRemoteDeviceInput, AppSnapshot, BrowseDirectoryInput, DeleteTerminalPresetInput, Device, DeviceConnection, DeviceInitialization, DeviceInitializationStep,
-  DirectoryListing, SaveTerminalPresetInput, SetDeviceCodexRecordingInput, SshTunnelConfig, SshTunnelRuntime, UpdateRemoteDeviceInput
+  DirectoryListing, GitTrackingSetupAction, SaveTerminalPresetInput, SetDeviceCodexRecordingInput, SshTunnelConfig, SshTunnelRuntime, UpdateRemoteDeviceInput
 } from "../../shared/domain";
 import { tunnelConflicts } from "../../shared/ssh-tunnels";
 import type { SshCredentialStore } from "../persistence/ssh-credential-store";
@@ -35,6 +35,7 @@ interface DeviceDependencies {
   prepareWindowsTerminal?(): Promise<void>;
   usesPowerShell?(connection: DeviceConnection): boolean;
   prepareTerminal?(connection: DeviceConnection): Promise<void>;
+  prepareGitTracking?(connection: DeviceConnection): Promise<unknown>;
   startMcp?(): Promise<void>;
   credentials?: Pick<SshCredentialStore, "prepare" | "remove">;
   documentPort(): number | undefined;
@@ -118,26 +119,33 @@ export class DeviceService {
     return JSON.stringify([connection, !!this.deps.usesPowerShell?.(connection)]);
   }
 
-  initializeDevice(deviceId: string): Promise<void> {
+  initializeDevice(deviceId: string, action: GitTrackingSetupAction = "check"): Promise<void> {
     const snapshot = this.store.snapshot();
     requireDevice(snapshot, deviceId);
     const connection = requireConnection(snapshot, deviceId);
     const signature = this.initializationKey(connection);
     const existing = this.deviceSetups.get(deviceId);
-    if (existing?.connection === signature && (existing.state.status === "initializing" ||
-      (existing.state.status === "ready" && (connection.transport === "local" || !this.deps.startMcp || this.managedTunnel(deviceId)?.status === "active")))) {
+    const state = existing?.connection === signature ? existing.state : undefined;
+    if (action === "skip" && !(state?.status === "failed" && state.step === "git-hook")) {
+      throw new Error("Git commit tracking can only be skipped after its initialization fails.");
+    }
+    if (state?.status === "failed" && state.step === "git-hook" && action === "check") return existing!.completion;
+    if (existing?.connection === signature && (existing.state.status === "initializing" || (action === "check" &&
+      (existing.state.status === "ready" && (connection.transport === "local" || !this.deps.startMcp || this.managedTunnel(deviceId)?.status === "active"))))) {
       return existing.completion;
     }
+    const warning = action === "skip" && state?.status === "failed" ? state.error :
+      action === "check" && state?.status === "ready" ? state.gitTrackingWarning : undefined;
     const setup: DeviceSetup = {
       connection: signature,
       state: { deviceId, status: "initializing", step: "connection" },
-      completion: Promise.resolve().then(() => this.runInitialization(connection, setup))
+      completion: Promise.resolve().then(() => this.runInitialization(connection, setup, warning))
     };
     this.deviceSetups.set(deviceId, setup);
     return setup.completion;
   }
 
-  private async runInitialization(connection: DeviceConnection, setup: DeviceSetup): Promise<void> {
+  private async runInitialization(connection: DeviceConnection, setup: DeviceSetup, gitTrackingWarning?: string): Promise<void> {
     const { deviceId, transport } = connection;
     const { prepareWindowsTerminal, prepareTerminal, startMcp, codexInstaller } = this.deps;
     const nativeShell = this.deps.usesPowerShell?.(connection);
@@ -145,6 +153,8 @@ export class DeviceService {
     if (transport === "ssh") steps.push(["connection", () => this.probeConnection(connection)]);
     if (transport === "local" && prepareWindowsTerminal) steps.push(["windows-terminal", prepareWindowsTerminal]);
     if (!nativeShell && prepareTerminal) steps.push(["terminal", () => prepareTerminal(connection)]);
+    const prepareGit = this.deps.prepareGitTracking;
+    if (transport === "ssh" && prepareGit && !gitTrackingWarning) steps.push(["git-hook", async () => { await prepareGit(connection); }]);
     if (!nativeShell && codexInstaller) steps.push(["skill", () => this.ensurePlanningSkill(connection)]);
     if (startMcp) steps.push(["mcp", async () => {
       await startMcp();
@@ -166,7 +176,7 @@ export class DeviceService {
         await run();
       }
       assertCurrent();
-      setup.state = { deviceId, status: "ready" };
+      setup.state = { deviceId, status: "ready", ...(gitTrackingWarning ? { gitTrackingWarning } : {}) };
     } catch (error) {
       setup.state = { deviceId, status: "failed", step, error: errorMessage(error) };
       throw error;

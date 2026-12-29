@@ -1,3 +1,4 @@
+import { localCalendarWeek } from "../src/shared/weekly-review";
 import { FILE_PREVIEW_PLUGIN_ID, type FilePreviewTab } from "../src/shared/plugins/file-preview";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
@@ -131,7 +132,7 @@ test("finish previews checks without mutation, deletes all owned workspaces and 
   await f.service.finishWorkThread(f.input());
   const after = f.service.snapshot();
   assert.equal(after.workThreads[0]!.status, "finished");
-  assert.equal(after.workThreads[0]!.document, "Keep my Doc");
+  assert.match(after.workThreads[0]!.document!, /^Keep my Doc\n\n## Work Summary/);
   assert.deepEqual(after.workThreads[0]!.projectIds, ["project"]);
   assert.deepEqual(after.workThreads[0]!.todos, before.workThreads[0]!.todos);
   assert.ok(after.workThreads[0]!.finishedAt);
@@ -268,7 +269,8 @@ test("deletion retains structured submodule evidence independently of Doc autosa
   const loaded = await new JsonStore(f.statePath).load();
   const record = loaded.workThreads[0]!.workspaceChanges!.find((item) => item.workspaceId === "one")!;
   assert.deepEqual(record.changes, changes);
-  assert.equal(loaded.workThreads[0]!.document, "An unrelated Doc edit");
+  assert.match(loaded.workThreads[0]!.document!, /^An unrelated Doc edit\n\n## Work Summary/);
+  assert.match(loaded.workThreads[0]!.document!, /deps\/core/);
   assert.equal(loaded.workThreads[0]!.status, "finished");
 });
 
@@ -294,7 +296,9 @@ for (const outcome of ["completed", "cancelled"] as const) {
     await f.service.reopenWorkThread(f.threadId);
     const loaded = await new JsonStore(f.statePath).load();
     const thread = loaded.workThreads[0]!;
-    assert.equal(thread.document, "Keep this draft");
+    assert.match(thread.document!, /^Keep this draft\n\n## Work Summary/);
+    assert.equal(thread.document!.match(/## Work Summary/g)?.length, 1);
+    assert.match(thread.document!, /期间工作/);
     assert.equal(thread.completion?.outcome, outcome);
     assert.equal(thread.workspaceChanges!.length, 2);
     assert.ok(thread.workspaceChanges!.every((record) => record.outcome === "deleted"));
@@ -452,4 +456,56 @@ test("live Changes persists an inferred baseline once and reuses it after restar
   await restarted.initialize();
   await restarted.inspectBranchCommits("one", true);
   assert.deepEqual(seen, [undefined, baseline, baseline]);
+});
+
+test("weekly rollover archives notes and attributed activity exactly once, and Finish includes earlier weeks", async () => {
+  const current = localCalendarWeek(new Date());
+  const prior = localCalendarWeek(current.start, -1);
+  const hash = "a".repeat(40);
+  const f = await fixture({
+    inspectBranchCommits: async () => ({ commits: [
+      { hash, subject: "Worktree | weekly", committedAt: prior.start.toISOString() }
+    ] })
+  });
+  const otherId = await f.service.createWorkThread({ name: "Other thread" });
+  await f.store.update(draft => {
+    const thread = draft.workThreads.find(item => item.id === f.threadId)!;
+    thread.ongoing = true;
+    thread.documentWeek = prior.firstDay;
+    thread.codexSessions = [{
+      codexSessionId: "codex", projectId: "project", projectName: "Repo", projectCode: "repo",
+      deviceId: "dev_local", deviceName: "Local", workspaceId: "main", workspaceName: "main",
+      terminalId: "session-main", cwd: "/repo", sessionTitle: "Codex | session",
+      firstSeenAt: prior.start.toISOString(), lastSeenAt: current.start.toISOString(),
+      activityDays: [prior.firstDay, current.firstDay]
+    }];
+  });
+  const emit = (subject: string, hash: string) => f.terminals.emit("git-tracking", {
+    terminalId: "session-main", workspaceId: "main", branch: "main", commit: {
+      hash, subject, committedAt: prior.start.toISOString()
+    }
+  });
+  emit("Main | weekly", "b".repeat(40));
+  await f.store.update(() => {});
+  assert.equal(f.service.snapshot().workThreads.find(item => item.id === otherId)!.mainCommits, undefined);
+  assert.throws(() => f.service.readWeeklyArchive(otherId, prior.firstDay), /ongoing work/);
+  await assert.rejects(f.service.rotateWeeklyDocument(f.threadId, 5), /document or workspaces changed/);
+  assert.equal(f.service.snapshot().workThreads[0]!.document, "Keep my Doc");
+  await Promise.all([f.service.rotateWeeklyDocument(f.threadId, 0), f.service.rotateWeeklyDocument(f.threadId, 0)]);
+  const thread = f.service.snapshot().workThreads[0]!;
+  assert.equal(thread.document, "");
+  assert.equal(thread.documentWeek, current.firstDay);
+  assert.deepEqual(thread.archivedWeeks, [prior.firstDay]);
+  assert.equal(thread.weeklyArchives, undefined);
+  const archive = f.service.readWeeklyArchive(f.threadId, prior.firstDay)!;
+  assert.match(archive, /^Keep my Doc\n\n## Weekly Review/);
+  for (const value of ["Worktree", "Main", "Codex"]) assert.ok(archive.includes(value + " \\|"));
+  await f.service.finishWorkThread(f.input());
+  const doc = f.service.snapshot().workThreads[0]!.document!;
+  assert.match(doc, /Changes \(2\)/);
+  assert.match(doc, /Codex sessions \(1\)/);
+  await f.service.reopenWorkThread(f.threadId);
+  await f.service.finishWorkThread(f.input());
+  assert.match(f.service.snapshot().workThreads[0]!.document!.slice(doc.length), /Changes \(0\)/);
+  assert.equal(f.service.readWeeklyArchive(f.threadId, prior.firstDay), archive);
 });

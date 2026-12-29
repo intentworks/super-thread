@@ -4,6 +4,7 @@ import type { AppSnapshot, Device, DeviceConnection, Project, Workspace, WorkThr
 /** Updates run against the latest serialized draft, including checks after device I/O. */
 export interface RecordStore {
   snapshot(): AppSnapshot;
+  exclusive?<T>(operation: () => Promise<T>): Promise<T>;
   update(mutator: (draft: AppSnapshot) => void): Promise<AppSnapshot>;
 }
 

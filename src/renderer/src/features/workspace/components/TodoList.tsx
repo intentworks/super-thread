@@ -1,7 +1,8 @@
 import { desktopError } from "../desktop-error";
 import { ArrowLeft, CalendarPlus, History, Pencil, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { isTodoSaving, todoCompletionOptions, useTodoCompletionView } from "../todo-completion";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import type { AppSnapshot, Todo, WorkThread } from "@/shared/domain";
 import { completedTodoGroups, incompleteTodoGroups, localTodoDate, todoEntries, todoThreadOptions, type TodoEntry } from "@/shared/todos";
@@ -57,7 +58,10 @@ export function TodoList({ snapshot, thread, showHistory }: TodoListProps): Reac
   const activeThreads = snapshot ? todoThreadOptions(snapshot.workThreads) : [];
   const selectedThread = thread?.id ?? (threadId || undefined);
   const canCreate = thread ? thread.status !== "finished" : !selectedThread || activeThreads.some((target) => target.id === selectedThread);
-  const entries = snapshot ? todoEntries(snapshot.workThreads, snapshot.standaloneTodos) : todoEntries([thread]);
+  const view = useTodoCompletionView();
+  const completion = useMutation(todoCompletionOptions(client, input => window.desktop.updateTodo(input)));
+  const entries = (snapshot ? todoEntries(snapshot.workThreads, snapshot.standaloneTodos) : todoEntries([thread]))
+    .map(({ todo, thread }) => ({ todo: view.display(todo, thread?.id), thread }));
   const today = localTodoDate(new Date(clock));
   const mutate = async (action: () => Promise<void>): Promise<boolean> => {
     try {
@@ -66,6 +70,7 @@ export function TodoList({ snapshot, thread, showHistory }: TodoListProps): Reac
       setClock(Date.now());
       return true;
     } catch (error) {
+      await client.invalidateQueries({ queryKey: ["snapshot"] });
       toast.error(desktopError(error));
       return false;
     }
@@ -82,7 +87,12 @@ export function TodoList({ snapshot, thread, showHistory }: TodoListProps): Reac
     }
   };
   const renderRow = ({ thread: owner, todo }: TodoEntry, urgency?: "overdue" | "today"): React.ReactNode =>
-    <TodoRow key={todo.id} todo={todo} thread={owner} showThread={Boolean(snapshot)} urgency={urgency} busy={busy} run={run} saveEdit={mutate} />;
+    <TodoRow key={todo.id} todo={todo} thread={owner} showThread={Boolean(snapshot)} urgency={urgency}
+      busy={busy || view.isPending(todo, owner?.id)} run={run} saveEdit={mutate}
+      onComplete={completed => {
+        const input = { workThreadId: owner?.id, id: todo.id, completed };
+        if (!isTodoSaving(client, input)) completion.mutate(input);
+      }} />;
 
   if (showHistory) {
     const completed = completedTodoGroups(entries);
@@ -141,10 +151,11 @@ function TodoDateField({ value, disabled, onChange }: { value: string; disabled:
   </div>;
 }
 
-function TodoRow({ todo, thread, showThread, urgency, busy, run, saveEdit }: {
+function TodoRow({ todo, thread, showThread, urgency, busy, run, saveEdit, onComplete }: {
   todo: Todo; thread?: WorkThread; showThread: boolean; urgency?: "overdue" | "today"; busy: boolean;
   run(action: () => Promise<void>): Promise<boolean>;
   saveEdit(action: () => Promise<void>): Promise<boolean>;
+  onComplete(completed: boolean): void;
 }): React.ReactNode {
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(todo.title);
@@ -198,7 +209,7 @@ function TodoRow({ todo, thread, showThread, urgency, busy, run, saveEdit }: {
   const createdAt = new Date(todo.createdAt);
   const completedAt = todo.completedAt ? new Date(todo.completedAt) : undefined;
   return <div className={`todo-row todo-item ${todo.completedAt ? "completed" : ""}`}>
-    <input type="checkbox" aria-label={`${todo.completedAt ? "Reopen" : "Complete"} ${todo.title}`} checked={Boolean(todo.completedAt)} disabled={busy} onChange={(event) => void run(() => window.desktop.updateTodo({ ...target, completed: event.target.checked }))} />
+    <input type="checkbox" aria-label={`${todo.completedAt ? "Reopen" : "Complete"} ${todo.title}`} checked={Boolean(todo.completedAt)} disabled={busy} onChange={event => onComplete(event.target.checked)} />
     <span className="todo-title selectable">{todo.title}</span>
     <small className="todo-meta">
       {showThread && <span>{thread?.name ?? "No work thread"}{thread?.status === "planned" ? " · Planned" : thread?.status === "pending" ? " · Pending" : thread?.status === "finished" ? " · Finished" : ""}</span>}

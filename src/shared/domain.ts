@@ -1,3 +1,4 @@
+import type { CommitTrackingGap, ThreadCommit, WeeklyArchive } from "./thread-archive";
 import type { BundledPluginStatus } from "./plugins/contract";
 import type { ThreadEnvironment, InsertBefore, Provisioning } from "./thread-environment";
 import type { WorkThreadPlan } from "./work-thread-plan";
@@ -6,11 +7,12 @@ import type { WorkspaceGitBaseline, WorkspaceChangeRecord } from "./workspace-ch
 import type { WorkThreadCompletion } from "./work-thread-finish";
 
 export type DeviceStatus = "online" | "offline" | "unknown";
-export type DeviceInitializationStep = "windows-terminal" | "connection" | "terminal" | "skill" | "mcp";
+export type DeviceInitializationStep = "windows-terminal" | "connection" | "terminal" | "git-hook" | "skill" | "mcp";
 export type DeviceInitialization =
   | { deviceId: string; status: "initializing"; step: DeviceInitializationStep }
   | { deviceId: string; status: "failed"; step: DeviceInitializationStep; error: string }
-  | { deviceId: string; status: "ready" };
+  | { deviceId: string; status: "ready"; gitTrackingWarning?: string };
+export type GitTrackingSetupAction = "check" | "retry" | "skip";
 export type WorkThreadStatus = "planned" | "active" | "pending" | "finished";
 export type WorkspaceStatus = "creating" | "ready" | "error";
 export type WorkspaceKind = "main" | "worktree";
@@ -20,7 +22,7 @@ export type SessionKind = ManagedSessionKind;
 export type SessionActivityStatus = "idle" | "busy" | "waiting-input" | "unknown";
 export type SessionExitReason = "process-exit" | "user-closed" | "runtime-stopped" | "restore-failed";
 
-export const CURRENT_SCHEMA_VERSION = 22;
+export const CURRENT_SCHEMA_VERSION = 23;
 
 export interface AppSettings {
   workThreadTemplate: string;
@@ -42,18 +44,49 @@ export interface CreateTodoInput { workThreadId?: string; title: string; date?: 
 export interface TodoTarget { workThreadId?: string; id: string; }
 export interface UpdateTodoInput extends TodoTarget { title?: string; date?: string | null; completed?: boolean; }
 
+export const workThreadColors = ["red", "orange", "yellow", "green", "blue", "purple"] as const;
+export type WorkThreadColor = typeof workThreadColors[number];
+
+export interface SetWorkThreadColorInput {
+  id: string;
+  color: WorkThreadColor | null;
+}
+
+export interface SetWorkThreadAutonomyInput {
+  id: string;
+  enabled: boolean;
+  workspaceId: string;
+  dailyTime: string;
+  timeZone: string;
+}
+
 export interface WorkThread {
   id: string;
   name: string;
   status: WorkThreadStatus;
+  ongoing?: boolean;
   plan?: WorkThreadPlan;
+  autonomousExecution?: {
+    enabled: boolean;
+    workspaceId: string;
+    dailyTime: string;
+    timeZone: string;
+  };
   environment?: ThreadEnvironment;
   provisioning?: Provisioning;
   pinned: boolean;
   sidebarOrder?: number;
+  color?: WorkThreadColor;
   document?: string;
   documentRevision?: number;
   documentUpdatedAt?: string;
+  documentWeek?: string;
+  weeklyArchives?: WeeklyArchive[];
+  archivedWeeks?: string[];
+  mainCommits?: ThreadCommit[];
+  commitTrackingGaps?: CommitTrackingGap[];
+  lastFinishCommitKeys?: string[];
+  supersededMainCommitKeys?: string[];
   todos?: Todo[];
   /** Projects retained after successful workspace deletion, including Finish. */
   projectIds?: string[];
@@ -81,6 +114,8 @@ export interface Project {
   name: string;
   repositoryUrl?: string;
   defaultBranch?: string;
+  /** Optional comparison target for Changes, independent of worktree creation. */
+  baseBranch?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -115,12 +150,16 @@ export interface CodexSessionRecord {
   sessionTitle?: string;
   firstSeenAt: string;
   lastSeenAt: string;
+  /** Local calendar dates observed by the recorder. */
+  activityDays?: string[];
 }
 
 export interface SetDeviceCodexRecordingInput { deviceId: string; enabled: boolean; }
 
 /** Current CLI attachments only; never written to the domain store. */
 export interface RunningCodexSession {
+  /** Current idle interval confirmed by Codex for context paste. */
+  idleVersion?: string;
   runId: string;
   terminalId: string;
   codexSessionId: string;
@@ -223,6 +262,7 @@ export interface Workspace {
   branch: string;
   baseBranch: string;
   gitBaseline?: WorkspaceGitBaseline;
+  changesBaseline?: { baseBranch: string; baseline: WorkspaceGitBaseline };
   /** Durable deletion evidence, retained until forward cleanup completes (including standalone workspaces). */
   deletion?: WorkspaceChangeRecord;
   /** Legacy snapshot metadata; no runtime integration. */
@@ -309,6 +349,7 @@ export interface BrowserLayoutInput {
 }
 
 export interface AppSnapshot {
+  taskBoards?: import("./tasks").TaskBoard[];
   deviceInitializations?: DeviceInitialization[];
   runningCodexSessions?: RunningCodexSession[];
   terminalPrograms?: TerminalProcessInspection[];
@@ -349,6 +390,7 @@ export interface CreateWorkThreadInput {
   plan?: WorkThreadPlan | null;
   name: string;
   content?: string;
+  ongoing?: boolean;
 }
 
 export interface RenameWorkThreadInput {
@@ -411,6 +453,7 @@ export type SetupProjectInput =
   | { projectId: string; deviceId: string; mode: "clone"; parentDirectory: string };
 
 export interface UpdateProjectInput {
+  baseBranch?: string;
   id: string;
   name: string;
   code: string;

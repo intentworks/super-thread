@@ -1,3 +1,7 @@
+import type { WeeklyCommitsInput } from "../../shared/contract";
+import { localCalendarWeek, type WeeklyCommitHistory } from "../../shared/weekly-review";
+import { archivedWeekCommits, appendArchive, archiveMarkdown } from "./thread-archive";
+import { activeOnWeek, trackingGapInWeek, type ThreadCommit, type WeeklyArchive } from "../../shared/thread-archive";
 import { customAgentOwner, type AgentSettingsInput } from "../../shared/plugins/agent-settings";
 import { DeviceService, type DeviceTunnelRuntime, type WorkspaceDirectoryRuntime } from "./device-service";
 export type { DeviceTunnelRuntime, WorkspaceDirectoryRuntime } from "./device-service";
@@ -8,7 +12,7 @@ import { ThreadContentService } from "./thread-content-service";
 import { removeWorkspaceTabs, WorkspaceTabService } from "./workspace-tab-service";
 import { WorkspacePublishingService } from "./workspace-publishing-service";
 import { errorMessage, id, now, requireConnection, requireDevice, requireProject, requireWorkspace, requireWorkThread } from "./records";
-import { appSettingsSchema, setWorkspacePinnedSchema, type AgentThreadChange } from "../../shared/contract";
+import { projectBaseBranchSchema, appSettingsSchema, setWorkspacePinnedSchema, type AgentThreadChange } from "../../shared/contract";
 import type { ConfigureThread } from "../../shared/thread-environment";
 import type { SetWorkThreadPlanInput } from "../../shared/work-thread-plan";
 import type { FinishWorkThreadInput, ReportFinishProgress, WorkspaceCleanupStep, WorkspaceDeleteInspection } from "../../shared/work-thread-finish";
@@ -26,7 +30,7 @@ import { posix } from "node:path";
 import type {
   CreateTodoInput, UpdateTodoInput, TodoTarget,
   AddProjectInput,
-  AddRemoteDeviceInput,
+  AddRemoteDeviceInput, GitTrackingSetupAction,
   SetDeviceCodexRecordingInput,
   AppSnapshot,
   InspectTerminalActivityInput,
@@ -48,6 +52,8 @@ import type {
   RenameWorkspaceInput,
   RenameWorkThreadInput,
   SetWorkThreadPinnedInput,
+  SetWorkThreadColorInput,
+  SetWorkThreadAutonomyInput,
   SetWorkspacePinnedInput,
   ReorderWorkThreadsInput,
   SaveWorkThreadDocumentInput,
@@ -68,6 +74,16 @@ import type { CodexDeviceInstaller, CodexRecordingEvent } from "../runtime/codex
 import { SuperThreadMcp, type CodexWorkThreadScope } from "../runtime/superthread-mcp";
 import type { WindowsTerminalService } from "./windows-terminal-service";
 
+function changesTarget(snapshot: AppSnapshot, workspace: Workspace) {
+  const configured = snapshot.projects.find(project => project.id === workspace.projectId)?.baseBranch;
+  const original = workspace.baseBranch || "HEAD";
+  const base = projectBaseBranchSchema.parse(configured ?? "") || original;
+  const override = base !== original;
+  const baseline = !override ? workspace.gitBaseline :
+    workspace.changesBaseline?.baseBranch === base ? workspace.changesBaseline.baseline : undefined;
+  return { base, baseline, override };
+}
+
 export interface WorkspaceGitRuntime {
   inspect(repositoryPath: string): Promise<RepositoryInfo>;
   clone(repositoryUrl: string, parentDirectory: string): Promise<RepositoryInfo>;
@@ -76,6 +92,7 @@ export interface WorkspaceGitRuntime {
   linkWorktreePaths(checkoutPath: string, workspacePath: string, paths: string[]): Promise<void>;
   hasGitMetadata?(path: string): Promise<boolean>;
   captureWorkspaceBaseline?(workspacePath: string): Promise<WorkspaceGitBaseline>;
+  weeklyCommits?(path: string, start: number, end: number, baseBranch?: string, baseline?: WorkspaceGitBaseline): Promise<WeeklyCommitHistory>;
   inspectBranchCommits?(path: string, base: string, refresh: boolean, previous?: string, baseline?: WorkspaceGitBaseline): Promise<RepositoryCommits | null>;
   inspectWorkspaceChanges?(workspacePath: string, baseBranch: string, baseline?: WorkspaceGitBaseline): Promise<WorkspaceChangeInspection>;
   inspectWorkspaceDeleteRisk(checkoutPath: string, workspacePath: string, branch: string, baseBranch: string, baseline?: WorkspaceGitBaseline): Promise<WorkspaceDeleteRisk>;
@@ -96,11 +113,23 @@ export class WorkspaceService extends EventEmitter {
   private readonly publishing: WorkspacePublishingService;
   readonly workThreadCreation = new WorkThreadCreationCoordinator(this, (state) => this.emit("work-thread-creation-changed", state));
   private readonly deletingWorkspaceIds = new Set<string>();
+  setMemoryReader(reader: {lookup(...args: Parameters<import("./assistant").Assistant["lookup"]>): unknown}) {
+    if (this.superThreadMcp) this.superThreadMcp.memory = (thread, sessions, input) => {
+      const { workspaces, sessions: records } = this.store.snapshot();
+      const projects = sessions.map(id => {
+        const session = records.find(s => s.id === id);
+        return workspaces.find(w => w.id === session?.workspaceId && w.workThreadId === thread)?.projectId;
+      });
+      if (!projects.length || projects.includes(undefined)) return [];
+      return reader.lookup(thread, new Set(projects).size === 1 ? projects[0] : undefined, input);
+    };
+  }
   private readonly superThreadMcp?: SuperThreadMcp;
   private mcpStartup?: Promise<void>;
   private readonly devices: DeviceService;
   private readonly sessions: TerminalSessionService;
   private readonly threads: WorkThreadLifecycleService;
+  private readonly weeklyRollovers = new Map<string, Promise<void>>();
 
   constructor(
     private readonly store: JsonStore,
@@ -153,6 +182,7 @@ export class WorkspaceService extends EventEmitter {
       codexInstaller, credentials: sshCredentials, documentPort: () => this.superThreadMcp?.port,
       prepareWindowsTerminal: windowsTerminal && (() => windowsTerminal.prepare()),
       usesPowerShell: windowsTerminal?.usesPowerShell,
+      prepareGitTracking: this.superThreadMcp ? connection => terminals.prepareGitTracking(connection) : undefined,
       prepareTerminal: this.superThreadMcp ? connection => terminals.prepareDevice(connection) : undefined,
       startMcp: this.superThreadMcp ? () => this.startSuperThreadMcp() : undefined,
       tunnelsChanged: () => this.emit("tunnels-changed"), changed
@@ -161,6 +191,7 @@ export class WorkspaceService extends EventEmitter {
       threads: this.threads, mcp: this.superThreadMcp, isDeletingWorkspace,
       documentPort: device => this.devices.documentPort(device),
       usesPowerShell: windowsTerminal?.usesPowerShell,
+      gitTrackingEnabled: Boolean(this.superThreadMcp),
       initializeDevice: this.superThreadMcp ? deviceId => this.devices.initializeDevice(deviceId) : undefined,
       browseDirectory: input => this.devices.browseDirectory(input),
       checkAgent: async (deviceId, command) => { await this.devices.runCommand(deviceId, command); },
@@ -230,15 +261,36 @@ export class WorkspaceService extends EventEmitter {
 
   snapshot(): AppSnapshot {
     const snapshot = this.store.snapshot();
-    return { ...snapshot, ...this.sessions.runtimeState(snapshot.sessions), deviceInitializations: this.devices.initializationStates(snapshot) };
+    const workThreads = snapshot.workThreads.map(({ weeklyArchives, ...thread }) => ({
+      ...thread, ...(weeklyArchives?.length ? { archivedWeeks: weeklyArchives.map(archive => archive.week) } : {})
+    }));
+    return { ...snapshot, workThreads, ...this.sessions.runtimeState(snapshot.sessions), deviceInitializations: this.devices.initializationStates(snapshot) };
   }
 
-  async initializeWorkspaceDevice(workspaceId: string): Promise<void> {
+  async initializeDevice(deviceId: string, action?: GitTrackingSetupAction): Promise<void> {
+    await this.devices.initializeDevice(deviceId, action);
+    if (action !== "skip") return;
+    await this.store.update(draft => {
+      const device = requireDevice(draft, deviceId);
+      for (const thread of draft.workThreads) {
+        if (!draft.workspaces.some(workspace => workspace.workThreadId === thread.id && workspace.deviceId === deviceId &&
+            workspace.kind === "main" && draft.checkouts.find(checkout => checkout.id === workspace.checkoutId)?.isGit !== false)) continue;
+        const gaps = thread.commitTrackingGaps ??= [];
+        if (!gaps.some(gap => gap.deviceId === deviceId && !gap.endedAt)) {
+          gaps.push({ deviceId, deviceName: device.name, startedAt: now() });
+        }
+      }
+    });
+    this.changed();
+  }
+
+  async initializeWorkspaceDevice(workspaceId: string, action?: GitTrackingSetupAction): Promise<void> {
     const workspace = requireWorkspace(this.store.snapshot(), workspaceId);
     if (workspace.status !== "ready" || workspace.deletion || this.deletingWorkspaceIds.has(workspaceId)) {
       throw new Error("Workspace is unavailable");
     }
-    await this.devices.initializeDevice(workspace.deviceId);
+    await this.initializeDevice(workspace.deviceId, action);
+    await this.sessions.restoreInterruptedSessions(workspaceId);
   }
 
   // Preserve the IPC and native runtime entry points while each service owns its business rules.
@@ -246,6 +298,21 @@ export class WorkspaceService extends EventEmitter {
   updateProject(input: UpdateProjectInput) { return this.projects.updateProject(input); }
   deleteProject(projectId: string) { return this.projects.deleteProject(projectId); }
   setupProject(input: SetupProjectInput) { return this.projects.setupProject(input); }
+
+  rememberSelection(input: import("../../shared/contract").RememberSelection) {
+    const { id, workspaceId, baseRevision, kind, text } = input;
+    const source = requireWorkspace(this.store.snapshot(), workspaceId);
+    const name = source.name.replace(/[\r\n]/g, " ").replace(/[\\\x60*_[\]<>]/g, "\\$&");
+    const markdown = "### " + kind + "\n\n" + text.trim() + "\n\n_From " + name + " · " + now() + "_";
+    return this.content.editDocument(id, baseRevision, { kind:"append", markdown }, () => {
+      this.threads.assertThreadNotFinishing(id);
+      const latest = this.store.snapshot();
+      const thread = requireWorkThread(latest, id);
+      const workspace = requireWorkspace(latest, workspaceId);
+      return thread.status !== "finished" && workspace.workThreadId === id && workspace.name === source.name &&
+        workspace.status === "ready" && !workspace.deletion;
+    });
+  }
 
   saveWorkThreadDocument(input: SaveWorkThreadDocumentInput) { return this.content.saveWorkThreadDocument(input); }
   createTodo(input: CreateTodoInput) { return this.content.createTodo(input); }
@@ -279,7 +346,11 @@ export class WorkspaceService extends EventEmitter {
   tunnelStatuses() { return this.devices.tunnelStatuses(); }
   addDevice(input: AddRemoteDeviceInput) { return this.devices.addDevice(input); }
   updateDevice(input: UpdateRemoteDeviceInput) { return this.devices.updateDevice(input); }
-  setDeviceCodexRecording(input: SetDeviceCodexRecordingInput) { return this.devices.setDeviceCodexRecording(input); }
+  async setDeviceCodexRecording(input: SetDeviceCodexRecordingInput) {
+    const result = await this.devices.setDeviceCodexRecording(input);
+    if (!input.enabled) this.sessions.clearCodexDevice(input.deviceId);
+    return result;
+  }
   deleteDevice(deviceId: string) { return this.devices.deleteDevice(deviceId); }
   pingDevices() { return this.devices.pingDevices(); }
   browseDirectory(input: BrowseDirectoryInput) { return this.devices.browseDirectory(input); }
@@ -291,7 +362,7 @@ export class WorkspaceService extends EventEmitter {
 
   recordCodexSession(event: CodexRecordingEvent) { return this.sessions.recordCodexSession(event); }
   createSession(input: CreateSessionInput) { return this.sessions.createSession(input); }
-  resumeCodexSession(input: CodexSessionLinkInput) { return this.sessions.resumeCodexSession(input); }
+  resumeCodexSession(input: import("../../shared/contract").ResumeCodexInput) { return this.sessions.resumeCodexSession(input); }
   unlinkCodexSession(input: CodexSessionLinkInput) { return this.sessions.unlinkCodexSession(input); }
   resumeSession(sessionId: string) { return this.sessions.resumeSession(sessionId); }
   attachSession(id: string) { return this.sessions.attachSession(id); }
@@ -309,7 +380,99 @@ export class WorkspaceService extends EventEmitter {
   createPlannedWorkThreads(scope: CodexWorkThreadScope | "personal-agent", raw: unknown, authorized: () => boolean) { return this.threads.createPlannedWorkThreads(scope, raw, authorized); }
   renameWorkThread(input: RenameWorkThreadInput) { return this.threads.renameWorkThread(input); }
   reorderWorkThreads(input: ReorderWorkThreadsInput) { return this.threads.reorderWorkThreads(input); }
+  setWorkThreadColor(input: SetWorkThreadColorInput) { return this.threads.setWorkThreadColor(input); }
+  setWorkThreadAutonomy(input: SetWorkThreadAutonomyInput) { return this.threads.setWorkThreadAutonomy(input); }
   setWorkThreadPinned(input: SetWorkThreadPinnedInput) { return this.threads.setWorkThreadPinned(input); }
+  readWeeklyArchive(threadId: string, week: string): string | undefined {
+    const thread = requireWorkThread(this.store.snapshot(), threadId);
+    if (!thread.ongoing) throw new Error("Weekly Review is available for ongoing work.");
+    return thread.weeklyArchives?.find(archive => archive.week === week)?.markdown;
+  }
+
+  rotateWeeklyDocument(threadId: string, revision: number): Promise<void> {
+    const existing = this.weeklyRollovers.get(threadId);
+    if (existing) return existing;
+    const operation = this.rotateWeeklyDocumentOnce(threadId, revision).finally(() => this.weeklyRollovers.delete(threadId));
+    this.weeklyRollovers.set(threadId, operation);
+    return operation;
+  }
+
+  private async rotateWeeklyDocumentOnce(threadId: string, revision: number): Promise<void> {
+    this.threads.assertThreadNotFinishing(threadId);
+    const snapshot = this.store.snapshot();
+    const thread = requireWorkThread(snapshot, threadId);
+    const current = localCalendarWeek(new Date());
+    const first = thread.documentWeek ?? current.firstDay;
+    if (!thread.ongoing || thread.status === "finished" || first >= current.firstDay) return;
+    const worktrees = snapshot.workspaces.filter(workspace => workspace.workThreadId === threadId &&
+      workspace.kind === "worktree" && workspace.status === "ready");
+    const liveCommits: ThreadCommit[] = [];
+    const warnings: string[] = [];
+    for (const workspace of worktrees) {
+      const history = await this.inspectBranchCommits(workspace.id, false)
+        .catch(error => { throw new Error(`${workspace.name} · ${errorMessage(error)}`); });
+      if (!history || history.comparison?.unavailable) {
+        throw new Error(`${workspace.name} · ${history?.comparison?.unavailable ?? "Git history is unavailable."}`);
+      }
+      if (history.warning) warnings.push(`${workspace.name} · ${history.warning}`);
+      liveCommits.push(...history.commits.map(commit => ({
+        ...commit, branch: history.comparison?.branch ?? history.branch ?? workspace.branch,
+        projectId: workspace.projectId, deviceId: workspace.deviceId,
+        projectName: snapshot.projects.find(project => project.id === workspace.projectId)?.name ?? workspace.projectId,
+        workspaceId: workspace.id, workspaceName: workspace.name
+      })));
+    }
+    await this.store.update(draft => {
+      this.threads.assertThreadNotFinishing(threadId);
+      const latest = requireWorkThread(draft, threadId);
+      if (!latest.ongoing || latest.status === "finished" || (latest.documentWeek ?? current.firstDay) >= current.firstDay) return;
+      if (latest.documentWeek !== thread.documentWeek || (latest.documentRevision ?? 0) !== revision ||
+          worktrees.some(workspace => !draft.workspaces.some(item => item.id === workspace.id && item.status === "ready" && !item.deletion))) {
+        throw new Error("The document or workspaces changed. Retry to archive the latest version.");
+      }
+      const archives = latest.weeklyArchives ??= [];
+      for (let week = localCalendarWeek(new Date(first + "T12:00:00")); week.start < current.start; week = localCalendarWeek(week.start, 1)) {
+        const start = week.firstDay;
+        if (archives.some(archive => archive.week === start)) continue;
+        const end = localCalendarWeek(week.start, 1).firstDay;
+        const content = start === first ? latest.document ?? "" : "";
+        const commits = archivedWeekCommits(latest, draft.projects, start, end, liveCommits);
+        const hasCodex = latest.codexSessions?.some(record => activeOnWeek(record, start, end).length);
+        const hasTrackingGap = latest.commitTrackingGaps?.some(gap => trackingGapInWeek(gap, start, end));
+        if (!content.trim() && !commits.length && !hasCodex && !hasTrackingGap) continue;
+        const summary = archiveMarkdown(latest, commits, `Weekly Review · ${start}`, { start, end }, warnings);
+        const archive: WeeklyArchive = { week: start, commits, markdown: appendArchive(content, summary) };
+        archives.push(archive);
+      }
+      const timestamp = now();
+      latest.document = "";
+      latest.documentWeek = current.firstDay;
+      latest.documentRevision = revision + 1;
+      latest.documentUpdatedAt = timestamp;
+      latest.updatedAt = timestamp;
+    });
+    this.changed();
+  }
+
+  async weeklyCommits({ workspaceId, start, end }: WeeklyCommitsInput): Promise<WeeklyCommitHistory> {
+    const snapshot = this.store.snapshot();
+    const workspace = requireWorkspace(snapshot, workspaceId);
+    if (!workspace.workThreadId || workspace.status !== "ready" || !workspace.path) throw new Error("Workspace is unavailable");
+    const checkout = snapshot.checkouts.find((item) => item.id === workspace.checkoutId);
+    if (checkout?.isGit === false) return { branch: "", commits: [], truncated: false };
+    if (workspace.kind === "main") {
+      const commits = requireWorkThread(snapshot, workspace.workThreadId).mainCommits ?? [];
+      return { branch: workspace.branch, truncated: false, commits: commits.flatMap(commit => {
+        if (commit.workspaceId !== workspaceId || !commit.committedAt) return [];
+        const time = Date.parse(commit.committedAt);
+        return time >= start && time < end ? [{ ...commit, committedAt: commit.committedAt }] : [];
+      }) };
+    }
+    const runtime = this.git(snapshot, requireDevice(snapshot, workspace.deviceId));
+    if (!runtime.weeklyCommits) throw new Error("Weekly Git history is unavailable");
+    return runtime.weeklyCommits(workspace.path, start, end, workspace.kind === "worktree" ? workspace.baseBranch || "HEAD" : undefined, workspace.gitBaseline);
+  }
+
   async inspectBranchCommits(workspaceId: string, refresh: boolean, previous?: string): Promise<RepositoryCommits | null> {
     const snapshot = this.store.snapshot();
     const workspace = requireWorkspace(snapshot, workspaceId);
@@ -319,16 +482,22 @@ export class WorkspaceService extends EventEmitter {
     if (checkout?.isGit === false) return { comparison: { branch: "", base: "", unavailable: "Not a Git repository" }, commits: [] };
     const runtime = this.git(snapshot, requireDevice(snapshot, workspace.deviceId));
     if (!runtime.inspectBranchCommits) throw new Error("Branch comparison unavailable");
-    const result = await runtime.inspectBranchCommits(workspace.path, workspace.baseBranch || "HEAD", refresh, previous, workspace.gitBaseline);
+    const target = changesTarget(snapshot, workspace);
+    const result = await runtime.inspectBranchCommits(workspace.path, target.base, refresh, previous, target.baseline);
     const baseline = result?.startingPoint;
-    const previousRange = workspace.gitBaseline?.lastBranchRange;
+    const previousRange = target.baseline?.lastBranchRange;
     const nextRange = baseline?.lastBranchRange;
     const rangeChanged = JSON.stringify(previousRange) !== JSON.stringify(nextRange);
-    if (baseline && (!workspace.gitBaseline || rangeChanged)) {
+    if (baseline && (!target.baseline || rangeChanged)) {
       await this.store.update(draft => {
         const current = requireWorkspace(draft, workspace.id);
-        if (current.path !== workspace.path || current.baseBranch !== workspace.baseBranch ||
-            JSON.stringify(current.gitBaseline?.lastBranchRange) !== JSON.stringify(previousRange)) return;
+        const latest = changesTarget(draft, current);
+        if (current.path !== workspace.path || current.baseBranch !== workspace.baseBranch || latest.base !== target.base ||
+            JSON.stringify(latest.baseline?.lastBranchRange) !== JSON.stringify(previousRange)) return;
+        if (target.override) {
+          current.changesBaseline = { baseBranch: target.base, baseline: structuredClone(baseline) };
+          return;
+        }
         const saved = current.gitBaseline ??= structuredClone(baseline);
         if (nextRange) saved.lastBranchRange = nextRange;
       });
@@ -406,6 +575,13 @@ export class WorkspaceService extends EventEmitter {
         const risk = await runtime.inspectWorkspaceDeleteRisk(checkout.path, workspace.path, workspace.branch, workspace.baseBranch, workspace.gitBaseline);
         inspection.risks = this.workspaceDeleteRisks(risk);
         inspection.changes = risk.changes;
+        // Keep deletion safety and submodule evidence tied to the original worktree.
+        const target = changesTarget(snapshot, workspace);
+        if (target.override && risk.changes) {
+          const repository = await runtime.inspectBranchCommits?.(workspace.path, target.base, true, undefined, target.baseline);
+          if (!repository) throw new Error("Branch comparison unavailable");
+          inspection.changes = { ...risk.changes, repository };
+        }
       } else {
         inspection.gitSkipped = true;
       }
@@ -572,7 +748,10 @@ export class WorkspaceService extends EventEmitter {
     if (workspace.workThreadId) this.threads.assertThreadNotFinishing(workspace.workThreadId);
     if (this.deletingWorkspaceIds.has(workspaceId)) throw new Error("Workspace deletion is already in progress.");
     this.deletingWorkspaceIds.add(workspaceId);
-    try { return await this.deleteWorkspaceOnce(workspaceId, force); }
+    try {
+      if (workspace.workThreadId) await this.threads.stopAutonomyForCleanup(workspace.workThreadId, workspaceId);
+      return await this.deleteWorkspaceOnce(workspaceId, force);
+    }
     finally { this.deletingWorkspaceIds.delete(workspaceId); }
   }
 
@@ -586,7 +765,7 @@ export class WorkspaceService extends EventEmitter {
     const inspection = await this.inspectWorkspaceDelete(snapshot, workspace);
     if (inspection.error) throw new Error(inspection.error);
     if (!force && inspection.risks.length) throw new Error(`Workspace delete blocked: ${inspection.risks.join("; ")}. Confirm force delete to remove the worktree and branch.`);
-    const record: WorkspaceChangeRecord = { ...inspection, checkedAt: inspection.checkedAt!, outcome: "pending", updatedAt: now() };
+    const record: WorkspaceChangeRecord = { ...inspection, projectId: workspace.projectId, checkedAt: inspection.checkedAt!, outcome: "pending", updatedAt: now() };
     // Persist the evidence before Git removes the directories and their per-worktree submodule objects.
     report?.("summary");
     if (workspace.kind === "worktree") await this.storeChangeRecord(workspace.workThreadId, record);

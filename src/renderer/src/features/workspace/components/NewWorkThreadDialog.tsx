@@ -1,3 +1,4 @@
+import { OngoingThreadField } from "./OngoingThreadField";
 import { desktopError } from "../desktop-error";
 import { newThreadDraft } from "../work-thread-draft";
 import { EnvironmentFields, environmentError } from "./ThreadEnvironment";
@@ -66,7 +67,7 @@ export function NewWorkThreadDialog({ snapshot, planDraftKey }: { snapshot: AppS
     setError("");
     setSubmitting(true);
     try {
-      const id = await window.desktop.createWorkThread({ name: draft.name, content: draft.content, plan: draft.plan, insertBefore: draft.insertBefore, environment: draft.environment });
+      const id = await window.desktop.createWorkThread({ name: draft.name, content: draft.content, ongoing: draft.ongoing, plan: draft.plan, insertBefore: draft.insertBefore, environment: draft.environment });
       if (skipPrompt) useWorkbenchStore.getState().setConfirmPauseOnPlanPrevious(false);
       await client.invalidateQueries({ queryKey: ["snapshot"] });
       const current = useWorkbenchStore.getState();
@@ -97,7 +98,7 @@ export function NewWorkThreadDialog({ snapshot, planDraftKey }: { snapshot: AppS
       await savePlan();
       return;
     }
-    const parsed = workThreadCreationSchema.safeParse({ operationId: draft.operationId, name: draft.name, content: draft.content, workspaces: draft.workspaces });
+    const parsed = workThreadCreationSchema.safeParse({ operationId: draft.operationId, name: draft.name, content: draft.content, ongoing: draft.ongoing, workspaces: draft.workspaces });
     const issue = nameError ?? workspaceError;
     if (issue || !parsed.success) { setError(issue ?? "Check the workspace configuration before creating."); return; }
     setSubmitting(true); setError("");
@@ -143,6 +144,7 @@ export function NewWorkThreadDialog({ snapshot, planDraftKey }: { snapshot: AppS
         </Field>}
       </div>
       <Field label="Name" error={error && nameError ? nameError : undefined} hint={locked ? "This work thread has already been saved." : undefined}><input value={draft.name} disabled={running || locked} onChange={(event) => update({ name: event.target.value })} maxLength={80} placeholder="Improve terminal workflow" aria-invalid={Boolean(error && nameError)} autoFocus /></Field>
+      <OngoingThreadField checked={Boolean(draft.ongoing)} disabled={running || locked} onChange={(ongoing) => update({ ongoing })} />
       {draft.insertBefore && <Field label={`After this thread completes, start “${target?.name ?? "unavailable"}”`} hint={target?.plan ? "The new thread inherits the existing predecessor." : undefined}>
         <select value={draft.insertBefore.mode} disabled={running} onChange={event => update({ insertBefore: { ...draft.insertBefore!, mode: event.target.value === "manual" ? "manual" : "automatic" } })}>
           <option value="manual">Manually</option><option value="automatic">Automatically</option>
@@ -166,7 +168,7 @@ export function NewWorkThreadDialog({ snapshot, planDraftKey }: { snapshot: AppS
       <button type="button" className="button" disabled={running || draft.workspaces.length >= 100 || snapshot.checkouts.length === 0} onClick={() => update({ workspaces: [...draft.workspaces, { entryId: crypto.randomUUID(), configuration: initialWorkspaceConfiguration(snapshot) }] })}><Plus size={14} /> Add Workspace</button>
     </>)}
     {draft.step === 2 && <>
-      <strong className="creation-thread-name">{draft.name}</strong>
+      <strong className="creation-thread-name">{draft.name}{draft.ongoing && " · Ongoing"}</strong>
       <details className="creation-definition"><summary>Work Thread content</summary><pre>{draft.content || "Empty document"}</pre></details>
       <p className="creation-note">Each workspace includes a default Terminal. All workspaces must finish before this creation is complete.</p>
       <div className="creation-results" aria-live="polite">{draft.workspaces.map((item) => {

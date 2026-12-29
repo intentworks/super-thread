@@ -1,3 +1,4 @@
+import { OngoingThreadField } from "./OngoingThreadField";
 import { WorkThreadPlanFields } from "./WorkThreadPlanFields";
 import { configurationError, initialWorkspaceConfiguration } from "../workspace-configuration";
 import { batchWorkspaceError } from "@/shared/work-thread-creation";
@@ -73,6 +74,7 @@ export function EnvironmentFields({ snapshot, value, onChange, previousId, edita
 export function ConfigurationDialog({ snapshot, thread }: { snapshot: AppSnapshot; thread: WorkThread }): React.ReactNode {
   const [value, setValue] = useState<ThreadEnvironment>(() => ({ checkoutIds: threadCheckouts(snapshot, thread), workspaces: thread.environment?.workspaces ?? [] }));
   const [name, setName] = useState(thread.name);
+  const [ongoing, setOngoing] = useState(Boolean(thread.ongoing));
   const [plan, setPlan] = useState(thread.plan ?? null);
   const canPlan = thread.status === "planned" || thread.status === "pending";
   const [busy, setBusy] = useState(false);
@@ -87,7 +89,7 @@ export function ConfigurationDialog({ snapshot, thread }: { snapshot: AppSnapsho
       setBusy(true);
       try {
         await window.desktop.configureThread({ id: thread.id, action: retry ? "retry" : "save", environment: value,
-          general: retry ? undefined : { name, plan: canPlan ? plan : undefined } });
+          general: retry ? undefined : { name, ongoing, plan: canPlan ? plan : undefined } });
         close();
       } catch (cause) { setError(String(cause)); } finally { setBusy(false); }
     }}>
@@ -95,6 +97,7 @@ export function ConfigurationDialog({ snapshot, thread }: { snapshot: AppSnapsho
       <div className="thread-start-fields">
         <Field label="Name"><input required maxLength={80} value={name} disabled={busy} onChange={event => setName(event.target.value)} /></Field>
       </div>
+      <OngoingThreadField checked={ongoing} disabled={busy} onChange={setOngoing} />
       {canPlan && <WorkThreadPlanFields threads={snapshot.workThreads} id={thread.id} value={plan} disabled={busy} onChange={setPlan} />}
     </>}
     <EnvironmentFields snapshot={snapshot} value={value} onChange={setValue} busy={busy} previousId={plan?.predecessorId}

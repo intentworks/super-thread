@@ -5,9 +5,11 @@ import { sortedWorkThreads } from "@/shared/work-thread-order";
 export type { WorkspaceScope } from "../../state/workbench-store";
 export { sortedWorkThreads };
 
+export const sidebarThreadStatuses = ["active", "planned", "pending"] as const;
+
 export function sidebarWorkThreads(threads: readonly WorkThread[]): WorkThread[] {
-  return ["active", "planned", "pending"].flatMap((status) =>
-    sortedWorkThreads(threads.filter((thread) => thread.status === status))
+  return sidebarThreadStatuses.flatMap(status =>
+    sortedWorkThreads(threads.filter(thread => thread.status === status))
   );
 }
 
@@ -32,7 +34,7 @@ export interface SelectableItem {
 }
 
 export function visibleWorkspaces(snapshot: AppSnapshot, scope: WorkspaceScope): Workspace[] {
-  if (scope.type === "personal-agent" || scope.type === "onboarding" || scope.type === "all-todos" || scope.type === "all-projects" || scope.type === "all-work-threads" || scope.type === "all-devices") return [];
+  if (scope.type === "agent-tasks" || scope.type === "onboarding" || scope.type === "all-todos" || scope.type === "all-projects" || scope.type === "all-work-threads" || scope.type === "all-devices") return [];
   const statuses = new Map(snapshot.workThreads.map(thread => [thread.id, thread.status]));
   return snapshot.workspaces.filter((workspace) => {
     if (workspace.workThreadId !== undefined) {

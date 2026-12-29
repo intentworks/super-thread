@@ -67,6 +67,9 @@ export function DeviceList({ snapshot }: { snapshot: AppSnapshot }): React.React
             const checkouts = snapshot.checkouts.filter((checkout) => checkout.deviceId === device.id);
             const workspaces = snapshot.workspaces.filter((workspace) => workspace.deviceId === device.id);
             const busy = busyId === device.id;
+            const initialization = snapshot.deviceInitializations?.find(state => state.deviceId === device.id);
+            const gitWarning = initialization?.status === "ready" ? initialization.gitTrackingWarning :
+              initialization?.status === "failed" && initialization.step === "git-hook" ? initialization.error : undefined;
             const address = device.type === "local"
               ? window.desktop.platform === "win32" ? "This PC" : "This Mac"
               : `${connection?.config.user ? `${connection.config.user}@` : ""}${connection?.config.host || "Not configured"}${connection?.config.port && connection.config.port !== 22 ? `:${connection.config.port}` : ""}`;
@@ -77,12 +80,15 @@ export function DeviceList({ snapshot }: { snapshot: AppSnapshot }): React.React
                   <div className="device-card-title"><strong>{device.name}</strong><span className={`device-status ${device.status}`}><i />{device.status}</span>{device.type === "local" && <span className="device-kind">Local</span>}</div>
                   <code>{address}</code>
                   <div className="device-usage"><span><FolderGit2 size={12} /> {checkouts.length} {checkouts.length === 1 ? "project checkout" : "project checkouts"}</span><span><TerminalSquare size={12} /> {workspaces.length} {workspaces.length === 1 ? "workspace" : "workspaces"}</span>{device.type === "remote" && <span><ArrowRightLeft size={12} /> {1 + (connection?.config.tunnels?.length ?? 0)} {connection?.config.tunnels?.length ? "tunnels" : "tunnel"}</span>}</div>
+                  {gitWarning && <p className="workspace-change-warning">Main commit tracking unavailable. {gitWarning}</p>}
                   {device.type === "remote" && <DeviceTunnels connection={connection} runtimes={runtimes} />}
                   {device.type === "local" && window.desktop.platform === "win32"
                     ? <p className="device-recording-status">Codex recording is available on macOS and SSH devices.</p>
                     : <DeviceCodexRecording key={device.id} device={device} helpId={recordingHelpId} />}
                 </div>
                 <div className="device-card-actions">
+                  {gitWarning && <button type="button" className="button" onClick={() =>
+                    useWorkbenchStore.setState({ deviceInitializationId: device.id })}>Set up Git tracking</button>}
                   {device.type === "remote" && <button className="button" disabled={busy} onClick={() => setEditingId(device.id)}><Pencil size={13} /> Edit</button>}
                   <button className="icon-button danger-button" disabled={device.type === "local" || busy || checkouts.length > 0 || workspaces.length > 0} title={device.type === "local" ? "The local device is managed by SuperThread" : checkouts.length > 0 || workspaces.length > 0 ? "Remove project checkouts and workspaces before deleting this device" : "Delete device"} onClick={() => void remove(device)}><Trash2 size={14} /></button>
                 </div>
@@ -177,6 +183,7 @@ function EditDeviceDialog({ device, connection, snapshot, runtimes, onClose }: {
       await client.invalidateQueries({ queryKey: ["tunnel-statuses"] });
       if (checked.devices.find((item) => item.id === device.id)?.status === "online") {
         toast.success(`${name.trim()} connected. Settings saved.`);
+        useWorkbenchStore.setState({ deviceInitializationId: device.id });
       } else {
         toast.warning(`${name.trim()} saved, but SSH connection failed. Check the host and authentication settings.`);
       }

@@ -31,17 +31,19 @@ test("work threads sort pinned first and keep creation order otherwise", () => {
   assert.deepEqual(workThreadsByDocumentUpdate(custom).map((thread) => thread.id), workThreadsByDocumentUpdate(threads).map((thread) => thread.id));
 });
 
-test("sidebar orders Active, Planned, then Pending before applying pins and manual order within each status", () => {
+test("sidebar prioritizes Active, Planned, Pending before color, pins and manual order", () => {
   const thread = { name: "Thread", pinned: false, createdAt: "now", updatedAt: "now" };
   const rows = sidebarWorkThreads([
-    { ...thread, id: "pending", status: "pending", pinned: true },
+    { ...thread, id: "pending", status: "pending", pinned: true, color: "red", sidebarOrder: 0 },
     { ...thread, id: "planned", status: "planned" },
-    { ...thread, id: "planned-pin", status: "planned", pinned: true },
+    { ...thread, id: "planned-pin", status: "planned", pinned: true, color: "blue" },
     { ...thread, id: "second", status: "active", sidebarOrder: 2 },
     { ...thread, id: "first", status: "active", sidebarOrder: 1 },
+    { ...thread, id: "active-blue", status: "active", color: "blue", sidebarOrder: 5 },
+    { ...thread, id: "active-red", status: "active", color: "red", sidebarOrder: 9 },
     { ...thread, id: "done", status: "finished", pinned: true }
   ]);
-  assert.deepEqual(rows.map((row) => row.id), ["first", "second", "planned-pin", "planned", "pending"]);
+  assert.deepEqual(rows.map((row) => row.id), ["active-red", "active-blue", "first", "second", "planned-pin", "planned", "pending"]);
 });
 
 const workspace = (id: string, workThreadId: string | undefined, projectId: string): Workspace => ({
@@ -169,7 +171,7 @@ test("workbench resolves the overview, project fallback and thread document inde
   assert.deepEqual(resolveWorkspacePage(snapshot, scope, null), { type: "document", thread });
   assert.deepEqual(resolveWorkspacePage(snapshot, scope, "deleted"), { type: "workspace", workspace: first, thread });
   assert.deepEqual(resolveWorkspacePage(snapshot, scope, "two"), { type: "workspace", workspace: second, thread });
-  for (const type of ["all-projects", "all-work-threads", "all-devices", "all-todos", "personal-agent", "onboarding"] as const) {
+  for (const type of ["all-projects", "all-work-threads", "all-devices", "all-todos", "agent-tasks", "onboarding"] as const) {
     assert.deepEqual(resolveWorkspacePage(snapshot, { type }, "two"), { type });
   }
 });

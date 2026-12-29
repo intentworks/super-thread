@@ -57,7 +57,9 @@ export function AddDeviceDialog({ snapshot }: { snapshot: AppSnapshot }): ReactN
         useOnboardingStore.getState().markDeviceChecked(deviceId);
       }
       await client.invalidateQueries({ queryKey: ["snapshot"] });
-      toast.success(`${name} added`); closeDialog(); setName(""); setHost(""); setTunnels([]); setCodexRecordingEnabled(true); ssh.reset();
+      toast.success(`${name} added`); closeDialog();
+      useWorkbenchStore.setState({ deviceInitializationId: deviceId });
+      setName(""); setHost(""); setTunnels([]); setCodexRecordingEnabled(true); ssh.reset();
     } catch (error) { toast.error(desktopError(error)); } finally { setBusy(false); }
   };
   return (

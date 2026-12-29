@@ -1,6 +1,7 @@
 import { AlertTriangle, FolderGit2, Plus, Server } from "lucide-react";
-import { AgentSlot, PersonalAgentPage, type AgentTarget } from "./PersonalAgent";
-import { useState, type ReactNode } from "react";
+import { AgentTasks } from "./AgentTasks";
+import { WorkspaceReminder } from "./PersonalAgent";
+import { type ReactNode } from "react";
 import type { AppSnapshot } from "@/shared/domain";
 import { useWorkbenchStore } from "../../../state/workbench-store";
 import { SidebarReopenButton } from "../../../workbench/WorkbenchFrame";
@@ -18,17 +19,15 @@ import { WorkspaceTerminals } from "./WorkspaceTerminals";
 
 export function WorkspaceContent({ page, snapshot, visible, blocked }: { page: WorkspacePage; snapshot: AppSnapshot; visible: boolean; blocked: boolean }): ReactNode {
   const workspace = page.type === "workspace" ? page.workspace : undefined;
-  const [target, setTarget] = useState<AgentTarget>();
-  return <AgentSlot.Provider value={setTarget}>
-    <PersonalAgentPage snapshot={snapshot} global={!blocked && page.type === "personal-agent"} target={blocked ? undefined : target}/>
+  return <>
     {!blocked && <PageContent page={page} snapshot={snapshot} />}
     <WorkspaceTerminals snapshot={snapshot} active={visible && !blocked && workspace?.status === "ready" ? workspace : undefined} />
-  </AgentSlot.Provider>;
+  </>;
 }
 
 function PageContent({ page, snapshot }: { page: WorkspacePage; snapshot: AppSnapshot }): ReactNode {
   switch (page.type) {
-    case "personal-agent": return null; // Kept mounted alongside page content.
+    case "agent-tasks": return <AgentTasks snapshot={snapshot} />;
     case "onboarding": return <OnboardingGuide snapshot={snapshot} />;
     case "all-todos": return <AllTodos snapshot={snapshot} />;
     case "all-projects": return <ProjectList snapshot={snapshot} />;
@@ -47,6 +46,7 @@ function WorkspaceDetail({ page, snapshot }: { page: Extract<WorkspacePage, { ty
   const ready = workspace.status === "ready";
   return <>
     <WorkspaceHeader snapshot={snapshot} workspace={workspace} />
+    {collapsed && thread && <WorkspaceReminder key={thread.id} thread={thread} snapshot={snapshot}/>}
     {!ready && <div className="workspace-error">
       <AlertTriangle size={28} />
       <h3>{workspace.status === "creating" ? "Creating workspace…" : "Workspace creation failed"}</h3>

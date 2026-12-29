@@ -1,8 +1,9 @@
+import { localCalendarWeek } from "../../shared/weekly-review";
 import { copyFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import { dirname } from "node:path";
 import type { AppSnapshot, Project, Session, Todo, Workspace, WorkThread } from "../../shared/domain";
-import { CURRENT_SCHEMA_VERSION, emptySnapshot } from "../../shared/domain";
+import { CURRENT_SCHEMA_VERSION, emptySnapshot, workThreadColors } from "../../shared/domain";
 import { defaultAppSettings } from "../../shared/app-settings";
 import { appSettingsSchema } from "../../shared/contract";
 import { FILE_PREVIEW_PLUGIN_ID, type FilePreviewTab } from "../../shared/plugins/file-preview";
@@ -28,11 +29,12 @@ export class JsonStore {
     }
     const stored = JSON.parse(source) as StoredSnapshot;
     const migrated = migrateSnapshot(stored);
+    const initializesDocumentWeek = stored.workThreads?.some(thread => thread.ongoing && !thread.documentWeek);
     const usesPreviousDefaultTemplate = migrated.settings.workThreadTemplate === previousDefaultWorkThreadTemplate;
     if (usesPreviousDefaultTemplate) {
       migrated.settings.workThreadTemplate = defaultAppSettings().workThreadTemplate;
     }
-    if (stored.schemaVersion !== CURRENT_SCHEMA_VERSION || usesPreviousDefaultTemplate) {
+    if (stored.schemaVersion !== CURRENT_SCHEMA_VERSION || usesPreviousDefaultTemplate || initializesDocumentWeek) {
       if ((stored.schemaVersion ?? 0) < 20) {
         try { await copyFile(this.filePath, `${this.filePath}.before-v20.bak`, constants.COPYFILE_EXCL); }
         catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
@@ -47,17 +49,42 @@ export class JsonStore {
     return structuredClone(this.data);
   }
 
+  // Called under exclusive() during a task read/write or mode handoff.
+  async restoreTasks(taskBoards: import("../../shared/tasks").TaskBoard[]) {
+    const next = { ...this.data, taskBoards };
+    await this.save(next);
+    this.data = next;
+  }
+
+  async restoreBusinessWrite(next: AppSnapshot) {
+    const threads = new Set(next.workThreads.map(t => t.id));
+    const restored = {...this.data, workThreads: next.workThreads, settings: next.settings,
+      taskBoards: this.data.taskBoards?.filter(board => threads.has(board.workThreadId)),
+      projects: next.projects, standaloneTodos: next.standaloneTodos, workspaces: next.workspaces,
+      checkouts: next.checkouts};
+    await this.save(restored);
+    this.data = restored;
+  }
+
+  beforeSave?: (current: AppSnapshot, next: AppSnapshot) => Promise<(() => void) | undefined>;
+
+  exclusive<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.writes.then(operation);
+    this.writes = result.catch(() => {});
+    return result;
+  }
+
   update(mutator: (draft: AppSnapshot) => void): Promise<AppSnapshot> {
     // Autosave and runtime updates must mutate the latest committed snapshot in order.
-    const write = this.writes.then(async () => {
+    return this.exclusive(async () => {
       const next = this.snapshot();
       mutator(next);
+      const committed = await this.beforeSave?.(this.data, next);
       await this.save(next);
       this.data = next;
+      committed?.();
       return this.snapshot();
     });
-    this.writes = write.catch(() => {});
-    return write;
   }
 
   private async save(data: AppSnapshot): Promise<void> {
@@ -171,13 +198,16 @@ function normalizeWorkspace(workspace: Workspace, legacyTmuxSessionName?: string
 type StoredWorkThread = Omit<WorkThread, "pinned" | "status"> & { status: WorkThread["status"] | "archived"; archivedAt?: string; pinned?: boolean; priority?: unknown; type?: unknown };
 
 function normalizeWorkThread(workThread: StoredWorkThread, initializeTiming: boolean): WorkThread {
-  const { priority, archivedAt, type: _legacyType, ...rest } = workThread;
+  const { priority, archivedAt, type: _legacyType, color, ...rest } = workThread;
+  const validColor = workThreadColors.find(candidate => candidate === color);
   const thread: WorkThread = {
     ...rest,
     status: rest.status === "archived" ? "finished" : rest.status,
     pinned: rest.pinned ?? priority === "high",
+    ...(validColor ? { color: validColor } : {}),
     sidebarOrder: Number.isSafeInteger(rest.sidebarOrder) && rest.sidebarOrder! >= 0 ? rest.sidebarOrder : undefined,
     document: workThread.document ?? "",
+    ...(rest.ongoing && !rest.documentWeek ? { documentWeek: localCalendarWeek(new Date()).firstDay } : {}),
     todos: workThread.todos ?? []
   };
   if (rest.status === "archived") {

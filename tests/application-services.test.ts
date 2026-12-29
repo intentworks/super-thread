@@ -239,6 +239,7 @@ test("workspace device initialization shares setup, waits for MCP, and retries a
   });
   let sshOnline = true;
   let tunnelActive = false;
+  let gitTrackingSupported = true;
   let signalMcp!: () => void;
   const mcpStarted = new Promise<void>(resolve => { signalMcp = resolve; });
   const steps: string[] = [];
@@ -257,6 +258,11 @@ test("workspace device initialization shares setup, waits for MCP, and retries a
     } }),
     directory() { throw new Error("Unexpected directory lookup"); },
     async prepareTerminal() { steps.push("terminal"); },
+    async prepareGitTracking() {
+      steps.push("git-hook");
+      assert.deepEqual(devices.initializationStates(store.snapshot()), [{ deviceId, status: "initializing", step: "git-hook" }]);
+      if (!gitTrackingSupported) throw new Error("Git named hooks are unavailable.");
+    },
     codexInstaller: {
       async installRecording() { throw new Error("Unexpected recording setup"); },
       async installPlanningSkill() { steps.push("skill"); }
@@ -268,7 +274,7 @@ test("workspace device initialization shares setup, waits for MCP, and retries a
   const first = devices.initializeDevice(deviceId);
   assert.equal(devices.initializeDevice(deviceId), first);
   await mcpStarted;
-  assert.deepEqual(steps, ["connection", "terminal", "skill", "mcp"]);
+  assert.deepEqual(steps, ["connection", "terminal", "git-hook", "skill", "mcp"]);
   assert.deepEqual(devices.initializationStates(store.snapshot()), [{ deviceId, status: "initializing", step: "mcp" }]);
   assert.equal(await Promise.race([first.then(() => "ready"), delay(25, "waiting")]), "waiting");
   tunnelActive = true;
@@ -284,6 +290,20 @@ test("workspace device initialization shares setup, waits for MCP, and retries a
   tunnelActive = true;
   sshOnline = true;
   await devices.initializeDevice(deviceId);
+  assert.deepEqual(devices.initializationStates(store.snapshot()), [{ deviceId, status: "ready" }]);
+
+  gitTrackingSupported = false;
+  await assert.rejects(devices.initializeDevice(deviceId, "retry"), /named hooks/);
+  assert.deepEqual(devices.initializationStates(store.snapshot()), [{
+    deviceId, status: "failed", step: "git-hook", error: "Git named hooks are unavailable."
+  }]);
+  await assert.rejects(devices.initializeDevice(deviceId), /named hooks/);
+  await devices.initializeDevice(deviceId, "skip");
+  assert.deepEqual(devices.initializationStates(store.snapshot()), [{
+    deviceId, status: "ready", gitTrackingWarning: "Git named hooks are unavailable."
+  }]);
+  gitTrackingSupported = true;
+  await devices.initializeDevice(deviceId, "retry");
   assert.deepEqual(devices.initializationStates(store.snapshot()), [{ deviceId, status: "ready" }]);
 });
 

@@ -39,6 +39,6 @@ ${command}
 
 // Use the process tree for Windows where POSIX foreground groups are unavailable.
 export const powerShellProcessArgs = powerShellArgs(
-  "Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object { '{0} {1} R {2}' -f $_.ProcessId, $_.ParentProcessId, $_.Name }",
+  'Get-CimInstance Win32_Process -ErrorAction Stop | ForEach-Object { "{0} {1} R {2}`t{3}" -f $_.ProcessId, $_.ParentProcessId, $_.Name, ($_.CommandLine -replace "[`r`n`t]", " ") }',
   false, false
 );

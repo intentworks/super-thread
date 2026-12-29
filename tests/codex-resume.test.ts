@@ -114,3 +114,30 @@ test("resume rechecks archival after asynchronous device directory validation", 
   await assert.rejects(f.service.resumeCodexSession(f.target), /[Cc]ontinue|[Rr]eopen/);
   assert.equal(f.created.length, 0);
 });
+
+test("task resume resolves the current workspace on the recorded device and rechecks after probing", async () => {
+  for (const remote of [false, true]) {
+    const f = await fixture(remote);
+    const runId = "00000000-0000-4000-8000-000000000001";
+    const target = { ...f.target, codexSessionId: "task-session", task: {runId, workspaceId: "current"} };
+    await f.store.update(d => {
+      d.workThreads[0]!.codexSessions = [];
+      d.workspaces.push({...d.workspaces[0]!,id:"current",path:"/current"});
+      d.taskBoards = [{workThreadId:"thread",revision:1,tasks:[],runs:[{
+        id:runId,workThreadId:"thread",taskId:"task",deviceId:f.target.deviceId,projectId:"project",
+        workspaceId:"workspace",codexSessionId:"task-session",status:"running",startedAt:"now",trigger:"manual",
+      }]}];
+    });
+    for (const patch of [{codexSessionId:"forged"}, {deviceId:"another"}, {task:{runId,workspaceId:"unknown"}}])
+      await assert.rejects(f.service.resumeCodexSession({...target,...patch}),/record not found/);
+    const [a,b] = await Promise.all([f.service.resumeCodexSession(target),f.service.resumeCodexSession(target)]);
+    assert.equal(a.session.id,b.session.id);
+    assert.equal(a.session.workspaceId,"current");
+    assert.equal(a.session.cwd,"/current");
+    assert.equal(f.created[0]?.resumeId,"task-session");
+    assert.equal(f.store.snapshot().taskBoards![0]!.runs[0]!.status,"running");
+    f.setProbe(async () => {await f.store.update(d => {d.taskBoards = [];});});
+    await assert.rejects(f.service.resumeCodexSession(target),/no longer available/);
+    assert.equal(f.created.length,1);
+  }
+});

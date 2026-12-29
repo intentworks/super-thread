@@ -1,11 +1,13 @@
+import { appendFinishArchive } from "./thread-archive";
+import { localCalendarWeek } from "../../shared/weekly-review";
 import { randomUUID } from "node:crypto";
 import {
   configureThreadSchema, createPlannedWorkThreadsSchema, createWorkThreadSchema, finishWorkThreadSchema,
-  pendingNoteSchema, pendingWorkThreadSchema, setWorkThreadPlanSchema, type AgentThreadChange, type CreatedPlannedWorkThread
+  setWorkThreadColorSchema, setWorkThreadAutonomySchema, pendingNoteSchema, pendingWorkThreadSchema, setWorkThreadPlanSchema, type AgentThreadChange, type CreatedPlannedWorkThread
 } from "../../shared/contract";
 import type {
   AppSnapshot, CreateWorkThreadInput, CreateWorkspaceInput, DeviceConnection, PendingWorkThreadInput,
-  RenameWorkThreadInput, ReorderWorkThreadsInput, SetWorkThreadPinnedInput, Workspace, WorkThread
+  RenameWorkThreadInput, ReorderWorkThreadsInput, SetWorkThreadPinnedInput, SetWorkThreadColorInput, SetWorkThreadAutonomyInput, Workspace, WorkThread
 } from "../../shared/domain";
 import { batchWorkspaceError, workspaceConfigurationError } from "../../shared/work-thread-creation";
 import { threadCheckouts, type ConfigureThread, type ThreadEnvironment } from "../../shared/thread-environment";
@@ -79,12 +81,17 @@ export class WorkThreadLifecycleService {
       if (thread.status === "finished" || (progress && !progress.error)) throw new Error("Configuration is locked.");
       if (input.general) {
         this.assertThreadNotCreating(thread.id);
-        const { name, plan } = input.general;
+        const { name, plan, ongoing } = input.general;
         if (draft.workThreads.some(t => t.id !== thread.id && canonicalName(t.name) === canonicalName(name))) {
           throw new Error("A work thread with this name already exists.");
         }
         if (plan !== undefined) this.applyStartPlan(draft, thread, plan);
         thread.name = name;
+        if (ongoing !== undefined && ongoing !== Boolean(thread.ongoing)) {
+          thread.ongoing = ongoing;
+          if (ongoing) thread.documentWeek = localCalendarWeek(new Date()).firstDay;
+          else delete thread.documentWeek;
+        }
       }
       if (input.action === "discard") {
         if (!progress?.error) throw new Error("No paused setup to discard.");
@@ -108,6 +115,42 @@ export class WorkThreadLifecycleService {
     });
     this.deps.changed();
     if (input.action === "retry") this.launchProvisioning(input.id);
+  }
+
+  async setWorkThreadAutonomy(raw: SetWorkThreadAutonomyInput): Promise<void> {
+    const input = setWorkThreadAutonomySchema.parse(raw);
+    await this.store.update((draft) => {
+      this.assertThreadNotFinishing(input.id);
+      const thread = requireWorkThread(draft, input.id);
+      if (thread.status === "finished") throw new Error("Finished Work Threads cannot run autonomously.");
+      if (input.enabled) {
+        const workspace = requireWorkspace(draft, input.workspaceId);
+        if (this.deps.isDeletingWorkspace(workspace.id) || workspace.workThreadId !== thread.id || workspace.status !== "ready")
+          throw new Error("Choose a ready Workspace in this Work Thread.");
+      }
+      thread.autonomousExecution = {
+        enabled: input.enabled,
+        workspaceId: input.workspaceId,
+        dailyTime: input.dailyTime,
+        timeZone: input.timeZone,
+      };
+      thread.updatedAt = now();
+    });
+    this.deps.changed();
+  }
+
+  async stopAutonomyForCleanup(id: string, workspaceId?: string) {
+    const affects = (thread: WorkThread) => thread.autonomousExecution?.enabled &&
+      (!workspaceId || thread.autonomousExecution.workspaceId === workspaceId);
+    // Wait for an in-flight configuration save before inspecting its target.
+    const configured = () => affects(requireWorkThread(this.store.snapshot(), id));
+    if (!(this.store.exclusive ? await this.store.exclusive(async () => configured()) : configured())) return;
+    // Server acknowledges disabling only once the executor has settled.
+    await this.store.update(draft => {
+      const thread = requireWorkThread(draft, id);
+      if (affects(thread)) thread.autonomousExecution!.enabled = false;
+    });
+    this.deps.changed();
   }
 
   private launchProvisioning(threadId: string): void {
@@ -261,6 +304,7 @@ export class WorkThreadLifecycleService {
       id: threadId,
       name,
       status: input.plan === undefined ? "active" : "planned",
+      ...(input.ongoing ? { ongoing: true, documentWeek: localCalendarWeek(new Date(timestamp)).firstDay } : {}),
       elapsedMs: 0,
       ...(plan === undefined ? { activeSince: timestamp } : plan ? { plan } : {}),
       ...(input.environment ? { environment: this.validateEnvironment(draft, threadId, input.environment) } : {}),
@@ -301,13 +345,26 @@ export class WorkThreadLifecycleService {
     await this.store.update((draft) => {
       const thread = requireWorkThread(draft, input.id);
       const target = requireWorkThread(draft, input.targetId);
-      if (thread.status !== "active" || target.status !== "active") throw new Error("Only active work threads can be reordered");
+      if (thread.status === "finished" || target.status === "finished") throw new Error("Only unfinished work threads can be reordered");
+      if (thread.status !== target.status) throw new Error("Reorder work threads within the same status group");
+      if (thread.color !== target.color) throw new Error("Reorder work threads within the same color group");
       if (thread.pinned !== target.pinned) throw new Error("Reorder work threads within the same pinned group");
       if (thread.id === target.id) return;
       const ordered = sortedWorkThreads(draft.workThreads).filter((item) => item.id !== thread.id);
       const targetIndex = ordered.findIndex((item) => item.id === target.id);
       ordered.splice(targetIndex + (input.placement === "after" ? 1 : 0), 0, thread);
       ordered.forEach((item, index) => { item.sidebarOrder = index; });
+    });
+    this.deps.changed();
+  }
+
+  async setWorkThreadColor(raw: SetWorkThreadColorInput): Promise<void> {
+    const input = setWorkThreadColorSchema.parse(raw);
+    await this.store.update((draft) => {
+      const thread = requireWorkThread(draft, input.id);
+      if (input.color === null) delete thread.color;
+      else thread.color = input.color;
+      thread.updatedAt = now();
     });
     this.deps.changed();
   }
@@ -367,6 +424,7 @@ export class WorkThreadLifecycleService {
       const workspaces = snapshot.workspaces.filter((item) => item.workThreadId === input.id);
       const confirmedIds = new Set(input.workspaceIds);
       if (workspaces.length !== confirmedIds.size || workspaces.some((item) => !confirmedIds.has(item.id))) throw new Error("Workspaces changed. Refresh the checks and confirm the current list before finishing.");
+      await this.stopAutonomyForCleanup(input.id);
       // Check the entire group before deleting anything, then recheck each workspace at deletion.
       for (const [index, workspace] of workspaces.entries()) {
         report?.({ step: "validate", name: workspace.name, position: index + 1, total: workspaces.length });
@@ -389,6 +447,7 @@ export class WorkThreadLifecycleService {
         if (draft.workspaces.some((item) => item.workThreadId === input.id)) throw new Error("Workspaces remain. Finish again after reviewing the current list.");
         const thread = requireWorkThread(draft, input.id);
         const timestamp = now();
+        appendFinishArchive(thread, draft.projects, timestamp);
         settleWorkThreadTime(thread, timestamp);
         if (thread.lastPending && !thread.lastPending.endedAt) thread.lastPending.endedAt = timestamp;
         delete thread.plan;
@@ -560,6 +619,7 @@ export class WorkThreadLifecycleService {
         successor.updatedAt = now();
       }
       draft.workThreads = draft.workThreads.filter((item) => item.id !== workThreadId);
+      if (draft.taskBoards) draft.taskBoards = draft.taskBoards.filter(board => board.workThreadId !== workThreadId);
     });
     this.deps.changed();
   }

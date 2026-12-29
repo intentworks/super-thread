@@ -18,8 +18,11 @@ import { installTerminalClipboard } from "../terminal-clipboard";
 import { installTerminalInput } from "../terminal-input";
 import { terminalAppearance } from "../terminal-appearance";
 import { WorkspaceShortcutHints } from "../workspace-shortcut-hints";
+import { MemoryDialog } from "./MemoryDialog";
+import { ContextDialog } from "./ContextDialog";
 import { Modal } from "./Modal";
 import { ClipboardContextMenu, clipboardShortcuts, type ClipboardMenuPosition } from "./ClipboardContextMenu";
+import { internalTerminalLink } from "../terminal-link";
 
 interface PendingSession {
   id: string;
@@ -36,14 +39,14 @@ const sessionIcon = (size = 13): React.ReactNode => (
   <TerminalSquare size={size} />
 );
 
-function TerminalView({ session, active, resuming, onResume, onCreate }: { session: Session; active: boolean; resuming: boolean; onResume: () => void; onCreate: (kind: ManagedSessionKind) => void }): React.ReactNode {
+function TerminalView({ session, onContext, onRemember, onOpenLink, active, resuming, onResume, onCreate }: { session: Session; onContext(text: string): void; onRemember?(text: string): void; onOpenLink(url: string): void; active: boolean; resuming: boolean; onResume: () => void; onCreate: (kind: ManagedSessionKind) => void }): React.ReactNode {
   const container = useRef<HTMLDivElement>(null);
   const terminalRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const replayComplete = useRef(false);
   const activeRef = useRef(active);
   const [menu, setMenu] = useState<ClipboardMenuPosition | null>(null);
-  const [selection, setSelection] = useState(false);
+  const [selection, setSelection] = useState("");
   activeRef.current = active;
   useEffect(() => {
     if (!container.current || session.status !== "running") return;
@@ -51,12 +54,38 @@ function TerminalView({ session, active, resuming, onResume, onCreate }: { sessi
       ...terminalAppearance(container.current),
       cursorBlink: true,
       macOptionClickForcesSelection: true,
+      linkHandler: {
+        activate: (event, uri) => {
+          event.preventDefault();
+          onOpenLink(uri);
+        }
+      },
       allowProposedApi: false, scrollback: 10_000
     });
     const fit = new FitAddon();
     terminal.loadAddon(fit); terminal.open(container.current);
     terminalRef.current = terminal;
     fitRef.current = fit;
+    const linkProvider = terminal.registerLinkProvider({
+      provideLinks: (line, callback) => {
+        const text = terminal.buffer.active.getLine(line)?.translateToString(true) ?? "";
+        const links = [...text.matchAll(/https?:\/\/[^\s<>'"`]+/gi)].flatMap((match) => {
+          const raw = match[0];
+          const trimmed = raw.replace(/[),.;!?]+$/g, "");
+          if (!trimmed || !internalTerminalLink(trimmed)) return [];
+          const start = match.index ?? 0;
+          return [{
+            text: trimmed,
+            range: { start: { x: start, y: line }, end: { x: start + trimmed.length, y: line } },
+            activate: (event: MouseEvent, value: string) => {
+              event.preventDefault();
+              onOpenLink(value);
+            }
+          }];
+        });
+        callback(links.length ? links : undefined);
+      }
+    });
     let disposed = false;
     replayComplete.current = false;
     pluginPasteModes.set(session.id, () => replayComplete.current && !disposed ? terminal.modes.bracketedPasteMode : undefined);
@@ -123,11 +152,12 @@ function TerminalView({ session, active, resuming, onResume, onCreate }: { sessi
       input?.dispose();
       terminalRef.current = null;
       fitRef.current = null;
+      linkProvider.dispose();
       terminal.dispose();
     };
-  }, [session.id, session.status]);
+  }, [onOpenLink, session.id, session.status]);
   useEffect(() => {
-    if (!active) setMenu(null);
+    if (!active) { setMenu(null); setSelection(""); }
   }, [active]);
   useEffect(() => {
     if (!active || session.status !== "running") return;
@@ -164,11 +194,11 @@ function TerminalView({ session, active, resuming, onResume, onCreate }: { sessi
     <div ref={container} className={`terminal-view terminal-host selectable ${active ? "active" : ""}`} aria-hidden={!active} onContextMenu={(event) => {
       if (!active || !terminalRef.current) return;
       event.preventDefault();
-      setSelection(Boolean(terminalRef.current.getSelection()));
+      setSelection(terminalRef.current.getSelection());
       setMenu({ x: event.clientX, y: event.clientY });
     }} />
-    {menu && <ClipboardContextMenu position={menu} canCopy={selection} canCut={false} shortcuts={clipboardShortcuts(window.desktop.platform, "terminal")}
-      onCopy={() => { void copy(); }} onCut={() => undefined} onPaste={() => { void paste(); }} onClose={() => setMenu(null)} />}
+    {menu && <ClipboardContextMenu position={menu} canCopy={!!selection} onRemember={selection.trim() && onRemember ? () => onRemember(selection) : undefined} onSendContext={selection.trim() ? () => onContext(selection) : undefined} canCut={false} shortcuts={clipboardShortcuts(window.desktop.platform, "terminal")}
+      onCopy={() => { void copy(); }} onCut={() => undefined} onPaste={() => { void paste(); }} onClose={() => { setMenu(null); setSelection(""); }} />}
   </>;
 }
 
@@ -223,7 +253,12 @@ export function TerminalPane({ snapshot, workspace, visible }: { snapshot: AppSn
   // Runtime snapshot updates must not restart the Command hold timer.
   const shortcutTabsRef = useRef(shortcutTabs);
   shortcutTabsRef.current = shortcutTabs;
-  const shortcutsEnabled = visible && !dialog && !customDialog && !terminalCloseRequest;
+  const [context, setContext] = useState<{ source: Session; text: string }>();
+  const [memory, setMemory] = useState<{ threadId: string; text: string }>();
+  useEffect(() => {
+    if (memory && workThread?.id !== memory.threadId) setMemory(undefined);
+  }, [memory, workThread?.id]);
+  const shortcutsEnabled = visible && !memory && !context && !dialog && !customDialog && !terminalCloseRequest;
   useEffect(() => {
     if (!visible) return;
     window.desktop.setWorkspaceShortcutCount(shortcutsEnabled ? Math.min(shortcutTabs.length, 9) : 0);
@@ -395,6 +430,20 @@ export function TerminalPane({ snapshot, workspace, visible }: { snapshot: AppSn
       setActiveSession(workspace.id, tab.id);
     } catch (error) { toast.error(String(error)); }
   };
+  const openTerminalLink = useCallback(async (rawUrl: string): Promise<void> => {
+    const url = internalTerminalLink(rawUrl);
+    if (!url) {
+      toast.error("Only HTTP and HTTPS links open in the internal Browser.");
+      return;
+    }
+    try {
+      const tab = await window.desktop.createBrowser({ workspaceId: workspace.id, url });
+      await client.invalidateQueries({ queryKey: ["snapshot"] });
+      setActiveSession(workspace.id, tab.id);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
+    }
+  }, [client, setActiveSession, workspace.id]);
   return (
     <section className="terminal-pane">
       <div className="terminal-tabs no-drag">
@@ -426,9 +475,11 @@ export function TerminalPane({ snapshot, workspace, visible }: { snapshot: AppSn
                 plugin={plugins.data?.find(item => item.manifest.id === active.pluginId)} />
         )}
         {visible && active && "url" in active && <BrowserPane key={active.id} tab={active} shortcutsEnabled={shortcutsEnabled} />}
-        {tabs.length + pendingForWorkspace.length > 0 ? <>{sessions.map((session) => <TerminalView key={session.id} session={session} active={visible && active?.id === session.id} resuming={resumingId === session.id} onResume={() => void resume(session.id)} onCreate={(kind) => void create(kind)} />)}{pendingForWorkspace.map((pending) => <PendingTerminalView key={pending.id} pending={pending} active={visible && active?.id === pending.id} onRetry={() => void create(pending.kind, pending.id, pending.terminalPresetId, pending.agentId)} onClose={() => closePending(pending.id)} />)}</> : <div className="terminal-empty"><TerminalSquare size={30} /><h3>No terminal sessions</h3><div className="terminal-empty-actions"><button className="button primary" disabled={creating} onClick={() => void create("shell")}><Plus size={14} /> {creating ? "Creating…" : "Terminal"}</button></div></div>}</div>
+        {tabs.length + pendingForWorkspace.length > 0 ? <>{sessions.map((session) => <TerminalView key={session.id} session={session} onContext={text => setContext({ source: session, text })} onRemember={workThread && workThread.status !== "finished" ? text => setMemory({threadId:workThread.id,text}) : undefined} onOpenLink={openTerminalLink} active={visible && active?.id === session.id} resuming={resumingId === session.id} onResume={() => void resume(session.id)} onCreate={(kind) => void create(kind)} />)}{pendingForWorkspace.map((pending) => <PendingTerminalView key={pending.id} pending={pending} active={visible && active?.id === pending.id} onRetry={() => void create(pending.kind, pending.id, pending.terminalPresetId, pending.agentId)} onClose={() => closePending(pending.id)} />)}</> : <div className="terminal-empty"><TerminalSquare size={30} /><h3>No terminal sessions</h3><div className="terminal-empty-actions"><button className="button primary" disabled={creating} onClick={() => void create("shell")}><Plus size={14} /> {creating ? "Creating…" : "Terminal"}</button></div></div>}</div>
+      {memory && workThread?.id === memory.threadId && <MemoryDialog thread={workThread} workspace={workspace} text={memory.text} onClose={() => setMemory(undefined)} />}
+      {context && <ContextDialog snapshot={snapshot} workspace={workspace} {...context} onClose={() => setContext(undefined)} />}
       {customDialog && device && <CustomTerminalDialog device={device} onClose={() => setCustomDialog(false)} />}
-      {terminalCloseRequest && <Modal open title={terminalCloseRequest.inspection.running.length ? "Close terminal with running processes?" : "Terminal activity could not be checked"} description={terminalCloseRequest.session.name} busy={closingTerminal} onClose={() => setTerminalCloseRequest(null)} onSubmit={event => {
+      {terminalCloseRequest && <Modal open title={terminalCloseRequest.inspection.running.length ? "Stop and close terminal?" : "Close unchecked terminal?"} busy={closingTerminal} onClose={() => setTerminalCloseRequest(null)} onSubmit={event => {
         event.preventDefault();
         if (closingTerminal) return;
         setClosingTerminal(true);
@@ -437,9 +488,8 @@ export function TerminalPane({ snapshot, workspace, visible }: { snapshot: AppSn
           setClosingTerminal(false);
         });
       }} submitLabel="Close Terminal">
-        <p>Closing this terminal will stop its processes.</p>
-        {terminalCloseRequest.inspection.running.length > 0 && <><h3>Running processes</h3><ul>{terminalCloseRequest.inspection.running.map(item => <li key={item}>{item}</li>)}</ul></>}
-        {terminalCloseRequest.inspection.unchecked.length > 0 && <><h3>Could not check this terminal</h3><ul>{terminalCloseRequest.inspection.unchecked.map(item => <li key={item}>{item}</li>)}</ul></>}
+        {terminalCloseRequest.inspection.running.map(item => <strong className="terminal-warning" key={item} title={item}>{item}</strong>)}
+        {terminalCloseRequest.inspection.unchecked.map(item => <div className="terminal-warning" key={item} title={item}>Could not check activity · {item}</div>)}
       </Modal>}
     </section>
   );

@@ -1,17 +1,20 @@
+import { useTodoCompletionView } from "../todo-completion";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { flushDocuments } from "../document-autosave";
 import { DeleteWorkThreadDialog } from "./DeleteWorkThreadDialog";
-import { AgentButton } from "./PersonalAgent";
 import { desktopError } from "../desktop-error";
 import { useShallow } from "zustand/react/shallow";
 import { planNextThread } from "../work-thread-draft";
 import { planDescription } from "./WorkThreadPlanFields";
 import { WorkThreadContinueButton } from "./WorkThreadState";
 import { useOnboardingStore } from "../../../state/onboarding-store";
-import { ArrowUpRight, ListFilter, ListTodo, Pause, CalendarClock, CalendarPlus, CirclePause, CircleCheck, ChevronDown, ChevronRight, ChevronUp, FolderGit2, Laptop, Layers, MessagesSquare, MonitorCog, PanelLeftClose, Pencil, Plus, Server, Settings, Trash2 } from "lucide-react";
+import { ArrowUpRight, Columns3, ListFilter, ListTodo, Pause, CalendarPlus, CircleCheck, ChevronDown, ChevronRight, ChevronUp, FolderGit2, Laptop, Layers, MonitorCog, PanelLeftClose, Pencil, Plus, Server, Settings, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import type { AppSnapshot, ReorderWorkThreadsInput, WorkThread, Workspace } from "@/shared/domain";
+import { workThreadColors } from "@/shared/domain";
+import type { SetWorkThreadColorInput, AppSnapshot, ReorderWorkThreadsInput, WorkThread, Workspace } from "@/shared/domain";
 import { useWorkbenchStore } from "../../../state/workbench-store";
-import { sidebarWorkThreads, workspaceProjectName } from "../selection";
+import { sidebarThreadStatuses, sidebarWorkThreads, workspaceProjectName } from "../selection";
 import { EditWorkspaceDialog } from "./EditWorkspaceDialog";
 import { WorkThreadAge } from "./WorkThreadAge";
 import { RenameWorkThreadDialog } from "./RenameWorkThreadDialog";
@@ -49,6 +52,7 @@ export function Sidebar({ snapshot }: { snapshot: AppSnapshot }): React.ReactNod
     showAllWorkThreads,
     showAllDevices,
     showAllTodos,
+    showAgentTasks,
     setWorkThreadFilter,
     openWorkspace,
     setSidebarCollapsed,
@@ -79,11 +83,11 @@ export function Sidebar({ snapshot }: { snapshot: AppSnapshot }): React.ReactNod
   const FooterChevron = footerExpanded ? ChevronDown : ChevronUp;
   const footerToggleLabel = footerExpanded ? "Collapse sidebar navigation" : "Expand sidebar navigation";
   const sidebarThreads = useMemo(() => sidebarWorkThreads(snapshot.workThreads), [snapshot.workThreads]);
-  const activeThreads = sidebarThreads.filter((thread) => thread.status === "active");
   const standaloneWorkspaces = snapshot.workspaces.filter((workspace) => workspace.workThreadId === undefined)
     .sort((left, right) => Number(Boolean(right.pinned)) - Number(Boolean(left.pinned)));
-  const incompleteTodoCount = snapshot.workThreads.reduce((count, thread) => count + (thread.todos ?? []).filter((todo) => !todo.completedAt).length, 0)
-    + snapshot.standaloneTodos.filter((todo) => !todo.completedAt).length;
+  const { countOpen } = useTodoCompletionView();
+  const incompleteTodoCount = snapshot.workThreads.reduce((count, thread) => count + countOpen(thread.todos, thread.id),
+    countOpen(snapshot.standaloneTodos));
   const [workspacePinBusy, setWorkspacePinBusy] = useState(false);
   const editingWorkspace = snapshot.workspaces.find((workspace) => workspace.id === editingWorkspaceId);
   const renamingThread = snapshot.workThreads.find((thread) => thread.id === renamingThreadId);
@@ -123,7 +127,7 @@ export function Sidebar({ snapshot }: { snapshot: AppSnapshot }): React.ReactNod
   const openThreadMenu = (event: React.MouseEvent, thread: WorkThread): void => {
     event.preventDefault();
     const width = 220;
-    const height = 300;
+    const height = 350;
     setWorkspaceMenu(null);
     setThreadMenu({
       thread,
@@ -173,6 +177,19 @@ export function Sidebar({ snapshot }: { snapshot: AppSnapshot }): React.ReactNod
     }
   };
 
+  const setThreadColor = async (input: SetWorkThreadColorInput): Promise<void> => {
+    if (threadMenuBusy) return;
+    setThreadMenu(null);
+    setThreadMenuBusy(true);
+    try {
+      await window.desktop.setWorkThreadColor(input);
+    } catch (error) {
+      toast.error(desktopError(error));
+    } finally {
+      setThreadMenuBusy(false);
+    }
+  };
+
   const setWorkspacePinned = async (workspace: Workspace, pinned: boolean): Promise<void> => {
     if (workspacePinBusy || workspace.status === "creating") return;
     setWorkspaceMenu(null);
@@ -205,8 +222,8 @@ export function Sidebar({ snapshot }: { snapshot: AppSnapshot }): React.ReactNod
   };
 
   const threadDropTarget = (event: React.DragEvent<HTMLDivElement>, thread: WorkThread): ReorderWorkThreadsInput | null => {
-    const source = activeThreads.find((item) => item.id === draggedThreadId.current);
-    if (!source || thread.status !== "active" || source.id === thread.id || source.pinned !== thread.pinned || reorderBusy.current) return null;
+    const source = sidebarThreads.find((item) => item.id === draggedThreadId.current);
+    if (!source || thread.status === "finished" || source.status !== thread.status || source.color !== thread.color || source.id === thread.id || source.pinned !== thread.pinned || reorderBusy.current) return null;
     const row = event.currentTarget.querySelector(".thread-row")!.getBoundingClientRect();
     return { id: source.id, targetId: thread.id, placement: event.clientY < row.top + row.height / 2 ? "before" : "after" };
   };
@@ -247,9 +264,8 @@ export function Sidebar({ snapshot }: { snapshot: AppSnapshot }): React.ReactNod
     const planned = thread.status === "planned";
     const active = thread.status === "active";
     const canExpand = active && workspaces.length > 0;
-    const StatusIcon = planned ? CalendarClock : pending ? CirclePause : MessagesSquare;
     const status = planned ? "Planned" : pending ? "Pending" : "Active";
-    const tooltip = `${thread.name} · ${status}${planned || thread.plan ? " · " + planDescription(thread, snapshot.workThreads) : ""}${pending && thread.lastPending?.note ? `\n${thread.lastPending.note}` : ""}`;
+    const tooltip = `${thread.name} · ${status} · ${thread.color ?? "No color"}${planned || thread.plan ? " · " + planDescription(thread, snapshot.workThreads) : ""}${pending && thread.lastPending?.note ? `\n${thread.lastPending.note}` : ""}`;
     return (
       <div
         className={`thread-tree ${draggingThreadId === thread.id ? "dragging" : ""} ${dropTarget?.targetId === thread.id ? `drop-${dropTarget.placement}` : ""}`}
@@ -270,9 +286,9 @@ export function Sidebar({ snapshot }: { snapshot: AppSnapshot }): React.ReactNod
         }}
       >
         <div className={`thread-row ${pending ? "is-pending" : planned ? "is-planned" : ""} ${isCurrent ? "selected" : isSelected ? "contains-current" : ""}`} onContextMenu={(event) => openThreadMenu(event, thread)}
-          draggable={active}
+          draggable
           onDragStart={(event) => {
-            if (!active || reorderBusy.current) { event.preventDefault(); return; }
+            if (reorderBusy.current) { event.preventDefault(); return; }
             setThreadMenu(null);
             setWorkspaceMenu(null);
             draggedThreadId.current = thread.id;
@@ -285,14 +301,14 @@ export function Sidebar({ snapshot }: { snapshot: AppSnapshot }): React.ReactNod
           {canExpand ? <button className="thread-disclosure" onClick={() => toggleThreadExpanded(thread.id)} aria-label={`${isExpanded ? "Collapse" : "Expand"} ${thread.name}`} aria-expanded={isExpanded} aria-controls={`sidebar-thread-${thread.id}`}>
             {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
           </button> : <span className="thread-disclosure" aria-hidden="true" />}
-          <button className="thread-scope" title={tooltip} aria-label={`Work thread: ${thread.name}, ${status}`} aria-current={isCurrent ? "page" : undefined} onKeyDown={(event) => {
-            if (!active || !event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+          <button className="thread-scope" title={tooltip} aria-label={`Work thread: ${thread.name}, ${status}, ${thread.color ?? "No color"}`} aria-current={isCurrent ? "page" : undefined} onKeyDown={(event) => {
+            if (!event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
             event.preventDefault();
-            const group = activeThreads.filter((item) => item.pinned === thread.pinned);
+            const group = sidebarThreads.filter((item) => item.status === thread.status && item.pinned === thread.pinned && item.color === thread.color);
             const index = group.findIndex((item) => item.id === thread.id);
             const target = group[index + (event.key === "ArrowUp" ? -1 : 1)];
             if (target) void reorderThread({ id: thread.id, targetId: target.id, placement: event.key === "ArrowUp" ? "before" : "after" });
-          }} onClick={() => setWorkThreadFilter(thread.id)}><StatusIcon size={15} aria-hidden="true" /><em>{thread.name}</em>{active && <WorkThreadAge thread={thread} compact />}</button>
+          }} onClick={() => setWorkThreadFilter(thread.id)}><span className={`thread-color thread-color-${thread.color ?? "none"}`} aria-hidden="true" /><em>{thread.name}</em>{(active || thread.ongoing) && <WorkThreadAge thread={thread} compact />}</button>
           <SidebarPinButton name={`Work thread: ${thread.name}`} pinned={thread.pinned} disabled={threadMenuBusy} onToggle={() => void setPinned(thread, !thread.pinned)} />
         </div>
         {active && <div id={`sidebar-thread-${thread.id}`} className="thread-children" hidden={!isExpanded}>
@@ -315,7 +331,12 @@ export function Sidebar({ snapshot }: { snapshot: AppSnapshot }): React.ReactNod
           <button type="button" className="sidebar-collapse" onClick={() => setSidebarCollapsed(true)} aria-label="Hide sidebar" title="Hide sidebar"><PanelLeftClose size={15} aria-hidden="true" /></button>
         </div>
       </div>
-      <AgentButton/>
+      <div className="sidebar-agent no-drag">
+        <button className={scope.type === "agent-tasks" ? "scope-row selected" : "scope-row"}
+          aria-current={scope.type === "agent-tasks" ? "page" : undefined} onClick={showAgentTasks}>
+          <span><Columns3 size={15} aria-hidden="true" /><em>Agent Tasks</em></span>
+        </button>
+      </div>
       {sidebarView === "activity" ? <ActivityList snapshot={snapshot} /> : <>
       <div className="sidebar-tabs no-drag" role="tablist" aria-label="Sidebar content">
         {sidebarTabs.map((tab, index) => <button key={tab.id} ref={(node) => { tabRefs.current[index] = node; }} type="button" role="tab" id={`sidebar-tab-${tab.id}`} aria-selected={sidebarTab === tab.id} aria-controls={`sidebar-panel-${tab.id}`} title={tab.description} tabIndex={sidebarTab === tab.id ? 0 : -1} onClick={() => {
@@ -342,7 +363,14 @@ export function Sidebar({ snapshot }: { snapshot: AppSnapshot }): React.ReactNod
           </SidebarListToolbar>
           <div className="scope-list thread-list">
             {sidebarThreads.length === 0 && <p className="sidebar-empty">No work threads</p>}
-            {sidebarThreads.map(threadRow)}
+            {sidebarThreadStatuses.map(status => {
+              const threads = sidebarThreads.filter(thread => thread.status === status);
+              if (threads.length === 0) return null;
+              return <section key={status} className="thread-status-section" aria-labelledby={`sidebar-status-${status}`}>
+                <h3 id={`sidebar-status-${status}`} className="thread-status-heading">{status === "active" ? "Active" : status === "planned" ? "Planned" : "Pending"}</h3>
+                {threads.map(threadRow)}
+              </section>;
+            })}
           </div>
         </div>
         <div className="sidebar-panel sidebar-scroll" role="tabpanel" id="sidebar-panel-workspaces" aria-labelledby="sidebar-tab-workspaces" hidden={sidebarTab !== "workspaces"}>
@@ -361,6 +389,7 @@ export function Sidebar({ snapshot }: { snapshot: AppSnapshot }): React.ReactNod
       </nav>
       </>}
       <div className="sidebar-footer no-drag">
+        <ServerConnection />
         {onboarding?.status === "active" && <button type="button" className={`scope-row ${scope.type === "onboarding" ? "selected" : ""}`} aria-current={scope.type === "onboarding" ? "page" : undefined} onClick={showOnboarding}><span><CircleCheck size={15} aria-hidden="true" /><em>Continue Setup</em></span></button>}
         <nav id="sidebar-footer-links" aria-label="Workspaces, todos, projects and devices" hidden={!footerExpanded}>
           <button type="button" className={`scope-row ${workspaceOverviewSelected ? "selected" : ""}`} aria-current={workspaceOverviewSelected ? "page" : undefined} title="Standalone workspaces and workspaces in active threads" onClick={showAllWorkspaces}>
@@ -385,6 +414,15 @@ export function Sidebar({ snapshot }: { snapshot: AppSnapshot }): React.ReactNod
         aria-label={`${threadMenu.thread.name} actions`}
         style={{ left: threadMenu.x, top: threadMenu.y }}
       >
+        <div className="thread-color-picker" role="group" aria-label="Color tag">
+          {[null, ...workThreadColors].map((color) => <button key={color ?? "none"} type="button"
+            className={`thread-color-option thread-color-${color ?? "none"}`} title={color ?? "No color"}
+            aria-label={`${color ?? "No color"} tag`} aria-pressed={(threadMenu.thread.color ?? null) === color}
+            disabled={threadMenuBusy} onClick={() => void setThreadColor({ id: threadMenu.thread.id, color })}>
+            <span aria-hidden="true" />
+          </button>)}
+        </div>
+        <div className="context-menu-separator" />
         <button type="button" disabled={threadMenuBusy} onClick={renameThread}><Pencil size={13} /><span>Rename work thread…</span></button>
         <div className="context-menu-separator" />
         <button type="button" disabled={threadMenuBusy} onClick={() => void setPinned(threadMenu.thread, !threadMenu.thread.pinned)}>
@@ -437,4 +475,34 @@ function SidebarPinButton({ name, pinned, disabled, onToggle }: {
   onToggle(): void;
 }): React.ReactNode {
   return <button type="button" className="sidebar-pin no-drag" aria-label={`Pin ${name}`} aria-pressed={pinned} aria-disabled={disabled} title={pinned ? "Pinned · Click to unpin" : "Not pinned · Click to pin"} onClick={() => { if (!disabled) onToggle(); }}><PinIcon pinned={pinned} /></button>;
+}
+
+function ServerConnection() {
+  const client = useQueryClient();
+  const { data } = useQuery({
+    queryKey: ["server-mode"],
+    queryFn: () => window.desktop.serverMode({action: "status"}),
+    refetchInterval: 5000
+  });
+  const offline = data?.mode === "server" && data.online === false;
+  useEffect(() => {
+    if (!offline) return;
+    const retry = async () => {
+      try {
+        const status = await window.desktop.serverMode({action: "check"});
+        client.setQueryData(["server-mode"], status);
+        await client.invalidateQueries({queryKey:["snapshot"]});
+        await flushDocuments();
+      } catch { /* Drafts remain available while the connection recovers. */ }
+    };
+    const timer = setInterval(() => void retry(), 30000);
+    window.addEventListener("online", retry);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("online", retry);
+    };
+  }, [offline, client]);
+  if (!data || data.mode === "local") return null;
+  return <small className="settings-hint" role="status">{offline ? "Server offline · cached records" :
+    data.mode === "server" ? "Server · " + data.host : "Switch pending · open Settings"}</small>;
 }

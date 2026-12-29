@@ -74,7 +74,9 @@ export function WorkThreadList({ snapshot }: { snapshot: AppSnapshot }): React.R
   const documentThread = snapshot.workThreads.find((thread) => thread.id === documentId);
   const drawerPresent = Boolean(documentThread);
   const drawerOpen = documentOpen && drawerPresent;
+  useLayoutEffect(() => () => { useWorkbenchStore.setState({ weeklyDrawerThreadId: undefined }); }, []);
   const closeDocument = (): void => {
+    useWorkbenchStore.setState({ weeklyDrawerThreadId: undefined });
     if (documentThread) void threadDocumentAutosave(documentThread).flush();
     restoreListFocus.current = true;
     setDocumentOpen(false);
@@ -129,6 +131,7 @@ export function WorkThreadList({ snapshot }: { snapshot: AppSnapshot }): React.R
     restoreListFocus.current = false;
     listScroll.current = list.current?.scrollTop ?? 0;
     documentTrigger.current = trigger;
+    useWorkbenchStore.setState({ weeklyDrawerThreadId: thread.id });
     setDocumentId(thread.id);
     setDocumentOpen(true);
   };

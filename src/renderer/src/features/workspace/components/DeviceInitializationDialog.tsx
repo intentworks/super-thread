@@ -1,6 +1,6 @@
 import { AlertCircle, LoaderCircle } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { DeviceInitializationStep } from "@/shared/domain";
+import type { DeviceInitializationStep, GitTrackingSetupAction } from "@/shared/domain";
 import { desktopError } from "../desktop-error";
 import { Modal } from "./Modal";
 
@@ -8,28 +8,34 @@ const stepLabels: Record<DeviceInitializationStep, string> = {
   "windows-terminal": "Preparing the Windows terminal",
   connection: "Connecting to the device",
   terminal: "Preparing the terminal environment",
+  "git-hook": "Installing or updating the Git commit tracking hook",
   skill: "Checking the built-in Codex skill",
   mcp: "Connecting SuperThread MCP"
 };
 
-export function useWorkspaceDeviceInitialization(workspaceId: string | undefined) {
-  const [attempt, setAttempt] = useState(0);
+export function useWorkspaceDeviceInitialization(workspaceId: string | undefined, deviceId?: string) {
+  const target = workspaceId ? `workspace:${workspaceId}` : deviceId ? `device:${deviceId}` : undefined;
+  const [request, setRequest] = useState<{ target?: string; attempt: number; action: GitTrackingSetupAction }>({ attempt: 0, action: "check" });
+  const { attempt, action } = request.target === target ? request : { attempt: 0, action: deviceId ? "retry" as const : "check" as const };
   const [result, setResult] = useState<{ workspaceId: string; attempt: number; error?: string }>();
   useEffect(() => {
     setResult(undefined);
-    if (!workspaceId) return;
+    if (!target) return;
     let current = true;
-    void window.desktop.initializeWorkspaceDevice(workspaceId).then(
-      () => { if (current) setResult({ workspaceId, attempt }); },
-      error => { if (current) setResult({ workspaceId, attempt, error: desktopError(error) }); }
+    const initialize = workspaceId ? window.desktop.initializeWorkspaceDevice(workspaceId, action) :
+      window.desktop.initializeDevice(deviceId!, action);
+    void initialize.then(
+      () => { if (current) setResult({ workspaceId: target, attempt }); },
+      error => { if (current) setResult({ workspaceId: target, attempt, error: desktopError(error) }); }
     );
     return () => { current = false; };
-  }, [workspaceId, attempt]);
-  const checked = result && result.workspaceId === workspaceId && result.attempt === attempt ? result : undefined;
+  }, [workspaceId, deviceId, target, attempt, action]);
+  const checked = result && result.workspaceId === target && result.attempt === attempt ? result : undefined;
   return {
-    blocked: Boolean(workspaceId && (!checked || checked.error)),
+    blocked: Boolean(target && (!checked || checked.error)),
     error: checked?.error,
-    retry: () => setAttempt(count => count + 1)
+    retry: () => setRequest({ target, attempt: attempt + 1, action: "retry" }),
+    skip: () => setRequest({ target, attempt: attempt + 1, action: "skip" })
   };
 }
 
@@ -40,22 +46,26 @@ function InitializationStatus({ task, error, busy }: { task: string; error?: str
   </div>;
 }
 
-export function DeviceInitializationDialog({ workspace, device, step, error, retry, back }: {
+export function DeviceInitializationDialog({ workspace, device, step, error, retry, skip, back }: {
   workspace: string;
   device?: string;
   step?: DeviceInitializationStep;
   error?: string;
   retry(): void;
+  skip?(): void;
   back(): void;
 }) {
   const task = step ? stepLabels[step] : "Checking device readiness";
-  return <Modal open title={error ? "Device initialization failed" : "Initializing device…"}
+  const gitFailure = Boolean(error && step === "git-hook");
+  return <Modal open title={gitFailure ? "Git commit tracking unavailable" : error ? "Device initialization failed" : "Initializing device…"}
     description={device ? `${workspace} · ${device}` : workspace} onClose={back}
     footer={error ? <>
       <button type="button" className="button" onClick={back}>Back to Workspaces</button>
+      {gitFailure && skip && <button type="button" className="button" onClick={skip}>Continue without tracking</button>}
       <button type="button" className="button primary" onClick={retry}>Retry</button>
     </> : false}>
     <InitializationStatus task={task} error={error} busy />
+    {gitFailure && <p>Main workspace commits will be missing while tracking is unavailable on this device.</p>}
   </Modal>;
 }
 

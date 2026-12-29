@@ -1,3 +1,4 @@
+import { threadDocumentAutosave } from "../document-autosave";
 import { LoaderCircle } from "lucide-react";
 import { waitingThreads } from "@/shared/work-thread-plan";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -65,6 +66,11 @@ export function FinishWorkThreadDialog({ snapshot }: { snapshot: AppSnapshot }):
     if (busy || !valid || !finishThreadId) return;
     setBusy(true); setError(""); setProgress(null);
     try {
+      if (thread) {
+        const document = threadDocumentAutosave(thread);
+        await document.flush();
+        if (document.getSnapshot().status !== "saved") throw new Error("Save or resolve the document draft before finishing.");
+      }
       await window.desktop.finishWorkThread({ id: finishThreadId, workspaceIds: workspaces.map((item) => item.workspaceId), forceWorkspaceIds: approved, startThreadIds: outcome === "completed" ? selected : [], outcome, note }, setProgress);
       for (const workspace of workspaces) useWorkbenchStore.getState().setActiveSession(workspace.workspaceId, null);
       await client.invalidateQueries({ queryKey: ["snapshot"] });

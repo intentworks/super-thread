@@ -1,4 +1,3 @@
-import type { MessageBoxOptions } from "electron";
 import type { TerminalCloseInspection } from "../../shared/domain";
 
 interface TerminalCloseService {
@@ -15,17 +14,16 @@ export async function requestTerminalClose(service: TerminalCloseService, id: st
   return undefined;
 }
 
-export function terminalCloseOptions(inspection: TerminalCloseInspection, action: "quit" | "close"): MessageBoxOptions | undefined {
-  if (!inspection.running.length && !inspection.unchecked.length) return;
-  const sections: string[] = [];
-  if (inspection.running.length) sections.push(`Programs still running:\n${inspection.running.join("\n")}`);
-  if (inspection.unchecked.length) sections.push(`Could not check these terminals:\n${inspection.unchecked.join("\n")}`);
-  return {
-    type: "warning",
-    buttons: [action === "quit" ? "Quit Super Thread" : "Close Terminal", "Cancel"],
-    cancelId: 1,
-    defaultId: 1,
-    message: inspection.running.length ? "Programs are still running in terminals" : "Terminal activity could not be checked",
-    detail: sections.join("\n\n")
-  };
+export class QuitDecision {
+  private pending?: { owner: number; id: string; resolve: (confirmed: boolean) => void };
+
+  wait(owner: number, id: string): Promise<boolean> {
+    return new Promise(resolve => { this.pending = { owner, id, resolve }; });
+  }
+
+  answer(owner: number, id: unknown, confirmed: unknown): void {
+    if (!this.pending || owner !== this.pending.owner || id !== this.pending.id || typeof confirmed !== "boolean") return;
+    this.pending.resolve(confirmed);
+    this.pending = undefined;
+  }
 }

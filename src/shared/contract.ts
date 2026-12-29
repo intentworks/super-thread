@@ -1,3 +1,4 @@
+import type { WeeklyCommitHistory } from "./weekly-review";
 import type { ConfigureThread } from "./thread-environment";
 import type { SetWorkThreadPlanInput, WorkThreadPlan } from "./work-thread-plan";
 import type { FinishWorkThreadInput, ReportFinishProgress, WorkThreadFinishInspection, WorkspaceDeleteInspection } from "./work-thread-finish";
@@ -9,6 +10,8 @@ import type { CreateWorkspaceMergeRequestInput, WorkspaceMergeRequest, Workspace
 import type { GitHostingConnection, SaveGitHostingConnectionInput, BindGitHostingConnectionInput } from "./git-hosting";
 export { saveGitHostingConnectionSchema, bindGitHostingConnectionSchema } from "./git-hosting";
 import { z } from "zod";
+import { codexSessionIdSchema } from "./tasks";
+import { workThreadColors } from "./domain";
 import { projectCodeSchema } from "./project-code";
 import { MAX_WORK_THREAD_DOCUMENT_LENGTH } from "./app-settings";
 export { MAX_WORK_THREAD_DOCUMENT_LENGTH } from "./app-settings";
@@ -41,6 +44,8 @@ import type {
   RenameWorkspaceInput,
   RenameWorkThreadInput,
   SetWorkThreadPinnedInput,
+  SetWorkThreadColorInput,
+  SetWorkThreadAutonomyInput,
   SetWorkspacePinnedInput,
   ReorderWorkThreadsInput,
   SaveWorkThreadDocumentInput,
@@ -52,6 +57,34 @@ import type {
   UpdateProjectInput,
   UpdateRemoteDeviceInput
 } from "./domain";
+
+export const contextPasteTarget = z.object({
+  terminalId: z.string().min(1).max(160), runId: z.string().regex(/^[a-f0-9]{32}$/),
+  codexSessionId: z.string().min(1).max(160), version: z.string().uuid()
+}).strict();
+export type ContextPasteTarget = z.infer<typeof contextPasteTarget>;
+
+export const contextText = z.string().min(1).max(16_384).refine(
+  text => !!text.trim() && !/[\x00-\x09\x0b-\x1f\x7f-\x9f]/.test(text), "Use plain text without control characters.");
+export const memoryKinds = ["Decision", "Finding", "Solution", "Open question"] as const;
+export type MemoryKind = typeof memoryKinds[number];
+export const rememberSelection = z.object({
+  id: z.string().min(1), workspaceId: z.string().min(1), baseRevision: z.number().int().nonnegative().safe(),
+  kind: z.enum(memoryKinds), text: contextText
+}).strict();
+export type RememberSelection = z.infer<typeof rememberSelection>;
+export const organizeSelection = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("organize"), id: z.string().uuid(), text: contextText,
+    kind: z.enum(memoryKinds).optional(), from: z.string().max(1024), to: z.string().max(1024) }).strict(),
+  z.object({ action: z.literal("cancel"), id: z.string().uuid() }).strict()
+]);
+export type SelectionRequest = z.infer<typeof organizeSelection>;
+export const contextTransfer = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("prepare"), target: contextPasteTarget }).strict(),
+  z.object({ action: z.literal("cancel"), token: z.string().uuid() }).strict(),
+  z.object({ action: z.literal("paste"), token: z.string().uuid(), text: contextText, bracketedPaste: z.literal(true) }).strict()
+]);
+export type ContextTransferRequest = z.infer<typeof contextTransfer>;
 
 export const agentPreferences = z.object({
   text: z.string().max(8000),
@@ -113,8 +146,10 @@ export interface AgentState {
   chats?: {id: string; title: string; updated: number; threadId?: string}[];
 }
 export const channels = {
+  serverDeployment: "server:deployment",
+  threadTasks: "work-thread:tasks",
+  serverMode: "server:mode",
   personalAgent: "personal-agent:request",
-  agentProgress: "personal-agent:progress",
   browserSnapshot: "browser:snapshot",
   browseWorkspaceFiles: "workspace:files-browse",
   downloadWorkspaceFile: "workspace:file-download",
@@ -163,6 +198,8 @@ export const channels = {
   workThreadCreationChanged: "work-thread:creation-changed",
   renameWorkThread: "work-thread:rename",
   setWorkThreadPinned: "work-thread:set-pinned",
+  setWorkThreadColor: "work-thread:set-color",
+  setWorkThreadAutonomy: "work-thread:set-autonomy",
   setWorkspacePinned: "workspace:set-pinned",
   reorderWorkThreads: "work-thread:reorder",
   saveWorkThreadDocument: "work-thread:save-document",
@@ -173,6 +210,9 @@ export const channels = {
   continueWorkThread: "work-thread:continue",
   updateWorkThreadPendingNote: "work-thread:pending-note",
   inspectBranchCommits: "workspace:branch-commits",
+  weeklyCommits: "workspace:weekly-commits",
+  rotateWeeklyDocument: "work-thread:rotate-weekly-document",
+  readWeeklyArchive: "work-thread:read-weekly-archive",
   inspectWorkThreadFinish: "work-thread:finish-inspect",
   workThreadFinishProgress: "work-thread:finish-progress",
   finishWorkThread: "work-thread:finish",
@@ -180,6 +220,7 @@ export const channels = {
   deleteWorkThread: "work-thread:delete",
   createWorkspace: "workspace:create",
   initializeWorkspaceDevice: "workspace:initialize-device",
+  initializeDevice: "device:initialize",
   listWorkspaceLinkCandidates: "workspace:list-link-candidates",
   renameWorkspace: "workspace:rename",
   deleteWorkspace: "workspace:delete",
@@ -203,10 +244,15 @@ export const channels = {
   deleteTerminalPreset: "device:delete-terminal-preset",
   resumeSession: "session:resume",
   reorderSessions: "session:reorder",
+  rememberSelection: "work-thread:remember-selection",
+  organizeSelection: "agent:organize-selection",
+  contextTransfer: "session:context-transfer",
   markSessionViewed: "session:mark-viewed",
   attachSession: "session:attach",
   writeSession: "session:write",
   resizeSession: "session:resize",
+  quitPrompt: "window:quit-prompt",
+  quitDecision: "window:quit-decision",
   killSession: "session:kill",
   renameSession: "session:rename",
   terminalOutput: "session:output",
@@ -292,7 +338,14 @@ export const setupProjectSchema = z.discriminatedUnion("mode", [
   }).strict()
 ]);
 
+export const projectBaseBranchSchema = z.string().trim().max(255).refine(value =>
+  !value || (value !== "@" && !value.startsWith("-") && !value.endsWith(".") &&
+    !/[\x00-\x20\x7f~^:?*\[\\]/.test(value) && !value.includes("..") && !value.includes("@{") &&
+    value.split("/").every(part => part && !part.startsWith(".") && !part.endsWith(".lock"))),
+  "Enter a Git branch name such as main or origin/main.");
+
 export const updateProjectSchema = z.object({
+  baseBranch: projectBaseBranchSchema.optional(),
   id: z.string().min(1),
   name: projectNameSchema,
   code: projectCodeSchema
@@ -381,6 +434,25 @@ export const setWorkspacePinnedSchema = z.object({
   pinned: z.boolean()
 }).strict();
 
+export const setWorkThreadColorSchema = z.object({
+  id: z.string().min(1),
+  color: z.enum(workThreadColors).nullable()
+}).strict();
+
+export const setWorkThreadAutonomySchema = z.object({
+  id: z.string().min(1).max(180),
+  enabled: z.boolean(),
+  workspaceId: z.string().max(180),
+  dailyTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
+  timeZone: z.string().min(1).max(100).refine((value) => {
+    try { new Intl.DateTimeFormat("en", { timeZone: value }); return true; }
+    catch { return false; }
+  })
+}).strict().superRefine((value, context) => {
+  if (value.enabled && !value.workspaceId)
+    context.addIssue({ code: "custom", path: ["workspaceId"], message: "Choose a Workspace for autonomous execution." });
+});
+
 export const setWorkThreadPinnedSchema = z.object({
   id: z.string().min(1),
   pinned: z.boolean()
@@ -408,6 +480,7 @@ export const createWorkspaceSchema = z.discriminatedUnion("kind", [
 ]);
 
 const threadDefinition = z.object({
+  ongoing: z.boolean().optional(),
   plan: workThreadPlanSchema.nullable().optional(),
   name: z.string().trim().min(1).max(80),
   content: z.string().max(MAX_WORK_THREAD_DOCUMENT_LENGTH).optional()
@@ -477,12 +550,23 @@ export interface CreatedPlannedWorkThread {
   todoCount: number;
 }
 
+export const rotateWeeklyDocumentSchema = z.object({ id: z.string().min(1), revision: z.number().int().nonnegative() }).strict();
+export const readWeeklyArchiveSchema = z.object({ id: z.string().min(1), week: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }).strict();
+
+export const weeklyCommitsSchema = z.object({
+  workspaceId: z.string().min(1),
+  start: z.number().int().min(0).max(8_640_000_000_000_000),
+  end: z.number().int().min(0).max(8_640_000_000_000_000)
+}).strict().refine(({ start, end }) => end > start && end - start <= 8 * 86_400_000);
+export type WeeklyCommitsInput = z.infer<typeof weeklyCommitsSchema>;
+
 export const configureThreadSchema = z.object({
   id: z.string().min(1),
   action: z.enum(["save", "retry", "discard"]),
   environment: environmentSchema.optional(),
   general: z.object({
     name: renameWorkThreadSchema.shape.name,
+    ongoing: z.boolean().optional(),
     plan: workThreadPlanSchema.nullable().optional()
   }).strict().optional()
 }).strict().refine(input => input.action === "save" ? !!input.environment : !input.general && (input.action !== "discard" || !input.environment));
@@ -532,8 +616,10 @@ export const unlinkCodexSessionSchema = z.object({
 }).strict();
 
 export const resumeCodexSessionSchema = unlinkCodexSessionSchema.extend({
-  codexSessionId: z.string().regex(/^[A-Za-z0-9_][A-Za-z0-9_-]{0,159}$/)
+  codexSessionId: codexSessionIdSchema,
+  task: z.object({ runId: z.string().uuid(), workspaceId: z.string().min(1).max(180) }).strict().optional()
 });
+export type ResumeCodexInput = z.infer<typeof resumeCodexSessionSchema>;
 
 export const createSessionSchema = z.object({
   workspaceId: z.string().min(1),
@@ -603,9 +689,14 @@ export interface WorkspaceFileDownloadProgress { requestId: string; bytesWritten
 
 export type MenuAction = "settings" | "new-work-thread" | "new-workspace" | "add-project" | "add-device" | "new-terminal" | "close-tab" | "reload-tab";
 
+export interface QuitPrompt extends TerminalCloseInspection { id: string }
+
 export interface DesktopBridge {
   initializeWindowsTerminal(): Promise<void>;
-  personalAgent(request: z.infer<typeof agentRequest>, onProgress?: (progress: AgentProgress) => void): Promise<AgentState>;
+  serverDeployment(input: import("./server-mode").DeploymentCommand): Promise<import("./server-mode").DeploymentStatus>;
+  threadTasks(input: import("./tasks").TaskCommand): Promise<import("./tasks").TaskView>;
+  serverMode(input: import("./server-mode").ServerCommand): Promise<import("./server-mode").ModeStatus>;
+  assistant(request: import("./assistant").AssistantInput): Promise<import("./assistant").AssistantView>;
   plugins: import("./plugins/contract").PluginBridge;
   inspectTerminalActivity(input: InspectTerminalActivityInput): Promise<TerminalProcessInspection[]>;
   browserSnapshot(id: string): Promise<string | null>;
@@ -657,9 +748,14 @@ export interface DesktopBridge {
   onWorkThreadCreationChanged(listener: (state: WorkThreadCreation | null) => void): () => void;
   renameWorkThread(input: RenameWorkThreadInput): Promise<void>;
   saveWorkThreadDocument(input: SaveWorkThreadDocumentInput): Promise<SaveWorkThreadDocumentResult>;
+  setWorkThreadColor(input: SetWorkThreadColorInput): Promise<void>;
+  setWorkThreadAutonomy(input: SetWorkThreadAutonomyInput): Promise<void>;
   setWorkThreadPinned(input: SetWorkThreadPinnedInput): Promise<void>;
   setWorkspacePinned(input: SetWorkspacePinnedInput): Promise<void>;
   reorderWorkThreads(input: ReorderWorkThreadsInput): Promise<void>;
+  rotateWeeklyDocument(input: z.infer<typeof rotateWeeklyDocumentSchema>): Promise<void>;
+  readWeeklyArchive(input: z.infer<typeof readWeeklyArchiveSchema>): Promise<string | undefined>;
+  weeklyCommits(input: WeeklyCommitsInput): Promise<WeeklyCommitHistory>;
   inspectBranchCommits(id: string, refresh: boolean, previous?: string): Promise<RepositoryCommits | null>;
   inspectWorkThreadFinish(id: string, report?: ReportFinishProgress): Promise<WorkThreadFinishInspection>;
   finishWorkThread(input: FinishWorkThreadInput, report?: ReportFinishProgress): Promise<void>;
@@ -672,7 +768,8 @@ export interface DesktopBridge {
   reopenWorkThread(id: string): Promise<void>;
   deleteWorkThread(id: string): Promise<void>;
   createWorkspace(input: CreateWorkspaceInput): Promise<string>;
-  initializeWorkspaceDevice(workspaceId: string): Promise<void>;
+  initializeWorkspaceDevice(workspaceId: string, action?: import("./domain").GitTrackingSetupAction): Promise<void>;
+  initializeDevice(deviceId: string, action?: import("./domain").GitTrackingSetupAction): Promise<void>;
   listWorkspaceLinkCandidates(input: WorkspaceLinkInput): Promise<WorkspaceLinkCandidate[]>;
   renameWorkspace(input: RenameWorkspaceInput): Promise<void>;
   inspectWorkspaceDeletion(id: string): Promise<WorkspaceDeleteInspection>;
@@ -689,16 +786,21 @@ export interface DesktopBridge {
   bindGitHostingConnection(input: BindGitHostingConnectionInput): Promise<void>;
   onGitHostingChanged(listener: () => void): () => void;
   createSession(input: CreateSessionInput): Promise<CreateSessionResult>;
-  resumeCodexSession(input: CodexSessionLinkInput): Promise<CreateSessionResult>;
+  resumeCodexSession(input: ResumeCodexInput): Promise<CreateSessionResult>;
   unlinkCodexSession(input: CodexSessionLinkInput): Promise<void>;
   saveTerminalPreset(input: SaveTerminalPresetInput): Promise<void>;
   deleteTerminalPreset(input: DeleteTerminalPresetInput): Promise<void>;
   resumeSession(id: string): Promise<void>;
   reorderSessions(input: ReorderSessionsInput): Promise<void>;
+  rememberSelection(input: RememberSelection): Promise<SaveWorkThreadDocumentResult>;
+  organizeSelection(input: SelectionRequest): Promise<string | undefined>;
+  contextTransfer(input: ContextTransferRequest): Promise<string | undefined>;
   markSessionViewed(id: string): Promise<void>;
   attachSession(id: string): Promise<TerminalReplay>;
   writeSession(id: string, data: string): void;
   resizeSession(id: string, cols: number, rows: number): void;
+  onQuitPrompt(listener: (prompt: QuitPrompt) => void): () => void;
+  decideQuit(id: string, confirmed: boolean): Promise<void>;
   killSession(id: string, force?: boolean): Promise<TerminalCloseInspection | undefined>;
   renameSession(input: RenameSessionInput): Promise<void>;
   onTerminalOutput(listener: (event: TerminalOutput) => void): () => void;

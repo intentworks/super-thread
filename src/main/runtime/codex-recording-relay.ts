@@ -36,6 +36,10 @@ class ConversationObserver:
         self.emit = emit
         self.pending = {}
         self.threads = {}
+        self.current = None
+        self.turn = None
+        self.finished = {}
+        self.last_state = None
         self.lock = threading.Lock()
 
     def observe(self, payload, outgoing):
@@ -49,11 +53,69 @@ class ConversationObserver:
         except Exception:
             pass
 
+    def activity(self, state):
+        data = {"state": state}
+        if self.turn:
+            data["turnId"] = self.turn
+        if self.current and data != self.last_state:
+            self.last_state = data
+            self.emit(self.current, "Activity", self.threads[self.current], data)
+
+    def retire_turn(self):
+        if self.turn:
+            if len(self.finished) >= 256:
+                self.finished.pop(next(iter(self.finished)))
+            self.finished[self.turn] = True
+            self.turn = None
+
+    def status(self, status):
+        if not isinstance(status, dict):
+            return
+        kind = status.get("type")
+        flags = status.get("activeFlags") or []
+        if kind == "active":
+            self.activity("approval" if "waitingOnApproval" in flags else
+                          "input" if "waitingOnUserInput" in flags else "working")
+        elif kind == "systemError":
+            self.activity("failed")
+        elif kind == "idle":
+            self.activity("idle")
+        else:
+            self.activity("unknown")
+
+    def notify(self, method, params):
+        # A daemon also publishes notifications for other clients and helper threads.
+        if not self.current or not isinstance(params, dict) or params.get("threadId") != self.current:
+            return
+        if method == "thread/status/changed":
+            self.status(params.get("status"))
+        elif method == "thread/closed":
+            self.activity("unknown")
+        elif method in ("turn/started", "turn/completed"):
+            turn = params.get("turn")
+            tid = turn.get("id") if isinstance(turn, dict) else None
+            if not isinstance(tid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,160}", tid) or tid in self.finished:
+                return
+            if method == "turn/started":
+                if self.turn != tid:
+                    # Superseded turns may finish after the newer turn has already settled.
+                    self.retire_turn()
+                    self.turn = tid
+                    self.activity("working")
+            elif tid == self.turn or self.turn is None:
+                self.turn = tid
+                outcome = turn.get("status")
+                self.activity(outcome if outcome in ("completed", "failed", "interrupted") else "unknown")
+                self.retire_turn()
+
     def message(self, message, outgoing):
         if not outgoing and message.get("method") == "thread/name/updated":
             params = message.get("params")
             if isinstance(params, dict) and isinstance(params.get("threadId"), str) and params["threadId"] in self.threads:
                 self.record_title(params["threadId"], params.get("threadName"))
+            return
+        if not outgoing and "method" in message and "id" not in message:
+            self.notify(message["method"], message.get("params"))
             return
         request_id = message.get("id")
         if type(request_id) not in (str, int):
@@ -71,6 +133,10 @@ class ConversationObserver:
                     return
                 context = (method, None, None)
             elif method in ("turn/start", "turn/steer") and params.get("threadId") in self.threads:
+                # Revoke an idle paste target as soon as a new request is sent.
+                if (method == "turn/start" and self.current == params["threadId"] and
+                        self.last_state and self.last_state["state"] == "idle"):
+                    self.activity("unknown")
                 # Retain only a bounded summary, never the input array or history.
                 parts = []
                 for item in params.get("input", []):
@@ -104,7 +170,10 @@ class ConversationObserver:
             if len(self.threads) >= 256 and thread_id not in self.threads:
                 self.threads.pop(next(iter(self.threads)))
             self.threads[thread_id] = cwd[:4096]
+            self.current = thread_id
+            self.turn = self.last_state = None
             self.emit(thread_id, "SessionStart", cwd[:4096], None)
+            self.status(thread.get("status"))
             if "name" in thread:
                 self.record_title(thread_id, thread["name"])
         elif thread_id in self.threads:
@@ -113,6 +182,8 @@ class ConversationObserver:
             if method == "turn/steer" and not isinstance(result.get("turnId"), str):
                 return
             self.emit(thread_id, "UserPromptSubmit", self.threads[thread_id], title)
+            if method == "turn/start" and result["turn"].get("status") == "inProgress" and self.turn is None:
+                self.notify("turn/started", {"threadId": thread_id, "turn": result["turn"]})
 
     def record_title(self, thread_id, title):
         if title is not None and (not isinstance(title, str) or len(title) > 4096):
