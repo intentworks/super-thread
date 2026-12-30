@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SuperThread — 面向 macOS 和 Windows 的开发工作台</title>
-  <meta name="description" content="在 macOS 和 Windows 上用一条工作线程，把本地和 SSH 工作区里的终端、浏览器、Codex 会话、笔记和待办放在一起。">
+  <meta name="description" content="把终端、笔记和 Codex 任务放进同一条工作线程。在服务器上定时跑压测，回来时接着看结果。">
   <meta name="theme-color" content="#101112">
   <link rel="canonical" href="https://intentworks.github.io/super-thread/zh-CN/">
   <link rel="alternate" hreflang="en" href="https://intentworks.github.io/super-thread/">
@@ -13,7 +13,7 @@
   <meta property="og:type" content="website">
   <meta property="og:locale" content="zh_CN">
   <meta property="og:title" content="SuperThread — 面向 macOS 和 Windows 的开发工作台">
-  <meta property="og:description" content="在 macOS 和 Windows 上用一条工作线程，把本地和 SSH 工作区里的终端、浏览器、Codex 会话、笔记和待办放在一起。">
+  <meta property="og:description" content="把终端、笔记和 Codex 任务放进同一条工作线程。在服务器上定时跑压测，回来时接着看结果。">
   <meta property="og:url" content="https://intentworks.github.io/super-thread/zh-CN/">
   <meta property="og:image" content="https://intentworks.github.io/super-thread/assets/social.png">
   <meta property="og:image:width" content="1200">
@@ -21,7 +21,7 @@
   <meta property="og:image:alt" content="SuperThread 的 macOS 界面，左侧是 SSH 压测终端，旁边是线程笔记">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="SuperThread — 面向 macOS 和 Windows 的开发工作台">
-  <meta name="twitter:description" content="在 macOS 和 Windows 上用一条工作线程，把本地和 SSH 工作区里的终端、浏览器、Codex 会话、笔记和待办放在一起。">
+  <meta name="twitter:description" content="把终端、笔记和 Codex 任务放进同一条工作线程。在服务器上定时跑压测，回来时接着看结果。">
   <meta name="twitter:image" content="https://intentworks.github.io/super-thread/assets/social.png">
   <meta name="twitter:image:alt" content="SuperThread 的 macOS 界面，左侧是 SSH 压测终端，旁边是线程笔记">
   <!-- umami -->
@@ -42,7 +42,7 @@
   <main>
     <section class="hero wrap" aria-labelledby="headline">
       <h1 id="headline">切回来，<span>接着想。</span></h1>
-      <p>SuperThread 是面向 macOS 和 Windows 的开发工作台。围绕你正在做的一件事，把分散在本地和远程机器上的终端、浏览器、Codex 会话、笔记和待办放在一起。</p>
+      <p>SuperThread 是面向 macOS 和 Windows 的开发工作台。把终端、笔记和 Codex 任务放进同一条工作线程。让服务器连夜跑压测，明早回来，结果和昨天想验证的问题就在一起。</p>
       <div class="actions">
         <a class="action primary" href="https://github.com/intentworks/super-thread/releases"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#download"/></svg>下载 SuperThread</a>
         <a class="action" data-star href="https://github.com/intentworks/super-thread"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#github"/></svg>在 GitHub 加星</a>
@@ -196,7 +196,7 @@
               <div class="demo-banner" id="plan-status" hidden><strong>已计划 · 等待中</strong><p>首字延迟实验完成后，可手动启动这条线程。</p></div>
               <details class="demo-banner" id="finish-record" hidden><summary>已结束：已完成</summary><p id="finish-note-result">刷新令牌超时后，登录请求会重试一次。两项回归测试均已通过。</p></details>
               <div class="demo-toolbar">
-                <div class="demo-tabs" role="tablist" aria-label="线程视图"><button type="button" role="tab" id="doc-document-tab" aria-controls="doc-document" aria-selected="true" tabindex="0" disabled>文档</button><button type="button" role="tab" id="doc-agent-tab" aria-controls="doc-agent" aria-selected="false" tabindex="-1" disabled>Agent</button><button type="button" role="tab" id="doc-todos-tab" aria-controls="doc-todos" aria-selected="false" tabindex="-1" disabled>待办</button></div>
+                <div class="demo-tabs" role="tablist" aria-label="线程视图"><button type="button" role="tab" id="doc-document-tab" aria-controls="doc-document" aria-selected="true" tabindex="0" disabled>文档</button><button type="button" role="tab" id="doc-agent-tab" aria-controls="doc-agent" aria-selected="false" tabindex="-1" disabled>Agent</button><button type="button" role="tab" id="doc-todos-tab" aria-controls="doc-todos" aria-selected="false" tabindex="-1" disabled>待办</button><button type="button" role="tab" id="doc-tasks-tab" aria-controls="doc-tasks" aria-selected="false" tabindex="-1" disabled>任务</button></div>
                 <details class="demo-menu" id="doc-menu">
                   <summary class="demo-icon" aria-label="更多线程视图" title="更多线程视图"><span id="doc-extra-label" hidden></span><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#more"/></svg></summary>
                   <div><button type="button" data-doc-view="changes" aria-pressed="false" disabled>变更</button><button type="button" data-doc-view="codex" aria-pressed="false" disabled>Codex</button></div>
@@ -220,13 +220,28 @@
             </section>
             <section class="doc-panel" id="doc-agent" role="tabpanel" aria-labelledby="doc-agent-tab" tabindex="0" hidden>
               <div data-for-thread="ttft">
-                <div class="agent-question">吞吐量提高了，为什么首字等待时间反而变长？</div>
-                <p class="agent-name"><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#agent"/></svg> Agent</p>
-                <p>低流量下，排队时间从 14 ms 升到 56 ms，计算用时缩短了 4 ms。单独测量排队时间，再试试给凑批设一个等待上限。</p>
-                <button type="button" class="demo-link" data-thread="batching" disabled>查看已计划的线程 <svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#arrow"/></svg></button>
+                <h3>进展</h3>
+                <p>批大小调到 8 后，低流量下的 p95 排队时间从 14 ms 升到 56 ms，计算用时只缩短了 4 ms。</p>
+                <div class="demo-card">
+                  <h3>建议的下一步</h3>
+                  <p>用同一批请求再跑一次，把凑批等待上限设为 20 ms，就能单独看出等待凑批的代价。</p>
+                  <details><summary>来源 · 线程文档</summary><p>上次的图表漏掉了排队时间。</p></details>
+                </div>
               </div>
-              <p data-for-thread="auth" hidden>这条线程还没有 Agent 对话。</p>
-              <p data-for-thread="batching" hidden>这条线程还没有 Agent 对话。</p>
+              <p data-for-thread="auth" hidden>还没有已保存的回顾。</p>
+              <p data-for-thread="batching" hidden>还没有已保存的回顾。</p>
+            </section>
+            <section class="doc-panel" id="doc-tasks" role="tabpanel" aria-labelledby="doc-tasks-tab" tabindex="0" hidden>
+              <div data-for-thread="ttft">
+                <p id="task-status" aria-live="polite" data-draft="草稿" data-queued="已排队">草稿</p>
+                <div class="demo-card">
+                  <h3>回放低流量请求</h3>
+                  <p>试用 20 ms 的凑批等待上限，对比基线的 p95 首字延迟和吞吐量。</p>
+                  <button type="button" class="demo-button" id="task-queue-toggle" data-enqueue="加入队列" data-withdraw="撤回" disabled>加入队列</button>
+                </div>
+              </div>
+              <p data-for-thread="auth" hidden>暂无任务。</p>
+              <p data-for-thread="batching" hidden>暂无任务。</p>
             </section>
             <section class="doc-panel" id="doc-todos" role="tabpanel" aria-labelledby="doc-todos-tab" tabindex="0" hidden>
               <ul class="demo-todos" data-for-thread="ttft">
@@ -300,7 +315,7 @@
           </form>
         </dialog>
       </div>
-      <figcaption><span>交互演示 · 示例数据</span><span id="hint" hidden><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#cursor"/></svg>试试切换工作区、打开 Agent，或结束登录修复后查看提交记录。</span></figcaption>
+      <figcaption><span>交互演示 · 示例数据</span><span id="hint" hidden><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#cursor"/></svg>打开「任务」把下一轮压测加入队列，或到 Agent 查看上次的回顾。</span></figcaption>
     </figure>
 
     <section id="why" class="wrap">
@@ -333,7 +348,7 @@
       <article>
         <div>
           <h2>给下次切回来的自己，留一句话。</h2>
-          <p>在终端旁边写 Markdown 和待办，切到同一线程的另一个工作区也能看见。点开 Activity，回到正在运行的程序。用线程的 Agent 梳理数据、计划下一步。在工作区的「＋」菜单里启动已配置的终端 Agent。开启 Codex 会话记录后，在线程活跃、原工作区就绪时，也能回到当时的机器和目录继续会话。</p>
+          <p>在终端里选中几行输出，点「Remember this…」，就能把发现记进线程文档。在 macOS 上，Personal Agent 可以根据这条笔记建议下一步测什么。打开建议的来源，就能看到它依据的是哪条记录。</p>
         </div>
         <div class="snippet">
           <b># 缩短首字等待时间</b>
@@ -344,14 +359,24 @@
       </article>
       <article>
         <div>
-          <h2>留下你弄明白的事。</h2>
-          <p>临时要修一个 bug？用 Git worktree 另开一个目录，实验可以接着跑。结束线程前先检查工作区，清理后仍可在「全部线程」查到文档、待办和提交摘要。要等实验结果再调整凑批策略？把后续线程设为等待前置线程完成。</p>
+          <h2>把下一轮压测排到今晚。</h2>
+          <p>在线程的「任务」里写下要跑的压测，加入队列。切到 Server 模式后，选好工作区，就能立即执行或设为每天定时执行。合上笔记本，Linux 或 macOS 服务器会按计划运行。第二天打开 Agent Tasks，就能一起查看各条线程的结果。</p>
         </div>
         <div class="snippet">
-          <b><svg aria-hidden="true" class="icon"><use href="../assets/icons.svg#branch"/></svg>fix/auth-timeout</b>
-          <p><span>$</span> git worktree list</p>
-          <div class="branches">~/inference <span>[feat/batching]</span></div>
-          <div class="branches">~/hotfix <span>[fix/auth-timeout]</span></div>
+          <b>回放低流量请求</b>
+          <p>inference · gpu-01</p>
+          <span>每天 02:00 · 上海时间</span>
+        </div>
+      </article>
+      <article>
+        <div>
+          <h2>回看这一周的实验。</h2>
+          <p>如果每周都要跑这组压测，可以为线程开启「持续工作」。新的一周打开线程时，上周的文档、提交和已记录的 Codex 会话都会归入「每周回顾」，没做完的待办会接着保留。</p>
+        </div>
+        <div class="snippet">
+          <b>每周回顾</b>
+          <p>发现 · 低流量下首字变慢，主要时间花在排队上。</p>
+          <span>未完成 · 在流量高峰再测一次</span>
         </div>
       </article>
       <p class="takeaway">哪怕最后一行优化代码都没合并，也有了一个值得留下的结果。</p>

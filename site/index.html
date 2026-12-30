@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>SuperThread — A macOS and Windows workbench for parallel development</title>
-  <meta name="description" content="Keep terminals, browser tabs, Codex sessions, notes, and todos together across local and SSH workspaces on macOS and Windows.">
+  <meta name="description" content="Keep terminals, notes, and Codex tasks together across projects. Queue a benchmark on your server and review the results when you return.">
   <meta name="theme-color" content="#101112">
   <link rel="canonical" href="https://intentworks.github.io/super-thread/">
   <link rel="alternate" hreflang="en" href="https://intentworks.github.io/super-thread/">
@@ -13,7 +13,7 @@
   <meta property="og:type" content="website">
   <meta property="og:locale" content="en_US">
   <meta property="og:title" content="SuperThread — A macOS and Windows workbench for parallel development">
-  <meta property="og:description" content="Keep terminals, browser tabs, Codex sessions, notes, and todos together across local and SSH workspaces on macOS and Windows.">
+  <meta property="og:description" content="Keep terminals, notes, and Codex tasks together across projects. Queue a benchmark on your server and review the results when you return.">
   <meta property="og:url" content="https://intentworks.github.io/super-thread/">
   <meta property="og:image" content="https://intentworks.github.io/super-thread/assets/social.png">
   <meta property="og:image:width" content="1200">
@@ -21,7 +21,7 @@
   <meta property="og:image:alt" content="SuperThread on macOS — SSH benchmark and the question saved beside it">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="SuperThread — A macOS and Windows workbench for parallel development">
-  <meta name="twitter:description" content="Keep terminals, browser tabs, Codex sessions, notes, and todos together across local and SSH workspaces on macOS and Windows.">
+  <meta name="twitter:description" content="Keep terminals, notes, and Codex tasks together across projects. Queue a benchmark on your server and review the results when you return.">
   <meta name="twitter:image" content="https://intentworks.github.io/super-thread/assets/social.png">
   <meta name="twitter:image:alt" content="SuperThread on macOS — SSH benchmark and the question saved beside it">
   <!-- umami -->
@@ -42,7 +42,7 @@
   <main>
     <section class="hero wrap" aria-labelledby="headline">
       <h1 id="headline">Switch projects.<br><span>Keep your train of thought.</span></h1>
-      <p>SuperThread is a development workbench for macOS and Windows that keeps your terminals, browser tabs, Codex sessions, notes, and todos together across local and remote machines.</p>
+      <p>SuperThread is a development workbench for macOS and Windows. Keep terminals, notes, and Codex tasks together, from the question you jot down today to the benchmark your server runs overnight.</p>
       <div class="actions">
         <a class="action primary" href="https://github.com/intentworks/super-thread/releases"><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#download"/></svg>Download SuperThread</a>
         <a class="action" data-star href="https://github.com/intentworks/super-thread"><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#github"/></svg>Star on GitHub</a>
@@ -196,7 +196,7 @@
               <div class="demo-banner" id="plan-status" hidden><strong>Planned · Waiting</strong><p>Ready to start manually after the first-token benchmark is completed.</p></div>
               <details class="demo-banner" id="finish-record" hidden><summary>Finished: Completed</summary><p id="finish-note-result">The login request retries once after the refresh times out. Both regression tests passed.</p></details>
               <div class="demo-toolbar">
-                <div class="demo-tabs" role="tablist" aria-label="Work thread views"><button type="button" role="tab" id="doc-document-tab" aria-controls="doc-document" aria-selected="true" tabindex="0" disabled>Document</button><button type="button" role="tab" id="doc-agent-tab" aria-controls="doc-agent" aria-selected="false" tabindex="-1" disabled>Agent</button><button type="button" role="tab" id="doc-todos-tab" aria-controls="doc-todos" aria-selected="false" tabindex="-1" disabled>Todos</button></div>
+                <div class="demo-tabs" role="tablist" aria-label="Work thread views"><button type="button" role="tab" id="doc-document-tab" aria-controls="doc-document" aria-selected="true" tabindex="0" disabled>Document</button><button type="button" role="tab" id="doc-agent-tab" aria-controls="doc-agent" aria-selected="false" tabindex="-1" disabled>Agent</button><button type="button" role="tab" id="doc-todos-tab" aria-controls="doc-todos" aria-selected="false" tabindex="-1" disabled>Todos</button><button type="button" role="tab" id="doc-tasks-tab" aria-controls="doc-tasks" aria-selected="false" tabindex="-1" disabled>Tasks</button></div>
                 <details class="demo-menu" id="doc-menu">
                   <summary class="demo-icon" aria-label="More thread views" title="More thread views"><span id="doc-extra-label" hidden></span><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#more"/></svg></summary>
                   <div><button type="button" data-doc-view="changes" aria-pressed="false" disabled>Changes</button><button type="button" data-doc-view="codex" aria-pressed="false" disabled>Codex</button></div>
@@ -220,13 +220,28 @@
             </section>
             <section class="doc-panel" id="doc-agent" role="tabpanel" aria-labelledby="doc-agent-tab" tabindex="0" hidden>
               <div data-for-thread="ttft">
-                <div class="agent-question">Why did first-token latency go up when throughput improved?</div>
-                <p class="agent-name"><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#agent"/></svg> Agent</p>
-                <p>On sparse traffic, queue time rose from 14 to 56 ms. Compute time fell by 4 ms. Measure queue time separately and try a cap on batching delay.</p>
-                <button type="button" class="demo-link" data-thread="batching" disabled>Open planned work thread <svg aria-hidden="true" class="icon"><use href="assets/icons.svg#arrow"/></svg></button>
+                <h3>Progress</h3>
+                <p>With batch size 8, p95 queue time rose from 14 to 56 ms on sparse traffic. Compute time fell by only 4 ms.</p>
+                <div class="demo-card">
+                  <h3>Suggested next step</h3>
+                  <p>Replay the same requests with a 20 ms batching cap. That isolates the cost of waiting for the batch to fill.</p>
+                  <details><summary>Source · Thread document</summary><p>The last chart left out queue time.</p></details>
+                </div>
               </div>
-              <p data-for-thread="auth" hidden>No Agent conversation for this thread yet.</p>
-              <p data-for-thread="batching" hidden>No Agent conversation for this thread yet.</p>
+              <p data-for-thread="auth" hidden>No saved review yet.</p>
+              <p data-for-thread="batching" hidden>No saved review yet.</p>
+            </section>
+            <section class="doc-panel" id="doc-tasks" role="tabpanel" aria-labelledby="doc-tasks-tab" tabindex="0" hidden>
+              <div data-for-thread="ttft">
+                <p id="task-status" aria-live="polite" data-draft="Draft" data-queued="Queued">Draft</p>
+                <div class="demo-card">
+                  <h3>Replay sparse traffic</h3>
+                  <p>Test a 20 ms batching cap. Compare p95 first-token latency and throughput with the baseline.</p>
+                  <button type="button" class="demo-button" id="task-queue-toggle" data-enqueue="Enqueue" data-withdraw="Withdraw" disabled>Enqueue</button>
+                </div>
+              </div>
+              <p data-for-thread="auth" hidden>No tasks.</p>
+              <p data-for-thread="batching" hidden>No tasks.</p>
             </section>
             <section class="doc-panel" id="doc-todos" role="tabpanel" aria-labelledby="doc-todos-tab" tabindex="0" hidden>
               <ul class="demo-todos" data-for-thread="ttft">
@@ -300,7 +315,7 @@
           </form>
         </dialog>
       </div>
-      <figcaption><span>Interactive demo · Sample data</span><span id="hint" hidden><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#cursor"/></svg>Switch workspaces, explore Agent, or finish the login fix and review its changes.</span></figcaption>
+      <figcaption><span>Interactive demo · Sample data</span><span id="hint" hidden><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#cursor"/></svg>Open Tasks to queue the next benchmark, or read the saved review in Agent.</span></figcaption>
     </figure>
 
     <section id="why" class="wrap">
@@ -333,7 +348,7 @@
       <article>
         <div>
           <h2>Leave yourself a note.</h2>
-          <p>Write Markdown and todos beside the terminal. They follow you across the thread. Activity takes you back to running programs. Use the thread’s Agent to review the results and plan the next step. Launch a configured terminal agent from the workspace’s + menu. With Codex recording on, resume a linked conversation in its original workspace when the thread is active and the workspace is ready.</p>
+          <p>Select a few lines of terminal output and choose “Remember this…” to save a finding in the thread document. On macOS, Personal Agent can use that note to suggest what to test next. Open the suggestion’s source to see the observation behind it.</p>
         </div>
         <div class="snippet">
           <b># Reduce time to first token</b>
@@ -344,14 +359,24 @@
       </article>
       <article>
         <div>
-          <h2>Keep what you learned.</h2>
-          <p>An urgent fix? Open a separate Git worktree and leave the experiment running. Finish checks your workspaces before cleanup. All threads keeps the document, todos, and commit summaries available afterward. If the next experiment depends on these results, plan a follow-up that waits for the first thread to complete.</p>
+          <h2>Queue the overnight run.</h2>
+          <p>Add the benchmark to Tasks and enqueue it. In Server mode, pick a ready workspace and run the queue now or at a daily time. Your Linux or macOS server can keep working while your laptop sleeps. Open Agent Tasks in the morning to review results across threads.</p>
         </div>
         <div class="snippet">
-          <b><svg aria-hidden="true" class="icon"><use href="assets/icons.svg#branch"/></svg>fix/auth-timeout</b>
-          <p><span>$</span> git worktree list</p>
-          <div class="branches">~/inference <span>[feat/batching]</span></div>
-          <div class="branches">~/hotfix <span>[fix/auth-timeout]</span></div>
+          <b>Replay sparse traffic</b>
+          <p>inference · gpu-01</p>
+          <span>Daily at 02:00 · Asia/Shanghai</span>
+        </div>
+      </article>
+      <article>
+        <div>
+          <h2>Review the week’s experiments.</h2>
+          <p>For a benchmark you revisit every week, turn on Ongoing work. When you open the thread in a new week, Weekly Review keeps the previous document, commits, and recorded Codex sessions together. Your unfinished todos carry over.</p>
+        </div>
+        <div class="snippet">
+          <b>Weekly Review</b>
+          <p>Finding · Queue time explains the regression on sparse traffic.</p>
+          <span>Open todo · Repeat the test at peak traffic</span>
         </div>
       </article>
       <p class="takeaway">Even if no code gets merged, you've learned something worth keeping.</p>

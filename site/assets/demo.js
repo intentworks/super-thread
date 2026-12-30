@@ -162,6 +162,15 @@ bindTabs(workspaceTabs, tab => {
 })
 bindTabs(docTabs, tab => showDocView(tab.id.split('-')[1]))
 
+let taskQueued = false
+const taskStatus = byId('task-status')
+byId('task-queue-toggle').addEventListener('click', event => {
+  taskQueued = !taskQueued
+  const button = event.currentTarget
+  taskStatus.textContent = taskQueued ? taskStatus.dataset.queued : taskStatus.dataset.draft
+  button.textContent = taskQueued ? button.dataset.withdraw : button.dataset.enqueue
+})
+
 for (const button of demo.querySelectorAll('button[disabled], textarea[disabled], input[disabled]')) {
   button.disabled = false
 }
